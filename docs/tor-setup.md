@@ -110,13 +110,15 @@ relays simply stay inactive.
 Media takes two paths, both proxied when the toggle is on:
 
 - **Streaming (playbin3 / souphttpsrc):** GStreamer builds its sockets in C,
-  so gnostr routes it through GLib's own proxy stack — before every pipeline
-  build it sets `GIO_USE_PROXY_RESOLVER=env` plus
+  so gnostr routes it through GLib's own proxy stack — at startup (before
+  GStreamer init) and before every pipeline build it sets
+  `GIO_USE_PROXY_RESOLVER=environment` plus
   `http_proxy=socks5://127.0.0.1:9050` (glib-networking's env resolver feeds
   that URL to a GSimpleProxyResolver and libsoup3 performs the SOCKS5
   handshake; the hostname is sent to tor verbatim, so `.onion` media resolves
-  remotely). The env is re-applied per video, so toggling in Settings takes
-  effect on the **next playback** — no relaunch required. Note `all_proxy`
+  remotely). GLib pins the resolver once per process, so turning the toggle
+  **ON mid-session takes effect after restarting gnostr**; turning it OFF is
+  instant (the resolver re-reads the env per lookup). Note `all_proxy`
   does *not* work here: glib-networking's env module only reads
   `http_proxy`/`https_proxy`/`no_proxy`.
 - **YouTube (yt-dlp local mux):** yt-dlp is invoked with

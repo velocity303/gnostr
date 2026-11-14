@@ -9,6 +9,7 @@ import gi
 
 import gnostr
 
+from . import proxy_env
 from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
@@ -1532,6 +1533,15 @@ class GnostrApp(Adw.Application):
         )
 
     def do_activate(self):
+        # VID-PROXY-MEDIA: apply the proxy env at process start, BEFORE
+        # Gst.init and any other Gio network use. GLib pins the default
+        # proxy resolver as a per-process singleton at its first lookup,
+        # and flatpak injects GIO_USE_PROXY_RESOLVER=portal into the
+        # sandbox — binding first means GProxyResolverPortal forever.
+        # Applying here (Tor ON at startup ⇒ http_proxy=socks5://...) lets
+        # the vendored environment module win even under the portal default
+        # (verified in-app: resolver rebinds to GEnvironmentProxyResolver).
+        proxy_env.apply_proxy_env()
         # Initialize GStreamer for video/GIF support
         try:
             from gi.repository import Gst

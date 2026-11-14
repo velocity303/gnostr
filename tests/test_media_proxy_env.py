@@ -197,3 +197,61 @@ def test_proxy_env_module_has_no_gi_imports():
 
     src = open(pe.__file__, encoding="utf-8").read()
     assert "gi.repository" not in src
+
+
+def test_main_applies_proxy_env_before_gst_init():
+    """GLib pins the default proxy resolver at its FIRST lookup (per-process
+    singleton) and flatpak injects GIO_USE_PROXY_RESOLVER=portal — whatever
+    binds first wins forever. do_activate must apply the proxy env BEFORE
+    Gst.init (the app's first Gio network init) so Tor ON at startup binds
+    the environment module instead of the portal resolver."""
+    import gnostr.main as m
+
+    with open(m.__file__, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    activate = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef) and n.name == "do_activate"
+    )
+    apply_lines = [
+        node.lineno
+        for node in ast.walk(activate)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "proxy_env"
+        and node.func.attr == "apply_proxy_env"
+    ]
+    gst_init_lines = [
+        node.lineno
+        for node in ast.walk(activate)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "Gst"
+        and node.func.attr == "init"
+    ]
+    assert apply_lines, "do_activate must call proxy_env.apply_proxy_env()"
+    assert gst_init_lines, "Gst.init missing from do_activate?"
+    assert min(apply_lines) < min(gst_init_lines), (
+        "apply_proxy_env must run BEFORE Gst.init so the environment "
+        "resolver is pinned before any Gio network use"
+    )
+
+
+def test_renderer_resolver_check_uses_python_class_name():
+    """PyGObject does NOT expose get_type() on GObject instances — the
+    original check raised AttributeError into its own except branch, which
+    defaulted to the expected name and made the restart warning dead code
+    (proven in-sandbox: 'GProxyResolverPortal' object has no attribute
+    'get_type'). The live check must read type(...).__name__."""
+    import gnostr.renderer as r
+
+    with open(r.__file__, encoding="utf-8") as f:
+        src = f.read()
+    assert "get_default().get_type()" not in src, (
+        "resolver check must not call get_type() — PyGObject raises "
+        "AttributeError and the except branch silences the warning"
+    )
+    assert "type(Gio.ProxyResolver.get_default()).__name__" in src

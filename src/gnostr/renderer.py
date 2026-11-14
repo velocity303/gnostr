@@ -1628,7 +1628,14 @@ class VideoPlayer:
             proxy_env.apply_proxy_env()
             if proxy_env.socks_env_url() is not None:
                 try:
-                    _res = Gio.ProxyResolver.get_default().get_type().name()
+                    # PyGObject does not expose get_type() on resolver
+                    # instances (AttributeError, proven in-sandbox); the
+                    # Python class name mirrors the C type name. Inside the
+                    # flatpak the default resolver is GProxyResolverPortal
+                    # (flatpak injects GIO_USE_PROXY_RESOLVER=portal) unless
+                    # the environment module was pinned first (in-app probe
+                    # verified: apply before first lookup rebinds it).
+                    _res = type(Gio.ProxyResolver.get_default()).__name__
                 except Exception:
                     _res = "GEnvironmentProxyResolver"
                 if _res != "GEnvironmentProxyResolver":

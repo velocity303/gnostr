@@ -22,14 +22,20 @@ C. Verified facts behind this module:
 
 GLib caches the default proxy resolver as a PERMANENT per-process singleton
 (gio/gproxyresolver.c ``g_once_init_enter_pointer``), so the env must be set
-before the first media connection. ``apply_proxy_env()`` runs at every
-pipeline build, which covers startup; a Tor OFF→ON toggle mid-session cannot
-re-bind the already-pinned resolver — the renderer checks the live resolver
-type after applying and warns that a restart is required (spec: "document
-if a relaunch is required"). A Tor ON→OFF toggle needs NO restart: the
-environment resolver re-reads the env on every lookup, so clearing the vars
-immediately yields ``direct://``. Proxy disabled ⇒ vars cleared ⇒ direct
-egress, zero behavior change (spec §4).
+before the first resolver lookup — and inside the flatpak the race is real:
+flatpak injects ``GIO_USE_PROXY_RESOLVER=portal``, so whatever touches the
+resolver first otherwise pins ``GProxyResolverPortal`` (which ignores
+``http_proxy`` and asks xdg-desktop-portal — media would leak direct).
+``main.GnostrApp.do_activate`` therefore calls ``apply_proxy_env()`` BEFORE
+``Gst.init`` (in-app probe verified: the env override wins the pin even under
+the portal default, resolver rebinds to ``GEnvironmentProxyResolver``), and
+the renderer re-applies at every pipeline build for the ON→OFF direction.
+A Tor OFF→ON toggle mid-session cannot re-bind the already-pinned resolver —
+the renderer checks the live resolver type after applying and warns that a
+restart is required (spec: "document if a relaunch is required"). A Tor
+ON→OFF toggle needs NO restart: the environment resolver re-reads the env on
+every lookup, so clearing the vars immediately yields ``direct://``. Proxy
+disabled ⇒ vars cleared ⇒ direct egress, zero behavior change (spec §4).
 """
 
 import os
