@@ -15,19 +15,21 @@ C. Verified facts behind this module:
   ``no_proxy`` into a GSimpleProxyResolver. It does NOT read ``all_proxy``
   (audited glib-networking 2.80.1 proxy/environment/genvironmentproxyresolver.c)
   — ``http_proxy`` is its documented catch-all default for every protocol.
-- GSimpleProxyResolver understands the ``socks5://`` scheme and GSocketClient
-  performs the SOCKS5 handshake in GLib itself, so a plain
-  ``http_proxy=socks5://host:port`` routes every libsoup connection through
-  the SOCKS endpoint. ``socks5h://`` is NOT a recognized scheme — remote-DNS
-  semantics come from the socks5 command itself (the hostname is sent to the
-  proxy verbatim), which is exactly tor's requirement for `.onion` media.
+- GSimpleProxyResolver hands the proxy URI to GSocketClient, whose proxy
+  converters (gio/gproxyaddressconverter.c) register ``socks5`` AND
+  ``socks5h`` — both map to SOCKS5 and always send the hostname to the
+  proxy (remote DNS), which is tor's requirement for `.onion` media.
 
-The env is (re-)applied at every media pipeline build, not at process start:
-libsoup reads the resolver per SoupSession and glib caches the default
-resolver only by WEAKREF (gio/giomodule.c ``_g_io_module_get_default``), so a
-fresh pipeline after the old one is torn down re-reads this env — a Settings
-toggle takes effect on the next video without any relaunch. Proxy disabled ⇒
-the vars are cleared ⇒ direct egress, zero behavior change (spec §4).
+GLib caches the default proxy resolver as a PERMANENT per-process singleton
+(gio/gproxyresolver.c ``g_once_init_enter_pointer``), so the env must be set
+before the first media connection. ``apply_proxy_env()`` runs at every
+pipeline build, which covers startup; a Tor OFF→ON toggle mid-session cannot
+re-bind the already-pinned resolver — the renderer checks the live resolver
+type after applying and warns that a restart is required (spec: "document
+if a relaunch is required"). A Tor ON→OFF toggle needs NO restart: the
+environment resolver re-reads the env on every lookup, so clearing the vars
+immediately yields ``direct://``. Proxy disabled ⇒ vars cleared ⇒ direct
+egress, zero behavior change (spec §4).
 """
 
 import os

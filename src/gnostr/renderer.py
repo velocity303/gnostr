@@ -1619,11 +1619,24 @@ class VideoPlayer:
             hw_decode_report()
 
             # VID-PROXY-MEDIA: (re-)apply the SOCKS env right before the
-            # pipeline is built. libsoup3 reads glib-networking's env
-            # resolver per SoupSession and playbin3 builds one per launch,
-            # so this covers every media socket (souphttpsrc, HLS, ...)
-            # without a relaunch; proxy OFF clears the vars = direct egress.
+            # pipeline is built. GLib pins the default proxy resolver as a
+            # per-process singleton, so this binds the env resolver for
+            # every media socket (souphttpsrc, HLS, ...) when Tor was ON at
+            # startup; a mid-session OFF→ON toggle cannot re-bind and is
+            # detected below (restart required). Proxy OFF clears the vars
+            # = direct egress, no relaunch needed.
             proxy_env.apply_proxy_env()
+            if proxy_env.socks_env_url() is not None:
+                try:
+                    _res = Gio.ProxyResolver.get_default().get_type().name()
+                except Exception:
+                    _res = "GEnvironmentProxyResolver"
+                if _res != "GEnvironmentProxyResolver":
+                    _vlog(
+                        "🎬 [Video] WARN: Tor ON but GIO resolver is "
+                        f"{_res}, not the environment module — media may "
+                        "bypass the proxy. Restart gnostr after enabling Tor."
+                    )
 
             # Create playbin3 with just the URI — it handles all formats internally
             pipeline = Gst.parse_launch(f"playbin3 uri={url}")

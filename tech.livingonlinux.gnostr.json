@@ -27,7 +27,8 @@
         "--socket=wayland",
         "--talk-name=org.freedesktop.secrets",
         "--env=GST_PLUGIN_PATH=/app/lib/gstreamer-1.0",
-        "--env=GST_VAAPI_ALL_DRIVERS=1"
+        "--env=GST_VAAPI_ALL_DRIVERS=1",
+        "--env=GIO_EXTRA_MODULES=/app/lib/gio/modules"
     ],
     "cleanup": [
         "/include",
