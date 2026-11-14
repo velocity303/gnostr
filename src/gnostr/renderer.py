@@ -26,6 +26,17 @@ from . import nostr_utils
 from . import proxy_opener
 from .markup import emphasis_to_pango
 
+# VID-DECODE-UX: translatable UI strings. At runtime gnostr.in calls
+# gettext.install('gnostr'), which binds a domain-aware `_` into builtins
+# before this module imports; capture it so the overlay label is translated.
+# The mocked test harness never runs gnostr.in and installs no catalog, so
+# fall back to the identity gettext — the string still carries the `_()`
+# marker xgettext collects, and the suite never NameErrors on it.
+import builtins as _builtins
+import gettext as _gettext
+
+_ = getattr(_builtins, "_", _gettext.gettext)
+
 # Set to True to enable verbose 🎬 debug logging. Now env-driven so the whole
 # verbose picture (sink/caps setup, state changes, QOS, per-video [PERF] line)
 # can be captured in one session on a low-end device without a code edit:
@@ -104,6 +115,15 @@ _MAX_CONVERT_THREADS = _parse_threads()
 _BUFFER_TARGET_NS = 5 * 1000 * 1000 * 1000
 _BUFFER_TARGET_BYTES = 4 * 1024 * 1024
 _BUFFER_PLAY_PCT = 60
+
+# VID-DECODE-UX: grace window after PLAYING before we declare "no video". A
+# dead/404 stream that yields audio-only (or a media whose video codec has no
+# decoder) reaches PLAYING with the video-sink unlinked — the user heard sound
+# from a black box. We wait this long after PLAYING for a video pad to appear;
+# if none ever negotiated caps, we replace the black frame with a label. Kept
+# short so a genuine codec gap surfaces fast, long enough that a slow-but-real
+# negotiation (measured: caps land well under 1 s) is never mis-flagged.
+_OVERLAY_GRACE_MS = 2000
 
 # Numeric message bits (same rationale as _qos_bit below: enum names are
 # inconsistently present across Flatpak GStreamer bindings).
@@ -334,6 +354,9 @@ class ContentRenderer:
         # If a dead video widget (evicted pipeline, _pipeline=None) is still in
         # the container, remove it so the spinner + fresh build replace it.
         if video is not None and video.get_parent() == video_area:
+            # VID-DECODE-UX: strip any stale unsupported-overlay label (it was
+            # parented to video_area, not the video widget) before rebuilding.
+            VideoPlayer._clear_overlay(video)
             video_area.remove(video)
         spinner = Gtk.Spinner()
         spinner.start()
@@ -1364,6 +1387,23 @@ class VideoPlayer:
                                     VideoPlayer._inspect_pipeline(pp, u) or False
                                 ),
                             )
+                        # VID-DECODE-UX: arm the "no video pad" grace window once,
+                        # measured from the first real PLAYING. If no video pad has
+                        # negotiated caps by the deadline, _overlay_after_grace
+                        # replaces the black frame with a label (audio keeps
+                        # playing). Scheduled here (not at build time) so the clock
+                        # starts when playback actually begins — gated autoplay
+                        # reaches PLAYING later via the buffer gate.
+                        if new == Gst.State.PLAYING and not getattr(
+                            p, "_overlay_check_scheduled", False
+                        ):
+                            p._overlay_check_scheduled = True
+                            GLib.timeout_add(
+                                _OVERLAY_GRACE_MS,
+                                lambda pp=p, u=media_url: (
+                                    VideoPlayer._overlay_after_grace(pp, u)
+                                ),
+                            )
                 else:
                     # Only surface the real dropped-frame signal (QOS, (1<<24)).
                     # LATENCY (1<<19), SEGMENT_DONE, PROGRESS, CLOCK_UPDATE are benign
@@ -1455,6 +1495,9 @@ class VideoPlayer:
                         # after navigating away and back). The cache entry is popped
                         # below, but the widget may still be in a feed.
                         old_video._pipeline = None
+                        # VID-DECODE-UX: drop any unsupported-format overlay with
+                        # the torn-down pipeline so a rebuild starts clean.
+                        VideoPlayer._clear_overlay(old_video)
                     except Exception:
                         pass
 
@@ -1537,6 +1580,17 @@ class VideoPlayer:
         except Exception:
             pass
 
+        # VID-DECODE-UX: a real video pad has negotiated caps → remember it so the
+        # grace-window overlay never fires for a stream that DID produce video and
+        # only lost its pad later (mid-stream codec error). Sticky for the pipeline.
+        if caps_str not in ("none", "query-error"):
+            _v = getattr(pipeline, "_video", None)
+            if _v is not None:
+                try:
+                    _v._video_pad_seen = True
+                except Exception:
+                    pass
+
         decoders = []
         try:
 
@@ -1582,6 +1636,102 @@ class VideoPlayer:
             if isinstance(child, Gtk.Picture):
                 return child
         return None
+
+    # ------------------------------------------------------- VID-DECODE-UX
+    # A playbin3 that reaches PLAYING with audio but no decodable video (no
+    # video decoder for the codec, or dead/404 media that yields an audio-only
+    # stream) left the user staring at a black box with sound. Detect the
+    # missing video pad and replace the black paintable area with a plain,
+    # translatable label — audio is left running for users who want it.
+
+    @staticmethod
+    def _video_stream_present(pipeline):
+        """True only when the video branch is delivering negotiated caps.
+
+        Walks playbin3's video-sink the same way _inspect_pipeline does (descend
+        to the real gtk4paintablesink named 'sink', read its sink pad's current
+        caps). An unlinked pad — which is exactly what decodebin3 leaves when no
+        video decoder matched, or what an audio-only 404 stream produces — has no
+        current caps, so this returns False. A working video reports real caps,
+        matching the proven `video_caps=<resolution>` vs `video_caps=none` split
+        in the [PERF] logs."""
+        try:
+            sink = pipeline.get_property("video-sink")
+            if not sink:
+                return False
+            real = sink.get_by_name("sink") if hasattr(sink, "get_by_name") else None
+            pad = real.get_static_pad("sink") if real else sink.get_static_pad("sink")
+            if pad is None:
+                return False
+            return pad.get_current_caps() is not None
+        except Exception:
+            return False
+
+    @staticmethod
+    def _overlay_after_grace(pipeline, media_url=""):
+        """Grace-window deadline callback (returns False → single-shot).
+
+        If a video pad has appeared (or appears now), do nothing. Otherwise the
+        stream produced no video → show the unsupported-format label."""
+        try:
+            video = getattr(pipeline, "_video", None)
+            if video is None or getattr(video, "_pipeline", None) is None:
+                return False  # widget gone / evicted — nothing to overlay on
+            if getattr(video, "_video_pad_seen", False):
+                return False  # a real pad showed up earlier (600ms inspect)
+            if VideoPlayer._video_stream_present(pipeline):
+                video._video_pad_seen = True
+                return False
+            VideoPlayer._show_unsupported_overlay(video)
+            _vlog(
+                f"🎬[PERF] no video pad within {_OVERLAY_GRACE_MS}ms → "
+                f"unsupported overlay {media_url[:55]}"
+            )
+        except Exception:
+            pass
+        return False
+
+    @staticmethod
+    def _show_unsupported_overlay(video):
+        """Hide the black paintable area and center a translatable label over
+        it. Idempotent — never stacks a second label."""
+        if getattr(video, "_overlay_shown", False):
+            return
+        container = video.get_parent()
+        if container is None:
+            return
+        try:
+            label = Gtk.Label(label=_("This video can't be played on this device"))
+            label.add_css_class("video-unsupported")
+            label.set_halign(Gtk.Align.CENTER)
+            label.set_valign(Gtk.Align.CENTER)
+            label.set_wrap(True)  # narrow phone screens (360px) must not clip
+            label.set_max_width_chars(24)
+            label.set_vexpand(True)
+            video.set_visible(False)  # drop the black frame out of the layout
+            container.append(label)
+            video._overlay_shown = True
+            video._overlay_label = label
+            video._overlay_container = container
+        except Exception:
+            pass
+
+    @staticmethod
+    def _clear_overlay(video):
+        """Remove the unsupported-format label and make the video widget visible
+        again — teardown / rebuild path so a stale overlay never lingers."""
+        label = getattr(video, "_overlay_label", None)
+        if label is not None:
+            parent = label.get_parent()
+            if parent is not None:
+                parent.remove(label)
+        try:
+            video.set_visible(True)
+        except Exception:
+            pass
+        video._overlay_shown = False
+        video._overlay_label = None
+        video._overlay_container = None
 
     # ------------------------------------------------------------------ VID-1
     # Buffering UX: spinner+percent while the prefill queue fills, play only

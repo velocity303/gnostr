@@ -59,6 +59,7 @@ if pytest_prog.found()
   # VID-1: mobile video buffering — prefill props, threshold-gated play,
   # BUFFERING UX transitions + mid-playback pause-and-resume (mocked bus).
   test('test_video_buffering', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_buffering.py'], env: test_env, timeout: 120)
+  test('test_video_decode_overlay', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_decode_overlay.py'], env: test_env, timeout: 120)
   test('test_video_viewport_pause', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_viewport_pause.py'], env: test_env, timeout: 120)
   test('test_video_perf_cap', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_perf_cap.py'], env: test_env, timeout: 120)
   test('test_dm_relay_targeting', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_dm_relay_targeting.py'], env: test_env, timeout: 120)
