@@ -4,7 +4,8 @@ Media egress proxy env (VID-PROXY-MEDIA).
 GStreamer's own network elements (souphttpsrc via libsoup3, playbin3) build
 their sockets in C and bypass proxy_opener. libsoup3's SoupSession defaults
 to g_proxy_resolver_get_default() = glib-networking's resolver; forcing the
-env resolver (GIO_USE_PROXY_RESOLVER=env) + http_proxy=socks5://host:port
+environment resolver (GIO_USE_PROXY_RESOLVER=environment — the registered
+extension name, NOT "env") + http_proxy=socks5://host:port
 routes every media socket through the SOCKS endpoint. These tests pin the
 env contract and the yt-dlp --proxy wiring without touching the network.
 
@@ -25,13 +26,25 @@ NO_RDNS = {"proxy-remote-dns": False}
 
 
 @pytest.fixture(autouse=True)
-def _clean_proxy_env(monkeypatch):
-    """The module mutates os.environ; keep every test isolated."""
+def _clean_proxy_env():
+    """The module mutates os.environ; keep every test isolated.
+
+    Snapshot/restore by hand: monkeypatch.delenv(var, raising=False) records
+    NOTHING for a var that is absent at setup, so it cannot undo what the
+    test later sets — the vars would leak into every later test in the
+    session (and websocket-client honors http_proxy: the NWC wire tests
+    started dialing the leaked socks5:// proxy and timing out).
+    """
     from gnostr import proxy_env
 
-    for var in proxy_env._ENV_VARS + (proxy_env._RESOLVER_VAR, "all_proxy"):
-        monkeypatch.delenv(var, raising=False)
+    names = proxy_env._ENV_VARS + (proxy_env._RESOLVER_VAR, "all_proxy")
+    saved = {name: os.environ.pop(name, None) for name in names}
     yield
+    for name, value in saved.items():
+        if value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = value
 
 
 def _on(**over):
@@ -60,7 +73,7 @@ def test_enabled_sets_env_resolver_and_socks5():
 
     url = proxy_env.apply_proxy_env(_on())
     assert url == "socks5://127.0.0.1:9050"
-    assert os.environ["GIO_USE_PROXY_RESOLVER"] == "env"
+    assert os.environ["GIO_USE_PROXY_RESOLVER"] == "environment"
     # The env resolver reads http_proxy (its catch-all default) — NOT
     # all_proxy (which glib-networking's env module ignores entirely).
     assert os.environ["http_proxy"] == "socks5://127.0.0.1:9050"

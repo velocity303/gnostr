@@ -177,6 +177,20 @@
             ]
         },
         {
+            "name": "glib-env-proxy-resolver",
+            "buildsystem": "simple",
+            "build-commands": [
+                "gcc -O2 -fPIC -shared -DGENVIRONMENTPROXY_MODULE -I. environmentproxy-module.c genvironmentproxyresolver.c $(pkg-config --cflags --libs gio-2.0) -o libgioenvironmentproxy.so",
+                "install -D libgioenvironmentproxy.so /app/lib/gio/modules/libgioenvironmentproxy.so"
+            ],
+            "sources": [
+                {
+                    "type": "dir",
+                    "path": "flatpak/envmod"
+                }
+            ]
+        },
+        {
             "name": "gnostr",
             "buildsystem": "meson",
             "sources": [

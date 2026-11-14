@@ -7,9 +7,12 @@ C. Verified facts behind this module:
 
 - libsoup3's SoupSession defaults its ``proxy-resolver`` to
   ``g_proxy_resolver_get_default()`` — i.e. glib-networking's resolver.
-- glib-networking's *env* resolver (forced with ``GIO_USE_PROXY_RESOLVER=env``)
-  reads ``http_proxy`` / ``https_proxy`` / ``ftp_proxy`` / ``no_proxy`` and
-  feeds them to a GSimpleProxyResolver. It does NOT read ``all_proxy``
+- The runtime ships no *environment* resolver, so the Flatpak vendors and
+  builds glib-networking's ``environment`` module (``flatpak/envmod/`` →
+  ``/app/lib/gio/modules/libgioenvironmentproxy.so``). It is forced with
+  ``GIO_USE_PROXY_RESOLVER=environment`` (the registered extension name —
+  NOT ``env``) and reads ``http_proxy`` / ``https_proxy`` / ``ftp_proxy`` /
+  ``no_proxy`` into a GSimpleProxyResolver. It does NOT read ``all_proxy``
   (audited glib-networking 2.80.1 proxy/environment/genvironmentproxyresolver.c)
   — ``http_proxy`` is its documented catch-all default for every protocol.
 - GSimpleProxyResolver understands the ``socks5://`` scheme and GSocketClient
@@ -20,10 +23,11 @@ C. Verified facts behind this module:
   proxy verbatim), which is exactly tor's requirement for `.onion` media.
 
 The env is (re-)applied at every media pipeline build, not at process start:
-libsoup reads the resolver per SoupSession and GStreamer builds one per
-playbin3, so a Settings toggle takes effect on the next video without any
-relaunch. Proxy disabled ⇒ the vars are cleared ⇒ direct egress, zero
-behavior change (spec §4).
+libsoup reads the resolver per SoupSession and glib caches the default
+resolver only by WEAKREF (gio/giomodule.c ``_g_io_module_get_default``), so a
+fresh pipeline after the old one is torn down re-reads this env — a Settings
+toggle takes effect on the next video without any relaunch. Proxy disabled ⇒
+the vars are cleared ⇒ direct egress, zero behavior change (spec §4).
 """
 
 import os
@@ -102,7 +106,7 @@ def apply_proxy_env(settings=None):
     if url is None:
         clear_proxy_env()
         return None
-    os.environ[_RESOLVER_VAR] = "env"
+    os.environ[_RESOLVER_VAR] = "environment"
     for var in _ENV_VARS:
         os.environ[var] = url
     return url
