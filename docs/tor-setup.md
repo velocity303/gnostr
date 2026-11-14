@@ -104,3 +104,30 @@ all go through tor; gnostr makes no other outbound connections. gnostr does
 not isolate circuits per relay (all traffic shares tor's circuits), and it
 never falls back to clearnet for an `.onion` endpoint — if tor is down, onion
 relays simply stay inactive.
+
+## 6. Media egress and the leak test
+
+Media takes two paths, both proxied when the toggle is on:
+
+- **Streaming (playbin3 / souphttpsrc):** GStreamer builds its sockets in C,
+  so gnostr routes it through GLib's own proxy stack — before every pipeline
+  build it sets `GIO_USE_PROXY_RESOLVER=env` plus
+  `http_proxy=socks5://127.0.0.1:9050` (glib-networking's env resolver feeds
+  that URL to a GSimpleProxyResolver and libsoup3 performs the SOCKS5
+  handshake; the hostname is sent to tor verbatim, so `.onion` media resolves
+  remotely). The env is re-applied per video, so toggling in Settings takes
+  effect on the **next playback** — no relaunch required. Note `all_proxy`
+  does *not* work here: glib-networking's env module only reads
+  `http_proxy`/`https_proxy`/`no_proxy`.
+- **YouTube (yt-dlp local mux):** yt-dlp is invoked with
+  `--proxy socks5h://127.0.0.1:9050` and the muxed file plays locally.
+
+Verify nothing leaks while a video plays — every media TCP connection should
+be to the SOCKS port, never to a media host:
+
+```bash
+ss -tnp | grep gnostr          # all ESTABLISHED peers should be 127.0.0.1:9050
+```
+
+With the proxy disabled the env is cleared and media dials direct, exactly
+as before the tor feature existed.

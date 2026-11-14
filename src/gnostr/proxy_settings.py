@@ -74,10 +74,21 @@ def proxy_get(key, fallback=None):
             return fallback
         kind = _PROXY_KEYS[key]
         if kind == "b":
-            return s.get_boolean(key)
+            value = s.get_boolean(key)
+            return value if isinstance(value, bool) else fallback
         if kind == "i":
-            return s.get_int(key)
-        return s.get_string(key) or fallback
+            value = s.get_int(key)
+            # bool is an int subclass; a bool here is as wrong as a Mock.
+            return (
+                value
+                if isinstance(value, int) and not isinstance(value, bool)
+                else fallback
+            )
+        value = s.get_string(key)
+        # isinstance also guards the mocked-Gio dev/test path, where every
+        # getter returns a truthy Mock — a Mock URL would poison the env
+        # resolver (proxy_env) just as surely as it would a relay WS URL.
+        return value if isinstance(value, str) and value else fallback
     except Exception:
         return fallback
 

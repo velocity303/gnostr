@@ -26,6 +26,7 @@ from . import nostr_utils
 from . import proxy_opener
 from . import media_resolver
 from . import video_probe
+from . import proxy_env
 from .markup import emphasis_to_pango
 
 # VID-DECODE-UX: translatable UI strings. At runtime gnostr.in calls
@@ -988,18 +989,25 @@ def _youtube_download(url):
     try:
         out_dir = _youtube_cache_dir()
         os.makedirs(out_dir, exist_ok=True)
+        cmd = [
+            "yt-dlp",
+            "--no-warnings",
+            "--no-progress",
+            "--no-playlist",
+            "-f",
+            "bv*[height<=720]+ba/b[height<=720]/b",
+            "-o",
+            os.path.join(out_dir, "%(id)s.%(ext)s"),
+        ]
+        # VID-PROXY-MEDIA: yt-dlp speaks the curl dialect — socks5h when
+        # remote DNS is on (default) so .onion hostnames go to tor verbatim.
+        # Read at call time: a Settings toggle applies to the next download.
+        dl_proxy = proxy_env.socks_dl_url()
+        if dl_proxy:
+            cmd += ["--proxy", dl_proxy]
+        cmd.append(url)
         subprocess.run(
-            [
-                "yt-dlp",
-                "--no-warnings",
-                "--no-progress",
-                "--no-playlist",
-                "-f",
-                "bv*[height<=720]+ba/b[height<=720]/b",
-                "-o",
-                os.path.join(out_dir, "%(id)s.%(ext)s"),
-                url,
-            ],
+            cmd,
             capture_output=True,
             text=True,
             timeout=300,
@@ -1609,6 +1617,13 @@ class VideoPlayer:
             # registered in this sandbox; decodebin3 picks them by rank and
             # falls back to software automatically when absent/unsupported.
             hw_decode_report()
+
+            # VID-PROXY-MEDIA: (re-)apply the SOCKS env right before the
+            # pipeline is built. libsoup3 reads glib-networking's env
+            # resolver per SoupSession and playbin3 builds one per launch,
+            # so this covers every media socket (souphttpsrc, HLS, ...)
+            # without a relaunch; proxy OFF clears the vars = direct egress.
+            proxy_env.apply_proxy_env()
 
             # Create playbin3 with just the URI — it handles all formats internally
             pipeline = Gst.parse_launch(f"playbin3 uri={url}")
