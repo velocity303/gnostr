@@ -89,6 +89,8 @@ if pytest_prog.found()
   # + client wiring (legacy migration, role routing, NIP-65 10002 markers,
   # parking, reorder persistence, import merge, activity-log role tags).
   test('test_relay_entries', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_relay_entries.py'], env: test_env, timeout: 120)
+  # BADGES (spec badges-ux-v1): NIP-58 fetch dedupe, chip ladder, dialogs.
+  test('test_badges', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_badges.py'], env: test_env, timeout: 120)
   test('test_relay_roles_client', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_relay_roles_client.py'], env: test_env, timeout: 120)
   # THREAD-TRUNC regression lives in test_feed_collapse (util.collapse is
   # the single token-safe truncation helper for hero + feed).

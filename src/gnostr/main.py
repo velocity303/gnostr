@@ -2052,6 +2052,13 @@ class GnostrApp(Adw.Application):
             "headerbar button.suggested-action { background-image: none;"
             " background-color: @accent_bg_color;"
             " color: @accent_fg_color; }"
+            # NIP-58 badge monogram chip (spec badges-ux-v1 §Q4 ladder step
+            # 2): INK circle + warm glyph, used when a definition has no
+            # image/thumb. Sizes are set in code (set_size_request).
+            ".badge-monogram { background-color: #282620; color: #f5f2ea;"
+            " border: 1px solid alpha(#f5f2ea, 0.35); border-radius: 999px;"
+            " font-weight: bold; }"
+            ".badge-monogram-lg { font-size: 36px; }"
         )
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION        )

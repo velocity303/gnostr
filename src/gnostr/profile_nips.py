@@ -164,6 +164,39 @@ def parse_external_identities(event: dict) -> list:
 # --- NIP-58 profile badges ---
 
 
+def parse_badge_coord(coord: str):
+    """Split a NIP-58 addressable coordinate 'kind:pubkey:d-tag' into
+    (kind, pubkey, d_tag). The d-tag may itself contain ':', so split with
+    maxsplit=2. Returns None for a malformed or non-30009 coordinate
+    (badges-ux-v1 spec: only kind-30009 definitions are fetchable).
+    """
+    if not coord or not isinstance(coord, str):
+        return None
+    parts = coord.split(":", 2)
+    if len(parts) != 3:
+        return None
+    kind, pubkey, d_tag = parts
+    if kind != "30009" or not pubkey or not d_tag:
+        return None
+    return kind, pubkey, d_tag
+
+
+def badge_monogram(name: str, coord: str = "") -> str:
+    """First-character monogram for a badge with no image/thumb
+    (badges-ux-v1 spec §Q4 ladder step 2). First char of `name` (100%
+    coverage in sampled defs); falls back to the first char of the coord's
+    d-tag; '🏅' only when BOTH are empty (0% in sample — last resort).
+    """
+    text = (name or "").strip()
+    if not text and coord:
+        parsed = parse_badge_coord(coord)
+        text = parsed[2] if parsed else coord
+    text = text.strip()
+    if not text:
+        return "🏅"
+    return text[0].upper()
+
+
 def parse_profile_badges(event: dict) -> list:
     """Parse NIP-58 profile badges from a kind-10008 event.
 

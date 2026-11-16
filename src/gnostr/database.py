@@ -106,8 +106,39 @@ class Database:
                     d_tag TEXT,
                     name TEXT,
                     image TEXT,
+                    thumb TEXT,
                     description TEXT,
                     updated_at INTEGER
+                )
+            """)
+            # thumb arrived with spec badges-ux-v1 (P0): existing DBs predate
+            # the column — same try/except ALTER migration pattern as the
+            # profiles columns above.
+            bd_cols = [
+                r[1]
+                for r in cursor.execute(
+                    "PRAGMA table_info(badge_definitions)"
+                ).fetchall()
+            ]
+            if "thumb" not in bd_cols:
+                try:
+                    cursor.execute(
+                        "ALTER TABLE badge_definitions ADD COLUMN thumb TEXT"
+                    )
+                except Exception:
+                    pass
+
+            # NIP-58 badge awards (kind 8): when a user earned a badge, for
+            # the dialog's "awarded <date>" line (spec badges-ux-v1 P1).
+            # Keyed by (awarded-pubkey, definition coordinate) — a re-award
+            # replaces the older date.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS badge_awards (
+                    pubkey TEXT,
+                    coordinate TEXT,
+                    award_id TEXT,
+                    awarded_at INTEGER,
+                    PRIMARY KEY(pubkey, coordinate)
                 )
             """)
 
@@ -808,9 +839,10 @@ class Database:
                 cursor = self.conn.cursor()
                 cursor.execute(
                     "INSERT INTO badge_definitions (coordinate, pubkey, d_tag, "
-                    "name, image, description, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                    "name, image, thumb, description, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
                     "ON CONFLICT(coordinate) DO UPDATE SET "
                     "name=excluded.name, image=excluded.image, "
+                    "thumb=excluded.thumb, "
                     "description=excluded.description, updated_at=excluded.updated_at",
                     (
                         coordinate,
@@ -818,6 +850,7 @@ class Database:
                         d_tag,
                         self._tag_value(event, "name"),
                         self._tag_value(event, "image"),
+                        self._tag_value(event, "thumb"),
                         self._tag_value(event, "description"),
                         event["created_at"],
                     ),
@@ -833,7 +866,7 @@ class Database:
         with self.lock:
             cursor = self.conn.cursor()
             cursor.execute(
-                "SELECT coordinate, pubkey, d_tag, name, image, description "
+                "SELECT coordinate, pubkey, d_tag, name, image, thumb, description "
                 "FROM badge_definitions WHERE coordinate = ?",
                 (coordinate,),
             )
@@ -845,8 +878,55 @@ class Database:
                     "d_tag": row[2],
                     "name": row[3],
                     "image": row[4],
-                    "description": row[5],
+                    "thumb": row[5],
+                    "description": row[6],
                 }
+            return None
+
+    def save_badge_award(self, event):
+        """Store a NIP-58 kind-8 award date. The awardee is the first `p`
+        tag, the definition coordinate is the `a` tag; either missing means
+        the award cannot be attributed and is skipped."""
+        if not self.conn:
+            return
+        awardee = self._tag_value(event, "p")
+        coordinate = self._tag_value(event, "a")
+        if not awardee or not coordinate:
+            return
+        with self.lock:
+            try:
+                cursor = self.conn.cursor()
+                cursor.execute(
+                    "INSERT INTO badge_awards (pubkey, coordinate, award_id, "
+                    "awarded_at) VALUES (?, ?, ?, ?) "
+                    "ON CONFLICT(pubkey, coordinate) DO UPDATE SET "
+                    "award_id=excluded.award_id, awarded_at=excluded.awarded_at",
+                    (
+                        awardee,
+                        coordinate,
+                        event.get("id", ""),
+                        event.get("created_at", 0),
+                    ),
+                )
+                self.conn.commit()
+            except Exception as e:
+                print(f"⚠️ DB Badge Award Error: {e}")
+
+    def get_badge_award(self, pubkey, coordinate):
+        """Return {'award_id', 'awarded_at'} for a (pubkey, coord) award, or
+        None when the award date is unknown."""
+        if not self.conn:
+            return None
+        with self.lock:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "SELECT award_id, awarded_at FROM badge_awards "
+                "WHERE pubkey = ? AND coordinate = ?",
+                (pubkey, coordinate),
+            )
+            row = cursor.fetchone()
+            if row:
+                return {"award_id": row[0], "awarded_at": row[1]}
             return None
 
     @staticmethod

@@ -9,6 +9,7 @@ install_data(
     'feed_view.py',
     'post_widget.py',
     'profile_view.py',
+    'badge_dialog.py',
     'thread_view.py',
     'followers_list_view.py',
     'muted_list_view.py',

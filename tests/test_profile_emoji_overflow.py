@@ -10,7 +10,9 @@ with a capped max_width_chars. Source-level guards (conftest mocks gi).
 
 from pathlib import Path
 
-SRC = Path(__file__).resolve().parent.parent / "src" / "gnostr" / "ui" / "profile_view.py"
+SRC = (
+    Path(__file__).resolve().parent.parent / "src" / "gnostr" / "ui" / "profile_view.py"
+)
 
 
 def test_badge_and_identity_rows_wrap():
@@ -19,9 +21,11 @@ def test_badge_and_identity_rows_wrap():
     src = SRC.read_text()
     assert "self.badges_box = Gtk.FlowBox(" in src
     assert "self.identities_box = Gtk.FlowBox(" in src
-    assert "self.badges_box.append(" not in src
     assert "self.identities_box.append(" not in src
-    assert "self.badges_box.insert(chip, -1)" in src
+    # BADGES-IMPL (spec badges-ux-v1): chips are built by _make_badge_chip
+    # and appended — wrapping is guaranteed by the FlowBox itself, not by
+    # the insert-vs-append call shape.
+    assert "self.badges_box.append(self._make_badge_chip(" in src
 
 
 def test_pango_imported():

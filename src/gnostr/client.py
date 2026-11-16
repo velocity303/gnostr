@@ -1156,6 +1156,10 @@ class NostrClient(GObject.Object):
         # deliver here; events failing the id-recompute + BIP-340 gate are
         # dropped at the gate and never emitted.
         "pack-event-received": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
+        # badge-definition-updated: (coordinate:str) — a kind-30009 badge
+        # definition landed (spec badges-ux-v1 P0: lets an open ProfileView
+        # re-render chips without a page reload)
+        "badge-definition-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         # dm-conversations-updated: (peer_pk:str) — the DM gateway persisted a
         # rumor (inbound or our outbound self-copy); inbox/thread views refresh.
         "dm-conversations-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
@@ -1257,6 +1261,8 @@ class NostrClient(GObject.Object):
         self.requested_profiles = {}  # pubkey -> last request timestamp (TTL cache)
         self.requested_external_ids = {}  # NIP-39 kind-10011 TTL cache
         self.requested_badges = {}  # NIP-58 kind-10008 TTL cache
+        self.requested_badge_defs = {}  # NIP-58 kind-30009 coord TTL cache
+        self.requested_badge_awards = {}  # NIP-58 kind-8 award REQ TTL cache
         # NIP-17 relay targeting: peer -> (timestamp, [relay urls]) from their
         # kind-10050. Same TTL-cache pattern as requested_external_ids (10011).
         self.dm_relay_cache = {}
@@ -3392,11 +3398,30 @@ class NostrClient(GObject.Object):
             badges = gnostr.profile_nips.parse_profile_badges(ev)
             if badges:
                 self.db.save_profile_badges(pubkey, badges)
+                # P0 fetch gap (spec badges-ux-v1 §Q2): definitions were only
+                # ever stored by accident. Pull any coord not yet cached.
+                missing = [c for c, _ in badges if not self.db.get_badge_definition(c)]
+                if missing:
+                    self.fetch_badge_definitions(missing)
                 GLib.idle_add(self.emit, "badges-updated", pubkey)
+
+        elif kind == 8:
+            # NIP-58 badge award — store the date for 'awarded <date>' (P1)
+            self.db.save_badge_award(ev)
 
         elif kind == 30009:
             # NIP-58 badge definition — store for later image resolution
             self.db.save_badge_definition(ev)
+            # Let an open ProfileView re-render its chips without a reload
+            d_tag = ""
+            for t in ev.get("tags", []):
+                if len(t) >= 2 and t[0] == "d":
+                    d_tag = t[1]
+                    break
+            if d_tag:
+                GLib.idle_add(
+                    self.emit, "badge-definition-updated", f"30009:{pubkey}:{d_tag}"
+                )
 
         elif kind == 10063:
             # NIP-B7: author's Blossom server list (NIPW-P1 read-side media
@@ -4964,7 +4989,6 @@ class NostrClient(GObject.Object):
         if changed:
             self._save_applied_packs(new_reg)
 
-
     def fetch_contacts_for(self, pubkey):
         """Fetch any user's newest kind-3 contact list (kind-3 is
         replaceable — one event is the whole list)."""
@@ -5032,6 +5056,60 @@ class NostrClient(GObject.Object):
                 f"blossom_{pubkey[:8]}",
                 {"kinds": [10063], "authors": [pubkey], "limit": 1},
             )
+
+    def fetch_badge_definitions(self, coords, ttl=3600):
+        """Fetch kind-30009 badge definitions for '30009:issuer:d' coords
+        (spec badges-ux-v1 P0). The `#a` coord filter is spec-valid but
+        empirically unsupported (nos.lol/primal/purplepag.es/nostr.mom all
+        return 0 hits — nostr.mom holds the event and still ignores `#a`),
+        so each coord is REQ'd as authors+#d. TTL-dict dedupe mirrors
+        fetch_badges so repeat profile views issue no duplicate REQs
+        (acceptance criterion 6). Never uses `#a`."""
+        now = time.time()
+        if len(self.requested_badge_defs) > 512:
+            for k in [
+                k for k, ts in self.requested_badge_defs.items() if now - ts >= ttl
+            ]:
+                del self.requested_badge_defs[k]
+        for coord in coords:
+            parsed = gnostr.profile_nips.parse_badge_coord(coord)
+            if not parsed:
+                continue
+            _kind, issuer, d_tag = parsed
+            if (
+                coord in self.requested_badge_defs
+                and (now - self.requested_badge_defs[coord]) < ttl
+            ):
+                continue
+            self.requested_badge_defs[coord] = now
+            for r in self.active_relays.values():
+                r.request_once(
+                    nip01_sub_id(f"badgedef_{issuer[:8]}_{d_tag}"),
+                    {"kinds": [30009], "authors": [issuer], "#d": [d_tag], "limit": 1},
+                )
+
+    def fetch_badge_awards(self, pubkey, award_ids, ttl=3600):
+        """Batch-REQ kind-8 award events by id (spec badges-ux-v1 P1) so the
+        badge dialog can show 'awarded <date>'. Relay hints on 10008 `e`
+        tags are only 13% covered — active relays suffice (spec fetch
+        probe: ids REQ hits nos.lol with no hint). TTL-dict per pubkey."""
+        now = time.time()
+        if (
+            pubkey in self.requested_badge_awards
+            and (now - self.requested_badge_awards[pubkey]) < ttl
+        ):
+            return
+        ids = [i for i in award_ids if i]
+        if not ids:
+            return
+        self.requested_badge_awards[pubkey] = now
+        for i in range(0, len(ids), 50):
+            chunk = ids[i : i + 50]
+            for r in self.active_relays.values():
+                r.request_once(
+                    nip01_sub_id(f"badgeawd_{pubkey[:8]}_{i // 50}"),
+                    {"ids": chunk, "limit": 50},
+                )
 
     def fetch_thread(self, root_id):
         # Engagement audit item 5: the old caps (replies 50 / reactions 100 /

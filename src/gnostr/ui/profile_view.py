@@ -8,7 +8,11 @@ from .. import profile_nips, vocab
 from ..nostr_utils import hex_to_npub
 from ..renderer import ContentRenderer, ImageLoader, VideoPlayer
 from ..util import collapse as collapse_util
+from .badge_dialog import BadgeDialog, BadgeListDialog, badge_visual
 from .post_widget import PostWidget, TrustStubWidget
+
+# Spec badges-ux-v1 §Q6: cap the profile chip strip; '+N' opens the rest.
+BADGE_STRIP_CAP = 16
 
 
 class ProfileView(Adw.Bin):
@@ -208,6 +212,22 @@ class ProfileView(Adw.Bin):
             max_children_per_line=32,
         )
         header.append(self.badges_box)
+        # Live refresh: 10008 arrival or a late 30009 definition re-renders
+        # the chips in place (spec badges-ux-v1 §Q5, no page reload).
+        # Handler ids are disconnected on destroy — same leak discipline as
+        # _prof_sig above: a popped page must not keep receiving signals.
+        self._badge_sigs = (
+            self.main_window.client.connect("badges-updated", self._on_badges_updated),
+            self.main_window.client.connect(
+                "badge-definition-updated", self._on_badge_def_updated
+            ),
+        )
+        self.connect(
+            "destroy",
+            lambda *_: [
+                self.main_window.client.disconnect(h) for h in self._badge_sigs
+            ],
+        )
         self._render_badges()
 
         # Following count — tappable, opens the Follows list for this pubkey
@@ -389,33 +409,77 @@ class ProfileView(Adw.Bin):
             self.identities_box.insert(btn, -1)
 
     def _render_badges(self):
-        """Render NIP-58 profile badges. Resolves kind-30009 definitions for
-        image URLs when cached; otherwise shows a placeholder count."""
-        badges = self.main_window.db.get_profile_badges(self.pubkey)
-        if not badges:
+        """Render the NIP-58 badge chip strip (spec badges-ux-v1 §Q4).
+        Ladder: kind-30009 thumb/image → monogram chip; never a bare 🏅.
+        Beyond BADGE_STRIP_CAP the rest collapses into a '+N' button that
+        opens the full list (§Q6). Definitions and award dates are pulled
+        here too — TTL-deduped inside the client, so repeat renders (and
+        the badges-updated re-renders) issue no duplicate REQs."""
+        while True:
+            child = self.badges_box.get_first_child()
+            if child is None:
+                break
+            self.badges_box.remove(child)
+        pairs = [
+            p
+            for p in self.main_window.db.get_profile_badges(self.pubkey)
+            if isinstance(p, list) and len(p) >= 2
+        ]
+        if not pairs:
             return
-        for pair in badges:
-            if not isinstance(pair, list) or len(pair) < 2:
-                continue
-            coord = pair[0]
-            definition = self.main_window.db.get_badge_definition(coord)
-            if definition and definition.get("image"):
-                ImageLoader.load_avatars(
-                    definition["image"],
-                    lambda t, d=definition: self._append_badge_image(t, d),
-                )
-            else:
-                # No cached definition — show a placeholder chip
-                chip = Gtk.Label(label="🏅", css_classes=["caption"])
-                self.badges_box.insert(chip, -1)
+        missing = [
+            p[0] for p in pairs if not self.main_window.db.get_badge_definition(p[0])
+        ]
+        if missing:
+            self.main_window.client.fetch_badge_definitions(missing)
+        self.main_window.client.fetch_badge_awards(self.pubkey, [p[1] for p in pairs])
+        for coord, _award_id in pairs[:BADGE_STRIP_CAP]:
+            self.badges_box.append(self._make_badge_chip(coord))
+        extra = len(pairs) - BADGE_STRIP_CAP
+        if extra > 0:
+            more = Gtk.Button(label=f"+{extra}", css_classes=["flat", "pill"])
+            more.connect("clicked", lambda b: self._open_badge_list(pairs))
+            self.badges_box.append(more)
 
-    def _append_badge_image(self, texture, definition):
-        if texture:
-            img = Gtk.Image.new_from_paintable(texture)
-            img.set_size_request(48, 48)
-            img.set_tooltip_text(definition.get("name", ""))
-            self.badges_box.insert(img, -1)
-        return False
+    def _make_badge_chip(self, coord):
+        definition = self.main_window.db.get_badge_definition(coord) or {}
+        name = definition.get("name") or ""
+        chip = Gtk.Button(css_classes=["flat"])
+        # Tooltip is a desktop nicety only — the tap dialog is the detail
+        # path (tooltips are dead on touch, spec §Q5).
+        chip.set_tooltip_text(name or "Badge")
+        row = Gtk.Box(spacing=6)
+        row.append(badge_visual(definition, coord, 40))
+        if name:
+            lbl = Gtk.Label(label=name, css_classes=["caption"])
+            lbl.set_max_width_chars(14)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            row.append(lbl)
+        chip.set_child(row)
+        chip.connect("clicked", lambda b: self._open_badge_dialog(coord))
+        return chip
+
+    def _open_badge_dialog(self, coord):
+        definition = self.main_window.db.get_badge_definition(coord) or {}
+        award = self.main_window.db.get_badge_award(self.pubkey, coord)
+        BadgeDialog(self.main_window, definition, coord, award).present()
+
+    def _open_badge_list(self, pairs):
+        BadgeListDialog(self.main_window, self.pubkey, pairs).present()
+
+    def _on_badges_updated(self, _client, pubkey):
+        # Refresh in place — no page reload (spec §Q5). Skip when popped
+        # from the nav stack (dm_inbox unrealized-guard pattern).
+        if pubkey == self.pubkey and self.get_realized():
+            self._render_badges()
+
+    def _on_badge_def_updated(self, _client, coordinate):
+        if not self.get_realized():
+            return
+        for p in self.main_window.db.get_profile_badges(self.pubkey):
+            if isinstance(p, list) and p and p[0] == coordinate:
+                self._render_badges()
+                break
 
     def _open_url(self, url):
         try:
