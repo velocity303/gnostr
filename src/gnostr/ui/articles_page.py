@@ -34,7 +34,7 @@ user can see why a loosely-matched comment is there; the precise primary
 chain renders no caption. Every async step carries a watchdog + visible
 Retry (GroupDetailPage reliability house rule).
 
-DraftsPage (card C4): NIP-63 kind-31234 list (title, kind, updated, word
+DraftsPage (card C4): NIP-37 kind-31234 list (title, kind, updated, word
 count) via client.fetch_drafts + per-row View / Publish / Delete actions.
 Publish rebuilds the unsigned 30023 template (longform.build_article_from_draft)
 and hands it to client.publish_draft_article; delete hands the wrap id to
@@ -718,7 +718,7 @@ class ArticleReaderPage(Gtk.Box):
 
 
 class DraftsPage(Gtk.Box):
-    """Draft management list (card C4): read NIP-63 kind-31234 wraps (and
+    """Draft management list (card C4): read NIP-37 kind-31234 wraps (and
     legacy kind-30024 drafts when relays carry them, labelled 'legacy').
     Per-row View / Publish / Delete: the row hands an UNSIGNED 30023
     template or the wrap id to the client — signing + relay fan stay

@@ -379,7 +379,7 @@ class MainWindow(Adw.ApplicationWindow):
         self.content_nav.push(page)
 
     def show_drafts(self):
-        """Open the read-only drafts list (NIP-63 31234; no composer in P1)."""
+        """Open the read-only drafts list (NIP-37 31234; no composer in P1)."""
         try:
             from gnostr.ui.articles_page import DraftsPage
         except ImportError:
