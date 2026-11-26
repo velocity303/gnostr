@@ -20,6 +20,9 @@ install_data(
     'key_manager.py',
     'nip49.py',
     'nostr_utils.py',
+    # NIPW1126-P1: relay capability sentinel + NIP-51 pure planner (gi-free)
+    'nip51.py',
+    'relay_sentinel.py',
     'relay_entries.py',
     'groups.py',
     'longform.py',

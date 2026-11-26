@@ -73,6 +73,9 @@ if pytest_prog.found()
   test('test_relay_log_wrap', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_relay_log_wrap.py'], env: test_env, timeout: 120)
   # HYGIENE t_1c40a299: NIP-01 sub_id <64-char clamp (REQ/CLOSE parity).
   test('test_subid_nip01', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_subid_nip01.py'], env: test_env, timeout: 120)
+  # NIPW1126-P1 (spec nipw1126-p1-final-v1): 19 vector groups + byte-exact
+  # fixtures run against the shipped relay_sentinel / nip51 / house verifier.
+  test('test_nipw1126_p1_vectors', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_nipw1126_p1_vectors.py'], env: test_env, timeout: 300)
   # RELSET-2 (spec relays-and-settings-v1 §A): relay_entries pure data model
   # + client wiring (legacy migration, role routing, NIP-65 10002 markers,
   # parking, reorder persistence, import merge, activity-log role tags).
