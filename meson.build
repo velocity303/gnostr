@@ -58,6 +58,10 @@ if pytest_prog.found()
   test('test_settings_no_sync_secrets', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_settings_no_sync_secrets.py'], env: test_env, timeout: 120)
   test('test_zap_flood_pipeline', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_zap_flood_pipeline.py'], env: test_env, timeout: 120)
   test('test_markup', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_markup.py'], env: test_env, timeout: 120)
+  # nipw1126-p1 acceptance gates: 19 byte-exact vector groups against the
+  # shipped planner modules, plus the client-side sentinel seams.
+  test('test_nipw1126_p1_vectors', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_nipw1126_p1_vectors.py'], env: test_env, timeout: 180)
+  test('test_nipw1126_p1_client_seams', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_nipw1126_p1_client_seams.py'], env: test_env, timeout: 120)
   test('test_feed_collapse', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_feed_collapse.py'], env: test_env, timeout: 120)
   test('test_trust_shield', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_trust_shield.py'], env: test_env, timeout: 120)
   test('test_uploader', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_uploader.py'], env: test_env, timeout: 120)

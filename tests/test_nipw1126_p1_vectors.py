@@ -21,14 +21,15 @@ import hashlib
 import json
 import os
 
-from gnostr import nip51
+from gnostr import nip51, nostr_utils
 from gnostr import relay_sentinel as rs
-from gnostr import nostr_utils
 from gnostr.zaps.request import verify_event_sig
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 MANIFEST_PATH = os.path.join(HERE, "fixtures", "nipw1126_p1_test_vectors.json")
-EVENTS_NDJSON = os.path.join(HERE, "fixtures", "nipw1126-p1", "p1_fixtures_events.ndjson")
+EVENTS_NDJSON = os.path.join(
+    HERE, "fixtures", "nipw1126-p1", "p1_fixtures_events.ndjson"
+)
 REQ_NDJSON = os.path.join(HERE, "fixtures", "nipw1126-p1", "p1_fixtures_req.ndjson")
 
 EVENTS_SHA256 = "899e20936a1107e21122b5b6cc27f410209f373e6bcb9005ce4ed514ffb7b704"
@@ -40,9 +41,9 @@ SEC2 = "0" * 63 + "2"
 A1 = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
 A2 = "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
 
-TS = 1893456000          # pinned created_at (deviation D2)
-TS6 = 1893456001         # TV6 shrink timestamp (monotonic +1)
-FETCH_PIN = 1795692600   # pinned NIP-11 fetched_at in capability_record_fixtures
+TS = 1893456000  # pinned created_at (deviation D2)
+TS6 = 1893456001  # TV6 shrink timestamp (monotonic +1)
+FETCH_PIN = 1795692600  # pinned NIP-11 fetched_at in capability_record_fixtures
 
 KIND3, KIND10000, KIND30000, KIND10021 = 3, 10000, 30000, 10021
 
@@ -65,10 +66,22 @@ def _canon(obj):
     return json.dumps(obj, separators=(",", ":"), ensure_ascii=False)
 
 
+def _strip_plan(events):
+    """Order/run-invariance view: every plan field except the clock."""
+    return [
+        _canon({k: v for k, v in e.items() if k != "created_at"})
+        for e in sorted(events, key=lambda e: (e["kind"], e["tags"][0]))
+    ]
+
+
 def _event_bytes(ev):
     """Fixture wire bytes, pinned key order (id/sig last)."""
-    return _canon({k: ev[k] for k in
-                   ("pubkey", "kind", "created_at", "tags", "content", "id", "sig")})
+    return _canon(
+        {
+            k: ev[k]
+            for k in ("pubkey", "kind", "created_at", "tags", "content", "id", "sig")
+        }
+    )
 
 
 def _event_lines():
@@ -134,6 +147,7 @@ def expect(gid):
 # ------------------------------------------------------------ fixture integrity
 def test_p1_fixture_files_sha256_match_audit_pins():
     import hashlib as _h
+
     with open(EVENTS_NDJSON, "rb") as fh:
         assert _h.sha256(fh.read()).hexdigest() == EVENTS_SHA256
     with open(REQ_NDJSON, "rb") as fh:
@@ -157,6 +171,22 @@ def test_p1_fixture_refs_match_shipped_ndjson():
         assert verify_event_sig(ev) is True, ref["fixture"]
 
 
+def test_p1_all_19_vector_groups_have_a_test():
+    """Acceptance gate accounting: every group in the shipped vector file must
+    be exercised by this harness (via expect(<gid>) or @scenario(<gid>)), and
+    the group count must stay 19 as the audit pinned it."""
+    import re
+
+    gids = [v["id"] for v in VECTORS.values()]
+    assert len(gids) == 19, gids
+    src = open(__file__, encoding="utf-8").read()
+    refs = set(re.findall(r'expect\(\s*"([^"]+)"', src)) | set(
+        re.findall(r'@scenario\("([^"]+)"', src)
+    )
+    uncovered = [g for g in gids if g not in refs]
+    assert uncovered == [], f"vector groups with no test: {uncovered}"
+
+
 # =========================================================== TV0 reference 8x8
 def test_tv0_reference_planner_8x8_against_shipped_planner():
     """Re-executes the 8 pinned reference-planner scenarios against the shipped
@@ -167,6 +197,7 @@ def test_tv0_reference_planner_8x8_against_shipped_planner():
         def deco(fn):
             results[name] = fn()
             return fn
+
         return deco
 
     @scenario("tv1_acceptance_2001")
@@ -183,9 +214,8 @@ def test_tv0_reference_planner_8x8_against_shipped_planner():
     def _():
         a = nip51.build_contact_list_events(A1, follows(2001), [2000], TS)
         b = nip51.build_contact_list_events(A1, follows(2001), [2000, 4000, None], TS)
-        strip = lambda es: [_canon({k: v for k, v in e.items() if k != "created_at"})
-                            for e in sorted(es, key=lambda e: (e["kind"], e["tags"][0]))]
-        assert strip(a["events"]) == strip(b["events"]) and a["shards"] == b["shards"]
+        assert _strip_plan(a["events"]) == _strip_plan(b["events"])
+        assert a["shards"] == b["shards"]
         return a["cap"] == b["cap"] == 2000
 
     @scenario("tv3_no_advertised_caps_default")
@@ -213,42 +243,61 @@ def test_tv0_reference_planner_8x8_against_shipped_planner():
     @scenario("tv6_shrink_tombstones")
     def _():
         plan = nip51.build_contact_list_events(
-            A1, follows(1900), [2000], TS6,
-            prior_d_tags=["gnostr-follows-0", "gnostr-follows-1"])
+            A1,
+            follows(1900),
+            [2000],
+            TS6,
+            prior_d_tags=["gnostr-follows-0", "gnostr-follows-1"],
+        )
         tomb = [e for e in plan["events"] if e["kind"] == KIND30000]
         ptr = [e for e in plan["events"] if e["kind"] == KIND10021]
-        assert sorted(e["tags"][0][1] for e in tomb) == ["gnostr-follows-0",
-                                                          "gnostr-follows-1"]
+        assert sorted(e["tags"][0][1] for e in tomb) == [
+            "gnostr-follows-0",
+            "gnostr-follows-1",
+        ]
         assert all(len(e["tags"]) == 1 for e in tomb)
         assert len(ptr) == 1 and ptr[0]["tags"] == []
         return True
 
     @scenario("tv7_mute_vector")
     def _():
-        mutes = {"p": {seed_pk(7001), seed_pk(7000)},
-                 "word": {"linux is better", "scambait"},
-                 "t": {"politics"}, "e": {seed_pk(8000)}}
+        mutes = {
+            "p": {seed_pk(7001), seed_pk(7000)},
+            "word": {"linux is better", "scambait"},
+            "t": {"politics"},
+            "e": {seed_pk(8000)},
+        }
         ev, cap, trunc = nip51.mute_list_build(A1, mutes, [2000], TS)
         assert cap == 2000 and trunc is False and len(ev["tags"]) == 6
-        big = {"p": {seed_pk(i) for i in range(10)}, "word": {f"w{i}" for i in range(5)},
-               "t": {f"t{i}" for i in range(5)}, "e": {seed_pk(9000 + i) for i in range(5)}}
+        big = {
+            "p": {seed_pk(i) for i in range(10)},
+            "word": {f"w{i}" for i in range(5)},
+            "t": {f"t{i}" for i in range(5)},
+            "e": {seed_pk(9000 + i) for i in range(5)},
+        }
         ev2, cap2, trunc2 = nip51.mute_list_build(A1, big, [16], TS)
         assert cap2 == 16 and trunc2 is True and len(ev2["tags"]) == 16
         return True
 
     @scenario("tv8_mute_feed_filter")
     def _():
-        mutes = {"p": {A2}, "word": {"spamword"}, "t": {"spoilers"},
-                 "e": {_events_by_fixture()["F-TV8-EMUTE-TARGET"]["id"]}}
+        mutes = {
+            "p": {A2},
+            "word": {"spamword"},
+            "t": {"spoilers"},
+            "e": {_events_by_fixture()["F-TV8-EMUTE-TARGET"]["id"]},
+        }
         events = _events_by_fixture()
         want = expect("TV8-mute-feed-filter")
-        return all(nip51.mute_list_filter(mutes, events[fid]) == want[fid]
-                   for fid in want)
+        return all(
+            nip51.mute_list_filter(mutes, events[fid]) == want[fid] for fid in want
+        )
 
     assert results and all(v is not None for v in results.values())
     assert expect("TV0-reference-planner-8x8") == {"all_pass": True, "n_results": 8}
-    assert {"all_pass": all(results.values()), "n_results": len(results)} == \
-        expect("TV0-reference-planner-8x8")
+    assert {"all_pass": all(results.values()), "n_results": len(results)} == expect(
+        "TV0-reference-planner-8x8"
+    )
 
 
 # ================================================== TV1 acceptance (byte-exact)
@@ -269,7 +318,9 @@ def test_tv1_acceptance_2001_follows_cap2000_structural():
     assert len(ptr) == 1 and len(ptr[0]["tags"]) == exp["pointer_tags"]
     assert [t[1] for t in ptr[0]["tags"]] == exp["pointer_a_tags"]
     assert all(len(e["tags"]) <= 2000 for e in evs) is exp["all_events_le_cap"]
-    assert ([t[1] for t in head["tags"]] == canon[:1992]) is exp["head_is_prefix_mirror"]
+    assert ([t[1] for t in head["tags"]] == canon[:1992]) is exp[
+        "head_is_prefix_mirror"
+    ]
     rebuilt = [t[1] for e in shards for t in e["tags"][1:]]
     assert (rebuilt == canon) is exp["shards_rebuild_canon"]
     assert nip51.follow_sets_resolve(shards) == canon
@@ -292,7 +343,8 @@ def test_tv1_acceptance_2001_follows_cap2000_byte_exact_fixtures():
         # the pinned planner shim signs the identical digest
         assert nip51.sign_hex(planned, SEC1) == shipped[fid]["sig"], fid
     assert [verify_event_sig(shipped[f]) for f in order] == expect(
-        "TV1-acceptance-2001-folkcap2000")["verified_sigs"]
+        "TV1-acceptance-2001-folkcap2000"
+    )["verified_sigs"]
     assert {shipped[f]["id"] for f in order} == {
         "e0379eef73af1b1b9192f551906aa2924986cec433cca70a30c58577e7ea8378",
         "e23b12066aaf11e45ad8863274a48dd6d519924728472cea790eb98461f8c7fb",
@@ -305,15 +357,17 @@ def test_tv1_acceptance_2001_follows_cap2000_byte_exact_fixtures():
 def test_tv2_run_and_relay_order_invariance():
     exp = expect("TV2-run-order-invariance")
     a = nip51.build_contact_list_events(A1, follows(2001), [2000], TS)
-    b = nip51.build_contact_list_events(A1, list(reversed(follows(2001))),
-                                        [4000, 2000, None], TS)
-    strip = lambda es: [_canon({k: v for k, v in e.items() if k != "created_at"})
-                        for e in sorted(es, key=lambda e: (e["kind"], e["tags"][0]))]
-    same = strip(a["events"]) == strip(b["events"])
+    b = nip51.build_contact_list_events(
+        A1, list(reversed(follows(2001))), [4000, 2000, None], TS
+    )
+    same = _strip_plan(a["events"]) == _strip_plan(b["events"])
     assert same is exp["identical_struct"]
     # byte layer: re-signing both plans yields the same fixture bytes
-    for fid, ev_a, ev_b in zip(["F-TV1-SHARD0", "F-TV1-SHARD1", "F-TV1-POINTER",
-                                "F-TV1-HEAD"], a["events"], b["events"]):
+    for fid, ev_a, ev_b in zip(
+        ["F-TV1-SHARD0", "F-TV1-SHARD1", "F-TV1-POINTER", "F-TV1-HEAD"],
+        a["events"],
+        b["events"],
+    ):
         assert _event_bytes(_sign(ev_a)) == _event_bytes(_sign(ev_b)), fid
 
 
@@ -338,8 +392,9 @@ def test_tv4_cap4000_no_shards_head_equals_uncapped_fixture():
     assert len(head["tags"]) == exp["head_tags"]
     assert (len(head["tags"]) <= 4000) is exp["head_le_cap"]
     assert len(plan["shards"]) == exp["n_shards"]
-    assert (not any(e["kind"] in (KIND30000, KIND10021) for e in plan["events"])) \
-        is exp["no_30000_or_10021"]
+    assert (
+        not any(e["kind"] in (KIND30000, KIND10021) for e in plan["events"])
+    ) is exp["no_30000_or_10021"]
     signed = _sign(head)
     uncapped = _events_by_fixture()["F-UNCAPPED-HEAD2001"]
     # D4: one fixture serves both TV4 (planner head @4000) and G4a (deny @2000)
@@ -351,8 +406,10 @@ def test_tv5_boundary_1992_fits_1993_shards():
     exp = expect("TV5-boundaries-1992-1993")
     for n in (1992, 1993):
         plan = nip51.build_contact_list_events(A1, follows(n), [2000], TS)
-        got = {"n_shards": len(plan["shards"]),
-               "shard_p_counts": [len(s) for s in plan["shards"]]}
+        got = {
+            "n_shards": len(plan["shards"]),
+            "shard_p_counts": [len(s) for s in plan["shards"]],
+        }
         assert got == exp[str(n)], n
 
 
@@ -361,8 +418,12 @@ def test_tv6_shrink_emits_tombstones_and_clears_pointer():
     exp = expect("TV6-shrink-tombstones")
     shipped = _events_by_fixture()
     plan = nip51.build_contact_list_events(
-        A1, follows(1900), [2000], TS6,
-        prior_d_tags=["gnostr-follows-0", "gnostr-follows-1"])
+        A1,
+        follows(1900),
+        [2000],
+        TS6,
+        prior_d_tags=["gnostr-follows-0", "gnostr-follows-1"],
+    )
     tomb = [e for e in plan["events"] if e["kind"] == KIND30000]
     ptr = [e for e in plan["events"] if e["kind"] == KIND10021]
     head = [e for e in plan["events"] if e["kind"] == KIND3][0]
@@ -376,17 +437,26 @@ def test_tv6_shrink_emits_tombstones_and_clears_pointer():
     planned = {}
     for ev in plan["events"]:
         if ev["kind"] == KIND30000:
-            planned[{"gnostr-follows-0": "F-TV6-TOMBSTONE0",
-                     "gnostr-follows-1": "F-TV6-TOMBSTONE1"}[ev["tags"][0][1]]] = ev
+            planned[
+                {
+                    "gnostr-follows-0": "F-TV6-TOMBSTONE0",
+                    "gnostr-follows-1": "F-TV6-TOMBSTONE1",
+                }[ev["tags"][0][1]]
+            ] = ev
         elif ev["kind"] == KIND10021:
             planned["F-TV6-POINTER-CLEAR"] = ev
         else:
             planned["F-TV6-HEAD"] = ev
-    assert sorted(planned) == sorted(["F-TV6-TOMBSTONE0", "F-TV6-TOMBSTONE1",
-                                      "F-TV6-POINTER-CLEAR", "F-TV6-HEAD"])
+    assert sorted(planned) == sorted(
+        ["F-TV6-TOMBSTONE0", "F-TV6-TOMBSTONE1", "F-TV6-POINTER-CLEAR", "F-TV6-HEAD"]
+    )
     verified = []
-    for fid in ("F-TV6-TOMBSTONE0", "F-TV6-TOMBSTONE1", "F-TV6-POINTER-CLEAR",
-                "F-TV6-HEAD"):
+    for fid in (
+        "F-TV6-TOMBSTONE0",
+        "F-TV6-TOMBSTONE1",
+        "F-TV6-POINTER-CLEAR",
+        "F-TV6-HEAD",
+    ):
         signed = _sign(planned[fid], SEC1)
         assert _event_bytes(signed) == _event_bytes(shipped[fid]), fid
         verified.append(verify_event_sig(signed))
@@ -397,31 +467,43 @@ def test_tv6_shrink_emits_tombstones_and_clears_pointer():
 def test_tv7_mute_list_priority_order_and_truncation():
     exp = expect("TV7-mute-list-order-and-truncation")
     shipped = _events_by_fixture()
-    mutes = {"p": {seed_pk(7001), seed_pk(7000)},
-             "word": {"linux is better", "scambait"},
-             "t": {"politics"}, "e": {seed_pk(8000)}}
+    mutes = {
+        "p": {seed_pk(7001), seed_pk(7000)},
+        "word": {"linux is better", "scambait"},
+        "t": {"politics"},
+        "e": {seed_pk(8000)},
+    }
     ev, cap, trunc = nip51.mute_list_build(A1, mutes, [2000], TS)
     assert len(ev["tags"]) == exp["tags_full"]
     assert [t[0] for t in ev["tags"]] == exp["order_full"]
     assert trunc is exp["truncated_full"]
     assert _event_bytes(_sign(ev)) == _event_bytes(shipped["F-TV7-MUTE6"])
 
-    big = {"p": {seed_pk(i) for i in range(10)}, "word": {f"w{i}" for i in range(5)},
-           "t": {f"t{i}" for i in range(5)}, "e": {seed_pk(9000 + i) for i in range(5)}}
+    big = {
+        "p": {seed_pk(i) for i in range(10)},
+        "word": {f"w{i}" for i in range(5)},
+        "t": {f"t{i}" for i in range(5)},
+        "e": {seed_pk(9000 + i) for i in range(5)},
+    }
     ev2, cap2, trunc2 = nip51.mute_list_build(A1, big, [16], TS)
     assert len(ev2["tags"]) == exp["tags_trunc"]
     assert trunc2 is exp["truncated_trunc"]
-    assert [t[0] for t in ev2["tags"]] == exp["order_trunc"]   # p > word > t > e cut
+    assert [t[0] for t in ev2["tags"]] == exp["order_trunc"]  # p > word > t > e cut
     assert _event_bytes(_sign(ev2)) == _event_bytes(shipped["F-TV7-MUTE-TRUNC16"])
-    assert [verify_event_sig(shipped[f]) for f in
-            ("F-TV7-MUTE6", "F-TV7-MUTE-TRUNC16")] == exp["verified_sigs"]
+    assert [
+        verify_event_sig(shipped[f]) for f in ("F-TV7-MUTE6", "F-TV7-MUTE-TRUNC16")
+    ] == exp["verified_sigs"]
 
 
 def test_tv8_mute_feed_filter():
     exp = expect("TV8-mute-feed-filter")
     shipped = _events_by_fixture()
-    mutes = {"p": {A2}, "word": {"spamword"}, "t": {"spoilers"},
-             "e": {shipped["F-TV8-EMUTE-TARGET"]["id"]}}
+    mutes = {
+        "p": {A2},
+        "word": {"spamword"},
+        "t": {"spoilers"},
+        "e": {shipped["F-TV8-EMUTE-TARGET"]["id"]},
+    }
     got = {fid: nip51.mute_list_filter(mutes, shipped[fid]) for fid in exp}
     assert got == exp
     # persistence round-trip keeps the same filter semantics
@@ -431,16 +513,20 @@ def test_tv8_mute_feed_filter():
 
 # ===================================================== S capability normalization
 S_DOCS = MANIFEST["nip11_doc_fixtures"]
-S_RELAYS = {"S1-nostr.land": "wss://nostr.land", "S2-nostr.wine": "wss://nostr.wine",
-            "S3-nos.lol": "wss://nos.lol", "S4-relay.primal.net": "wss://relay.primal.net",
-            "S5-relay.snort.social": "wss://relay.snort.social",
-            "S6-nostr.band": "wss://nostr.band"}
+S_RELAYS = {
+    "S1-nostr.land": "wss://nostr.land",
+    "S2-nostr.wine": "wss://nostr.wine",
+    "S3-nos.lol": "wss://nos.lol",
+    "S4-relay.primal.net": "wss://relay.primal.net",
+    "S5-relay.snort.social": "wss://relay.snort.social",
+    "S6-nostr.band": "wss://nostr.band",
+}
 
 
 def _normalized_records():
     out = {}
     for sid, relay in S_RELAYS.items():
-        host = relay[len("wss://"):]
+        host = relay[len("wss://") :]
         doc = S_DOCS.get(host)
         if doc is None:
             # nostr.band: fetch failure path -> default provenance, no doc
@@ -459,8 +545,10 @@ def test_s_normalize_capability_records_from_shipped_nip11_docs():
         assert cap.health == want["health"] and cap.provenance == want["provenance"]
         assert cap.fetched_at == want["fetched_at"]
         assert cap.fees_admission_msats == want["fees_admission_msats"]
-        assert cap.claims == {int(k): v for k, v in want["claims"].items()} or \
-            cap.claims == want["claims"], sid
+        assert (
+            cap.claims == {int(k): v for k, v in want["claims"].items()}
+            or cap.claims == want["claims"]
+        ), sid
         # full 12-field canonical record, superset of the V1 limit keys
         assert set(cap.limits) == set(rs.LIMIT_FIELDS)
         if "limits_all_none" in want:
@@ -502,35 +590,43 @@ def test_g_write_gate_order_1_to_6():
     exp = expect("G-write-gates-order")
     events = _events_by_fixture()
     decisions = {
-        "G1-land-payment-deny":
-            rs.write_allowed(_cap("S1-nostr.land"), events["F-PROBE-K3-1TAG"]),
-        "G2-restricted-writes-deny":
-            rs.write_allowed(_cap("CAP_RESTRICTED"), events["F-PROBE-K1"]),
-        "G3-noslol-allow":
-            rs.write_allowed(_cap("S3-nos.lol"), events["F-PROBE-K1"]),
-        "G4a-uncapped2001-tags-deny":
-            rs.write_allowed(_cap("CAP_2000"), events["F-UNCAPPED-HEAD2001"]),
-        "G4b-sharded-head1992-allow":
-            rs.write_allowed(_cap("CAP_2000"), events["F-TV1-HEAD"]),
+        "G1-land-payment-deny": rs.write_allowed(
+            _cap("S1-nostr.land"), events["F-PROBE-K3-1TAG"]
+        ),
+        "G2-restricted-writes-deny": rs.write_allowed(
+            _cap("CAP_RESTRICTED"), events["F-PROBE-K1"]
+        ),
+        "G3-noslol-allow": rs.write_allowed(_cap("S3-nos.lol"), events["F-PROBE-K1"]),
+        "G4a-uncapped2001-tags-deny": rs.write_allowed(
+            _cap("CAP_2000"), events["F-UNCAPPED-HEAD2001"]
+        ),
+        "G4b-sharded-head1992-allow": rs.write_allowed(
+            _cap("CAP_2000"), events["F-TV1-HEAD"]
+        ),
         "G5-message-length-deny": (
             *rs.write_allowed(_cap("CAP_1024"), events["F-UNCAPPED-HEAD2001"]),
-            rs.event_json_len(events["F-UNCAPPED-HEAD2001"])),
-        "G6a-created-too-new-deny":
-            rs.write_allowed(_cap("CAP_CREATED"), events["F-G6-CREATED-TOO-NEW"],
-                             now_ts=TS),
-        "G6b-created-too-old-deny":
-            rs.write_allowed(_cap("CAP_CREATED"), events["F-G6-CREATED-TOO-OLD"],
-                             now_ts=TS),
-        "G6c-created-ok-allow":
-            rs.write_allowed(_cap("CAP_CREATED"), events["F-G6-CREATED-OK"],
-                             now_ts=TS),
-        "G7-observed-payment-reject-deny":
-            rs.write_allowed(_cap("CAP_PAYREJ"), events["F-PROBE-K1"]),
-        "G8-wine-backstop-tags-allow-then-payment-deny":
-            rs.write_allowed(_cap("S2-nostr.wine"), events["F-TV1-HEAD"]),
+            rs.event_json_len(events["F-UNCAPPED-HEAD2001"]),
+        ),
+        "G6a-created-too-new-deny": rs.write_allowed(
+            _cap("CAP_CREATED"), events["F-G6-CREATED-TOO-NEW"], now_ts=TS
+        ),
+        "G6b-created-too-old-deny": rs.write_allowed(
+            _cap("CAP_CREATED"), events["F-G6-CREATED-TOO-OLD"], now_ts=TS
+        ),
+        "G6c-created-ok-allow": rs.write_allowed(
+            _cap("CAP_CREATED"), events["F-G6-CREATED-OK"], now_ts=TS
+        ),
+        "G7-observed-payment-reject-deny": rs.write_allowed(
+            _cap("CAP_PAYREJ"), events["F-PROBE-K1"]
+        ),
+        "G8-wine-backstop-tags-allow-then-payment-deny": rs.write_allowed(
+            _cap("S2-nostr.wine"), events["F-TV1-HEAD"]
+        ),
     }
-    got = {k: [v[0], v[1]] if len(v) == 2 else [v[0], v[1], v[2]]
-           for k, v in decisions.items()}
+    got = {
+        k: [v[0], v[1]] if len(v) == 2 else [v[0], v[1], v[2]]
+        for k, v in decisions.items()
+    }
     assert got == {k: list(v) for k, v in exp.items()}
 
 
@@ -548,19 +644,28 @@ def test_write_gate_payment_precedes_tag_backstop_on_nopeers():
 def test_adapter_shims_return_raw_advertised_values_only(monkeypatch):
     """sentinel_max_event_tags never substitutes DEFAULT_MAX_EVENT_TAGS;
     can_write is gates 1-3 only (no event-level gates)."""
-    table = {rs._norm(c["relay"]): rs.RelayCapability.from_record(c)
-             for c in (MANIFEST["capability_record_fixtures"]["S1-nostr.land"],
-                       MANIFEST["capability_record_fixtures"]["S3-nos.lol"],
-                       MANIFEST["capability_record_fixtures"]["S6-nostr.band"],
-                       MANIFEST["synthetic_cap_fixtures"]["CAP_RESTRICTED"])}
-    monkeypatch.setattr(rs, "cached_capability",
-                        lambda url: table[rs._norm(url)]
-                        if rs._norm(url) in table
-                        else rs.RelayCapability.from_doc(rs._norm(url), None))
+    table = {
+        rs._norm(c["relay"]): rs.RelayCapability.from_record(c)
+        for c in (
+            MANIFEST["capability_record_fixtures"]["S1-nostr.land"],
+            MANIFEST["capability_record_fixtures"]["S3-nos.lol"],
+            MANIFEST["capability_record_fixtures"]["S6-nostr.band"],
+            MANIFEST["synthetic_cap_fixtures"]["CAP_RESTRICTED"],
+        )
+    }
+    monkeypatch.setattr(
+        rs,
+        "cached_capability",
+        lambda url: (
+            table[rs._norm(url)]
+            if rs._norm(url) in table
+            else rs.RelayCapability.from_doc(rs._norm(url), None)
+        ),
+    )
     assert rs.sentinel_max_event_tags("wss://nostr.land") == 2000
     assert rs.sentinel_max_event_tags("wss://nos.lol") is None
     assert rs.sentinel_max_event_tags("wss://nostr.band") is None
-    assert rs.can_write("wss://nostr.land") is False        # payment_required
+    assert rs.can_write("wss://nostr.land") is False  # payment_required
     assert rs.can_write("wss://nos.lol") is True
     assert rs.can_write("wss://nostr.band") is True
     assert rs.can_write("wss://restricted.example") is False
@@ -570,15 +675,21 @@ def test_adapter_shims_return_raw_advertised_values_only(monkeypatch):
 def test_gr_read_gates_seed_membership_and_observations():
     exp = expect("GR-read-gates")
     wine_auth = rs.RelayCapability.from_doc(
-        "wss://nostr.wine", S_DOCS["nostr.wine"], fetched_at=FETCH_PIN,
-        observed={"auth_required_for": {"read:kind4": FETCH_PIN}})
+        "wss://nostr.wine",
+        S_DOCS["nostr.wine"],
+        fetched_at=FETCH_PIN,
+        observed={"auth_required_for": {"read:kind4": FETCH_PIN}},
+    )
     got = {
-        "GR1-wine-observed-auth-kind4-deny": list(rs.read_allowed(wine_auth,
-                                                                  "read:kind4")),
-        "GR2-wine-kind1-allow": list(rs.read_allowed(_cap("S2-nostr.wine"),
-                                                     "read:kind1")),
-        "GR3-seed-aggr-noslol-land-deny": list(rs.read_allowed(_cap("CAP_SEED"),
-                                                               "read:*")),
+        "GR1-wine-observed-auth-kind4-deny": list(
+            rs.read_allowed(wine_auth, "read:kind4")
+        ),
+        "GR2-wine-kind1-allow": list(
+            rs.read_allowed(_cap("S2-nostr.wine"), "read:kind1")
+        ),
+        "GR3-seed-aggr-noslol-land-deny": list(
+            rs.read_allowed(_cap("CAP_SEED"), "read:*")
+        ),
         "GR4-unreachable-deny": list(rs.read_allowed(_cap("CAP_UNREACH"), "read:*")),
     }
     assert got == {k: list(v) for k, v in exp.items()}
@@ -586,9 +697,11 @@ def test_gr_read_gates_seed_membership_and_observations():
     seed = rs.RelayCapability.from_doc("wss://aggr.nostr.land", None)
     assert rs.read_allowed(seed, "read:*") == (False, "auth_required")
     # a fetched doc that disproves auth_required re-opens the read role
-    reopened = rs.RelayCapability.from_doc("wss://aggr.nostr.land",
-                                           {"limitation": {"auth_required": False}},
-                                           fetched_at=FETCH_PIN)
+    reopened = rs.RelayCapability.from_doc(
+        "wss://aggr.nostr.land",
+        {"limitation": {"auth_required": False}},
+        fetched_at=FETCH_PIN,
+    )
     assert rs.read_allowed(reopened, "read:*") == (True, None)
 
 
@@ -596,24 +709,36 @@ def test_gr_read_gates_seed_membership_and_observations():
 def test_ct_count_support_tri_state():
     exp = expect("CT-count-tri-state")
     land_unsupported = rs.RelayCapability.from_doc(
-        "wss://nostr.land", S_DOCS["nostr.land"], fetched_at=FETCH_PIN,
-        observed={"unsupported": {"count:*": FETCH_PIN}})
+        "wss://nostr.land",
+        S_DOCS["nostr.land"],
+        fetched_at=FETCH_PIN,
+        observed={"unsupported": {"count:*": FETCH_PIN}},
+    )
     count_unsupported = rs.RelayCapability.from_record(
-        dict(MANIFEST["synthetic_cap_fixtures"]["CAP_COUNT"],
-             observed={"unsupported": {"count:kind3": FETCH_PIN}}))
+        dict(
+            MANIFEST["synthetic_cap_fixtures"]["CAP_COUNT"],
+            observed={"unsupported": {"count:kind3": FETCH_PIN}},
+        )
+    )
     got = {
-        "CT1-land-claims45-false": rs.count_supported(_cap("S1-nostr.land"),
-                                                      "count:kind1"),
-        "CT2-land-observed-unsupported": rs.count_supported(land_unsupported,
-                                                            "count:kind1"),
-        "CT3-primal-claimed": rs.count_supported(_cap("S4-relay.primal.net"),
-                                                 "count:kind3"),
-        "CT4-observed-live-seen": rs.count_supported(_cap("CAP_COUNT"),
-                                                     "count:kind3", True),
-        "CT5-claimed-no-live-seen": rs.count_supported(_cap("CAP_COUNT"),
-                                                       "count:kind3", False),
-        "CT6-none-after-unsupported": rs.count_supported(count_unsupported,
-                                                         "count:kind3", True),
+        "CT1-land-claims45-false": rs.count_supported(
+            _cap("S1-nostr.land"), "count:kind1"
+        ),
+        "CT2-land-observed-unsupported": rs.count_supported(
+            land_unsupported, "count:kind1"
+        ),
+        "CT3-primal-claimed": rs.count_supported(
+            _cap("S4-relay.primal.net"), "count:kind3"
+        ),
+        "CT4-observed-live-seen": rs.count_supported(
+            _cap("CAP_COUNT"), "count:kind3", True
+        ),
+        "CT5-claimed-no-live-seen": rs.count_supported(
+            _cap("CAP_COUNT"), "count:kind3", False
+        ),
+        "CT6-none-after-unsupported": rs.count_supported(
+            count_unsupported, "count:kind3", True
+        ),
     }
     assert got == exp
 
@@ -624,8 +749,7 @@ def test_count_ok_observation_feed_promotes_observed(monkeypatch):
     rs.reset_session_state()
     monkeypatch.setattr(rs, "_stamp", lambda: 1795692600)
     table = {"wss://relay.primal.net": _cap("S4-relay.primal.net")}
-    monkeypatch.setattr(rs, "cached_capability",
-                        lambda url: table[rs._norm(url)])
+    monkeypatch.setattr(rs, "cached_capability", lambda url: table[rs._norm(url)])
     assert rs.count_supported(_cap("S4-relay.primal.net"), "count:kind3") == "claimed"
     rs.observe_count_ok("wss://relay.primal.net")
     merged = rs._merged(_cap("S4-relay.primal.net"))
@@ -633,8 +757,10 @@ def test_count_ok_observation_feed_promotes_observed(monkeypatch):
     assert merged.observed["count_ok_ts"] == 1795692600
     rs.reset_session_state()
     assert rs._merged(_cap("S4-relay.primal.net")).observed.get("count_ok_ts") is None
-    assert rs.count_supported(rs._merged(_cap("S4-relay.primal.net")),
-                              "count:kind3") == "claimed"
+    assert (
+        rs.count_supported(rs._merged(_cap("S4-relay.primal.net")), "count:kind3")
+        == "claimed"
+    )
 
 
 # ================================================================ OK/CLOSED feeds
@@ -651,19 +777,24 @@ def test_ok_and_closed_observation_feeds(monkeypatch):
     primal = rs._merged(_cap("S4-relay.primal.net"))
     snort = rs._merged(_cap("S5-relay.snort.social"))
     assert land.observed.get("payment_rejected_ts") == 1795692600
-    assert noslol.observed.get("auth_required_for") == {"write:kind1": 1795692600,
-                                                        "write:*": 1795692600}
-    assert primal.observed.get("unsupported") == {"write:kind30000": 1795692600,
-                                                  "write:*": 1795692600}
+    assert noslol.observed.get("auth_required_for") == {
+        "write:kind1": 1795692600,
+        "write:*": 1795692600,
+    }
+    assert primal.observed.get("unsupported") == {
+        "write:kind30000": 1795692600,
+        "write:*": 1795692600,
+    }
     assert snort.observed.get("auth_required_for") == {}
     assert rs.can_write("wss://nostr.land") is False
     assert rs.can_write("wss://nos.lol") is False
     # 'not supported' is NOT a term of the frozen write gate order 1-3 (it feeds
     # the read gate and the count tri-state), so writability is unchanged here
     assert rs.can_write("wss://relay.primal.net") is True
-    assert rs.write_allowed(primal, {"kind": 30000, "pubkey": A1,
-                                     "created_at": TS, "tags": [], "content": ""}) \
-        == (True, None)
+    assert rs.write_allowed(
+        primal,
+        {"kind": 30000, "pubkey": A1, "created_at": TS, "tags": [], "content": ""},
+    ) == (True, None)
     closed = rs._merged(_cap("CAP_SEED"))
     assert closed.observed.get("auth_required_for") == {"read:*": 1795692600}
     assert rs.read_allowed(closed, "read:*") == (False, "auth_required")
@@ -703,7 +834,7 @@ def test_r2_chunk_2000_authors_against_nostr_land():
 
 def test_r3_chunk_undeclared_relay_uses_safe_floor():
     exp = expect("R3-chunk-undeclared-default")
-    cap = _cap("S6-nostr.band")          # default provenance: no limits
+    cap = _cap("S6-nostr.band")  # default provenance: no limits
     flt = {"authors": authors(2000)}
     chunks, meta = rs.chunk_plan("feed_follows", flt, cap)
     assert meta["budget"] == exp["budget"] == rs.SAFE_FLOOR - rs.SAFETY_MARGIN
@@ -735,17 +866,31 @@ def test_r5_subid_fit_and_idempotence():
     assert rs.chunk_base_id(base) == exp["base38"]
     assert f"{rs.chunk_base_id(base)}_03" == exp["base38_chunk3"]
     assert len(rs.chunk_base_id("x" * 80)) == exp["x80_clamped_len"]
-    samples = ("feed_follows", "x" * 80, base, "a" * 63, "a" * 64,
-               "thread_" + "b" * 100)
-    assert all(rs.clamp_sub_id(rs.clamp_sub_id(s, 60), 60) == rs.clamp_sub_id(s, 60)
-               for s in samples) is exp["idempotent_60"]
+    samples = (
+        "feed_follows",
+        "x" * 80,
+        base,
+        "a" * 63,
+        "a" * 64,
+        "thread_" + "b" * 100,
+    )
+    assert (
+        all(
+            rs.clamp_sub_id(rs.clamp_sub_id(s, 60), 60) == rs.clamp_sub_id(s, 60)
+            for s in samples
+        )
+        is exp["idempotent_60"]
+    )
     # parity with the merged client.nip01_sub_id at max_len=63 (house pattern:
     # extract the shipped function from source; no reimplementation)
     merged = _merged_nip01_sub_id()
-    assert all(rs.clamp_sub_id(s, 63) == merged(s) for s in samples) is \
-        exp["matches_merged_at_63_all_samples"]
-    assert all(len(merged(s)) <= 63 and len(rs.clamp_sub_id(s, 63)) <= 63
-               for s in samples)
+    assert (
+        all(rs.clamp_sub_id(s, 63) == merged(s) for s in samples)
+        is exp["matches_merged_at_63_all_samples"]
+    )
+    assert all(
+        len(merged(s)) <= 63 and len(rs.clamp_sub_id(s, 63)) <= 63 for s in samples
+    )
     # wine advertises max_subid_length 71: the NIP-01 63 ceiling still binds
     cap = _cap("S2-nostr.wine")
     assert cap.limits["max_subid_length"] == 71
@@ -760,6 +905,7 @@ def test_x_tamper_negatives_detected_by_house_verifier():
     exp = expect("X-tamper-negatives")
     shipped = _events_by_fixture()
     import copy
+
     tamper = []
 
     ev0 = copy.deepcopy(shipped["F-TV1-HEAD"])
@@ -788,9 +934,13 @@ def test_d_signature_determinism_resigns_identical_bytes():
     det = []
     for fid in ("F-TV1-HEAD", "F-TV1-POINTER", "F-TV7-MUTE6", "F-TV8-E3"):
         src = shipped[fid]
-        ev = {"pubkey": src["pubkey"], "kind": src["kind"],
-              "created_at": src["created_at"], "tags": src["tags"],
-              "content": src["content"]}
+        ev = {
+            "pubkey": src["pubkey"],
+            "kind": src["kind"],
+            "created_at": src["created_at"],
+            "tags": src["tags"],
+            "content": src["content"],
+        }
         sec = SEC2 if src["pubkey"] == A2 else SEC1
         signed = _sign(ev, sec)
         det.append(_event_bytes(signed) == _event_bytes(src))
@@ -823,10 +973,14 @@ def _merged_nip01_sub_id():
     import hashlib
     import textwrap
     import urllib.parse
+
     src = os.path.join(os.path.dirname(HERE), "src", "gnostr", "client.py")
     tree = ast.parse(open(src, encoding="utf-8").read())
-    fn = next(n for n in tree.body
-              if isinstance(n, ast.FunctionDef) and n.name == "nip01_sub_id")
+    fn = next(
+        n
+        for n in tree.body
+        if isinstance(n, ast.FunctionDef) and n.name == "nip01_sub_id"
+    )
     ns = {"urllib": urllib.parse, "hashlib": hashlib, "SUB_ID_MAX_LEN": 63}
     exec(compile(ast.Module(body=[fn], type_ignores=[]), src, "exec"), ns)
     return ns["nip01_sub_id"]

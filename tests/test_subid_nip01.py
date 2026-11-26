@@ -206,6 +206,7 @@ def _relay_self():
     import types
 
     return types.SimpleNamespace(
+        url="wss://relay.test",
         is_connected=True,
         sub_id=None,
         ws=_RecWS(),
@@ -222,7 +223,19 @@ def _relay_self():
 
 
 def test_relay_subscribe_clamps_req_and_close():
-    sub = _extract(_CLIENT_PATH, "NostrRelay", "subscribe", {"nip01_sub_id": _clamp()})
+    import gnostr  # real package under the conftest gi mocks
+
+    guard_ns = {
+        "nip01_sub_id": _clamp(),
+        "gnostr": gnostr,
+        "relay_send_req_chunks": _extract(
+            _CLIENT_PATH, None, "relay_send_req_chunks", {"gnostr": gnostr}
+        ),
+        "relay_chunk_ids_for": _extract(
+            _CLIENT_PATH, None, "relay_chunk_ids_for", {}
+        ),
+    }
+    sub = _extract(_CLIENT_PATH, "NostrRelay", "subscribe", guard_ns)
     self = _relay_self()
     long_id = "thread_" + "a" * 64
     sub(self, long_id, {"kinds": [1]})

@@ -74,10 +74,19 @@ def _extract(path, target, method_name, extra_ns=None):
 
 # Reuse the REAL module-level helpers the extracted methods call.
 _ns_helpers = {
+    "gnostr": gnostr,  # the guard reads gnostr.relay_sentinel (cached only)
     "nip01_sub_id": _extract(_CLIENT_PATH, None, "nip01_sub_id"),
     "is_group_sub_id": _extract(_CLIENT_PATH, None, "is_group_sub_id"),
     "sub_closed_reopenable": _extract(_CLIENT_PATH, None, "sub_closed_reopenable"),
 }
+# NIPW1126-P1 subscribe guard: the real planning code, bound to the fake relay
+# (fake relays here predate the guard; _FakeWS records every REQ/CLOSE frame).
+_ns_helpers["relay_send_req_chunks"] = _extract(
+    _CLIENT_PATH, None, "relay_send_req_chunks", _ns_helpers
+)
+_ns_helpers["relay_chunk_ids_for"] = _extract(
+    _CLIENT_PATH, None, "relay_chunk_ids_for", _ns_helpers
+)
 
 
 class _FakeWS:
