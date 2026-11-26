@@ -17,6 +17,8 @@ Frozen constants (final-v1, no re-deciding):
 
 import hashlib
 import json
+import re
+from typing import NamedTuple
 
 KIND_CONTACTS = 3
 KIND_MUTES = 10000
@@ -31,8 +33,10 @@ MUTE_TAG_ORDER = ("p", "word", "t", "e")
 # nostr_utils so the house signer stays the single signing implementation).
 _P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 _N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
-_G = (0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
-      0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8)
+_G = (
+    0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
+    0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8,
+)
 
 
 def _canon_json(obj):
@@ -80,7 +84,7 @@ def plan_contact_list_shards(follows, max_event_tags=None):
     if len(canon) <= head_max:
         return [], head_max, cap
     shard_max = cap - CAP_MARGIN - 1
-    shards = [canon[i:i + shard_max] for i in range(0, len(canon), shard_max)]
+    shards = [canon[i : i + shard_max] for i in range(0, len(canon), shard_max)]
     return shards, head_max, cap
 
 
@@ -90,14 +94,28 @@ def follow_sets_build(pubkey, shards, created_at):
     events = []
     for i, shard in enumerate(shards):
         d = f"gnostr-follows-{i}"
-        events.append({"kind": KIND_FOLLOW_SET, "pubkey": pubkey,
-                       "created_at": created_at, "content": "",
-                       "tags": [["d", d]] + [["p", pk] for pk in shard]})
+        events.append(
+            {
+                "kind": KIND_FOLLOW_SET,
+                "pubkey": pubkey,
+                "created_at": created_at,
+                "content": "",
+                "tags": [["d", d]] + [["p", pk] for pk in shard],
+            }
+        )
     if shards:
-        events.append({"kind": KIND_FAVORITE_FOLLOW_SETS, "pubkey": pubkey,
-                       "created_at": created_at, "content": "",
-                       "tags": [["a", f"{KIND_FOLLOW_SET}:{pubkey}:gnostr-follows-{i}"]
-                                for i in range(len(shards))]})
+        events.append(
+            {
+                "kind": KIND_FAVORITE_FOLLOW_SETS,
+                "pubkey": pubkey,
+                "created_at": created_at,
+                "content": "",
+                "tags": [
+                    ["a", f"{KIND_FOLLOW_SET}:{pubkey}:gnostr-follows-{i}"]
+                    for i in range(len(shards))
+                ],
+            }
+        )
     return events
 
 
@@ -111,6 +129,44 @@ def follow_sets_resolve(events):
                 if t[0] == "p" and len(t) > 1:
                     pk.add(t[1])
     return sorted(pk)
+
+
+class FollowPlan(NamedTuple):
+    """Planner output exactly as pinned in §api_or_abi (fields frozen)."""
+
+    events: list
+    cap: int
+    canonical: list
+    shards: list
+    head_max: int
+    d_tags: list = []
+
+
+def plan_follow_events(pubkey, following, write_caps, now_ts, prior_d_tags=()):
+    """Pinned ABI entry point (nipw1126-p1-list-guard-v1 §api_or_abi[3]).
+    build_contact_list_events is the same planner with a dict face — the
+    vector harness and the client seam use it; both names stay open on purpose
+    so no caller has to know which one the spec paragraph was written against.
+    PURE: no network, no gating, no signing — write_caps are already-gated
+    values coming from relay_sentinel.can_write / sentinel_max_event_tags."""
+    plan = build_contact_list_events(
+        pubkey, following, write_caps, now_ts, prior_d_tags
+    )
+    d_tags = [
+        t[1]
+        for ev in plan["events"]
+        if ev["kind"] == KIND_FOLLOW_SET
+        for t in ev["tags"]
+        if t and t[0] == "d" and len(t) > 1
+    ]
+    return FollowPlan(
+        plan["events"],
+        plan["cap"],
+        plan["canonical"],
+        plan["shards"],
+        plan["head_max"],
+        d_tags,
+    )
 
 
 def build_contact_list_events(pubkey, follows, write_caps, created_at, prior_d_tags=()):
@@ -127,18 +183,43 @@ def build_contact_list_events(pubkey, follows, write_caps, created_at, prior_d_t
     canon = canonical_follows(follows)
     shards, head_max = plan_contact_list_shards(canon, cap)[:2]
     events = follow_sets_build(pubkey, shards, created_at)
-    events.append({"kind": KIND_CONTACTS, "pubkey": pubkey,
-                   "created_at": created_at, "content": "",
-                   "tags": [["p", pk] for pk in canon[:head_max]]})
+    events.append(
+        {
+            "kind": KIND_CONTACTS,
+            "pubkey": pubkey,
+            "created_at": created_at,
+            "content": "",
+            "tags": [["p", pk] for pk in canon[:head_max]],
+        }
+    )
     live_d = {f"gnostr-follows-{i}" for i in range(len(shards))}
     for d in sorted(set(prior_d_tags or ()) - live_d):
-        events.append({"kind": KIND_FOLLOW_SET, "pubkey": pubkey,
-                       "created_at": created_at, "content": "", "tags": [["d", d]]})
+        events.append(
+            {
+                "kind": KIND_FOLLOW_SET,
+                "pubkey": pubkey,
+                "created_at": created_at,
+                "content": "",
+                "tags": [["d", d]],
+            }
+        )
     if not shards and prior_d_tags:
-        events.append({"kind": KIND_FAVORITE_FOLLOW_SETS, "pubkey": pubkey,
-                       "created_at": created_at, "content": "", "tags": []})
-    return {"events": events, "cap": cap, "canonical": canon,
-            "shards": shards, "head_max": head_max}
+        events.append(
+            {
+                "kind": KIND_FAVORITE_FOLLOW_SETS,
+                "pubkey": pubkey,
+                "created_at": created_at,
+                "content": "",
+                "tags": [],
+            }
+        )
+    return {
+        "events": events,
+        "cap": cap,
+        "canonical": canon,
+        "shards": shards,
+        "head_max": head_max,
+    }
 
 
 def load_own_contact_list(db, pubkey):
@@ -151,6 +232,36 @@ def load_own_contact_list(db, pubkey):
 
 
 # ------------------------------------------------------------------ mute list
+def parse_mute_event(event):
+    """Pinned ABI name (§api_or_abi[4]): kind-10000 event -> MuteState (dict
+    of sets). Unknown tag values are dropped: 'p'/'e' must be 64-hex, 'word'
+    and 't' are lower-cased, anything else ignored."""
+    state = {k: set() for k in MUTE_TAG_ORDER}
+    for t in event.get("tags") or []:
+        if not t or len(t) < 2:
+            continue
+        key, value = t[0], t[1]
+        if key not in state or not isinstance(value, str):
+            continue
+        if key in ("p", "e"):
+            if not re.fullmatch(r"[0-9a-f]{64}", value.lower()):
+                continue
+            state[key].add(value.lower())
+        else:
+            state[key].add(value.lower())
+    return state
+
+
+def build_mute_event(pubkey, mutes, write_caps, now_ts):
+    """Pinned ABI name (§api_or_abi[3]); same planner as mute_list_build."""
+    return mute_list_build(pubkey, mutes, write_caps, now_ts)
+
+
+def apply_mute_filter(mutes, event):
+    """Pinned ABI name (§api_or_abi[5]); same semantics as mute_list_filter."""
+    return mute_list_filter(mutes, event)
+
+
 def mute_list_build(pubkey, mutes, write_caps, created_at):
     """One replaceable kind-10000 event, cap-guarded. Canonical order:
     sorted within each category; category order p > word > t > e — truncation
@@ -167,8 +278,13 @@ def mute_list_build(pubkey, mutes, write_caps, created_at):
     truncated = len(tags) > cap
     if truncated:
         tags = tags[:cap]
-    ev = {"kind": KIND_MUTES, "pubkey": pubkey, "created_at": created_at,
-          "content": "", "tags": tags}
+    ev = {
+        "kind": KIND_MUTES,
+        "pubkey": pubkey,
+        "created_at": created_at,
+        "content": "",
+        "tags": tags,
+    }
     return ev, cap, truncated
 
 
@@ -182,7 +298,9 @@ def mute_list_filter(mutes, ev):
     root = next((t[1] for t in ev.get("tags") or [] if t and t[0] == "e"), None)
     if root and root in mutes.get("e", ()):
         return True
-    ev_hashtags = {t[1].lower() for t in ev.get("tags") or [] if t and t[0] == "t" and len(t) > 1}
+    ev_hashtags = {
+        t[1].lower() for t in ev.get("tags") or [] if t and t[0] == "t" and len(t) > 1
+    }
     if ev_hashtags & mutes.get("t", set()):
         return True
     content = (ev.get("content") or "").lower()
@@ -209,7 +327,11 @@ def plan_event_tags(tags, max_event_tags):
     """Cap backstop for non-list kinds with a tagged relay: deterministic
     prefix cut to max_event_tags. None cap -> untouched (relay advertised
     nothing; the relay's own gate is the authority then)."""
-    if isinstance(max_event_tags, int) and max_event_tags > 0 and len(tags) > max_event_tags:
+    if (
+        isinstance(max_event_tags, int)
+        and max_event_tags > 0
+        and len(tags) > max_event_tags
+    ):
         return list(tags[:max_event_tags])
     return list(tags)
 
@@ -218,7 +340,9 @@ def plan_event_tags(tags, max_event_tags):
 def canonical_event_json(ev):
     """Pinned serialization (fixture wire key order pubkey,kind,created_at,
     tags,content; id/sig EXCLUDED — they are computed from the digest)."""
-    ordered = {k: ev[k] for k in ("pubkey", "kind", "created_at", "tags", "content") if k in ev}
+    ordered = {
+        k: ev[k] for k in ("pubkey", "kind", "created_at", "tags", "content") if k in ev
+    }
     return _canon_json(ordered)
 
 
@@ -234,7 +358,9 @@ def sign_hex(ev, privkey_hex):
     through nostr_utils so there is exactly one signer in the codebase."""
     from . import nostr_utils
 
-    ev_copy = {k: ev[k] for k in ("pubkey", "kind", "created_at", "tags", "content") if k in ev}
+    ev_copy = {
+        k: ev[k] for k in ("pubkey", "kind", "created_at", "tags", "content") if k in ev
+    }
     digest = event_digest_hex(ev_copy)
     sk = nostr_utils.ecdsa.SigningKey.from_string(
         bytes.fromhex(privkey_hex), curve=nostr_utils.ecdsa.SECP256k1
@@ -289,8 +415,11 @@ def verify_signature_hex(pubkey_hex, msg_digest_hex, sig_hex):
     Independent pure implementation (house event verifier zaps.request
     .verify_event_sig covers event-level checks; this covers raw hex)."""
     try:
-        if not (isinstance(pubkey_hex, str) and isinstance(msg_digest_hex, str)
-                and isinstance(sig_hex, str)):
+        if not (
+            isinstance(pubkey_hex, str)
+            and isinstance(msg_digest_hex, str)
+            and isinstance(sig_hex, str)
+        ):
             return False
         x = int(pubkey_hex, 16)
         if not 0 < x < _P:
@@ -307,8 +436,15 @@ def verify_signature_hex(pubkey_hex, msg_digest_hex, sig_hex):
     pub = _lift_x(x)
     if pub is None:
         return False
-    e = int.from_bytes(_tagged_hash("BIP0340/challenge",
-                                    r.to_bytes(32, "big") + x.to_bytes(32, "big") + msg), "big") % _N
+    e = (
+        int.from_bytes(
+            _tagged_hash(
+                "BIP0340/challenge", r.to_bytes(32, "big") + x.to_bytes(32, "big") + msg
+            ),
+            "big",
+        )
+        % _N
+    )
     q = _point_add(_point_mul(s, _G), _point_mul((_N - e) % _N, pub))
     if q is None or q[0] != r or q[1] % 2 != 0:
         return False

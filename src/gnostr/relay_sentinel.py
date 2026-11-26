@@ -141,7 +141,10 @@ class RelayCapability:
                 limits[k] = v
         supported = (doc or {}).get("supported_nips")
         if doc is not None or claims_partial is not None:
-            claims = {k: bool(k in supported) if supported else False for k in WATCHED_CLAIM_KINDS}
+            claims = {
+                k: bool(k in supported) if supported else False
+                for k in WATCHED_CLAIM_KINDS
+            }
         else:
             claims = {}
         if claims_partial:
@@ -150,8 +153,13 @@ class RelayCapability:
             adm = doc["fees"]["admission"][0]
             if adm.get("unit") == "msats":
                 fees = adm["amount"]
-        obs = {"auth_required_for": {}, "unsupported": {}, "rate_limited_ts": None,
-               "payment_rejected_ts": None, "count_ok_ts": None}
+        obs = {
+            "auth_required_for": {},
+            "unsupported": {},
+            "rate_limited_ts": None,
+            "payment_rejected_ts": None,
+            "count_ok_ts": None,
+        }
         if observed:
             obs.update(observed)
         return cls(
@@ -171,8 +179,11 @@ class RelayCapability:
         """Rebuild from a canonical record dict (embedded fixture form).
         claims keys arrive as JSON strings and are normalized back to the int
         NIP numbers the ABI uses (from_doc builds them as ints)."""
-        claims = {int(k): v for k, v in (record.get("claims") or {}).items()
-                  if str(k).lstrip("-").isdigit()}
+        claims = {
+            int(k): v
+            for k, v in (record.get("claims") or {}).items()
+            if str(k).lstrip("-").isdigit()
+        }
         return cls(
             record["relay"],
             record.get("doc"),
@@ -204,8 +215,15 @@ class RelayCapability:
         obs.update(overlay)
         health = overlay.get("health", self.health)
         return RelayCapability(
-            self.relay, self.doc, self.limits, self.fees_admission_msats,
-            self.claims, obs, health, self.fetched_at, self.provenance,
+            self.relay,
+            self.doc,
+            self.limits,
+            self.fees_admission_msats,
+            self.claims,
+            obs,
+            health,
+            self.fetched_at,
+            self.provenance,
         )
 
 
@@ -276,8 +294,17 @@ def reset_session_state():
 
 # --- capability fetch / cache access ----------------------------------------
 
-def capability(relay_url, *, opener=None, opener_factory=None, force=False,
-               timeout=4, attempts=3, fetched_at=None):
+
+def capability(
+    relay_url,
+    *,
+    opener=None,
+    opener_factory=None,
+    force=False,
+    timeout=4,
+    attempts=3,
+    fetched_at=None,
+):
     """Fetch + normalize the relay's NIP-11 capability (groups' TTL cache
     applies: a warm cache means no network even here). opener/opener_factory
     is the injected-network seam; production default is proxy_opener (SOCKS5).
@@ -288,8 +315,9 @@ def capability(relay_url, *, opener=None, opener_factory=None, force=False,
     if opener is None:
         factory = opener_factory or _default_opener_factory()
         opener = factory()
-    doc = groups.fetch_nip11(url, opener=opener, timeout=timeout,
-                             attempts=attempts, force=force)
+    doc = groups.fetch_nip11(
+        url, opener=opener, timeout=timeout, attempts=attempts, force=force
+    )
     if doc is None:
         return _merged(RelayCapability.from_doc(url, None))
     at = fetched_at if fetched_at is not None else time.time()
@@ -325,12 +353,15 @@ def _merged(cap):
 
 # --- gates -------------------------------------------------------------------
 
+
 def write_allowed(cap, event, now_ts=None):
     """(allowed, reason) in the frozen gate order 1-6. Gate 4 (max_event_tags)
     is a BACKSTOP: the nip51 planner shards first, so a planner-produced
     event passing gate 4 is the normal path, not the workaround."""
     lim = cap.limits
-    if cap.observed.get("payment_rejected_ts") is not None or lim.get("payment_required"):
+    if cap.observed.get("payment_rejected_ts") is not None or lim.get(
+        "payment_required"
+    ):
         return (False, "payment_required")
     if lim.get("restricted_writes"):
         return (False, "restricted_writes")
@@ -398,6 +429,7 @@ def count_supported(cap, action_key, live_count_seen=False):
 
 # --- adapter shims (pinned: raw advertised value or None) -------------------
 
+
 def sentinel_max_event_tags(relay_url):
     """Raw advertised max_event_tags (NIP-11 limitation) or None. No DEFAULT
     substitution here — the fallback belongs to the nip51 planner's cap_used."""
@@ -409,7 +441,9 @@ def can_write(relay_url):
     observed write auth). Event-level gates 4-6 belong to write_allowed."""
     cap = cached_capability(relay_url)
     lim = cap.limits
-    if cap.observed.get("payment_rejected_ts") is not None or lim.get("payment_required"):
+    if cap.observed.get("payment_rejected_ts") is not None or lim.get(
+        "payment_required"
+    ):
         return False
     if lim.get("restricted_writes"):
         return False
@@ -419,6 +453,7 @@ def can_write(relay_url):
 
 
 # --- subscribe guard: chunk planning (frozen semantics) ---------------------
+
 
 def budget(cap):
     """Planning budget: declared max_message_length or the SAFE_FLOOR, minus
@@ -471,8 +506,12 @@ def chunk_plan(sub_id, filters, cap):
     meta = {"budget": b, "template_bytes": None, "per_chunk": None, "chunks": []}
     if len(flist) != 1 or not isinstance(flist[0], dict) or "authors" not in flist[0]:
         # Not the authors-only template: pass the REQ through unchanged.
-        meta["chunks"].append({"sub_id": clamp_sub_id(sub_id, SUB_ID_MAX_LEN),
-                               "req_bytes": len(full_wire.encode("utf-8"))})
+        meta["chunks"].append(
+            {
+                "sub_id": clamp_sub_id(sub_id, SUB_ID_MAX_LEN),
+                "req_bytes": len(full_wire.encode("utf-8")),
+            }
+        )
         return [(clamp_sub_id(sub_id, SUB_ID_MAX_LEN), full_wire)], meta
 
     authors = flist[0]["authors"]
@@ -483,16 +522,24 @@ def chunk_plan(sub_id, filters, cap):
     meta["per_chunk"] = per_chunk
     if len(authors) <= per_chunk:
         # R1: fits in one REQ -> unchanged id, unchanged bytes.
-        meta["chunks"].append({"sub_id": clamp_sub_id(sub_id, SUB_ID_MAX_LEN),
-                               "authors": len(authors),
-                               "req_bytes": len(full_wire.encode("utf-8")),
-                               "req_sha256": hashlib.sha256(full_wire.encode("utf-8")).hexdigest()})
+        meta["chunks"].append(
+            {
+                "sub_id": clamp_sub_id(sub_id, SUB_ID_MAX_LEN),
+                "authors": len(authors),
+                "req_bytes": len(full_wire.encode("utf-8")),
+                "req_sha256": hashlib.sha256(full_wire.encode("utf-8")).hexdigest(),
+            }
+        )
         return [(clamp_sub_id(sub_id, SUB_ID_MAX_LEN), full_wire)], meta
 
     # Subscription-count guard: chunks must also fit max_subscriptions
     # (undeclared relays plan at MAX_SUBSCRIPTIONS_DEFAULT).
     max_subs = cap.limits.get("max_subscriptions")
-    max_subs = max_subs if isinstance(max_subs, int) and max_subs > 0 else MAX_SUBSCRIPTIONS_DEFAULT
+    max_subs = (
+        max_subs
+        if isinstance(max_subs, int) and max_subs > 0
+        else MAX_SUBSCRIPTIONS_DEFAULT
+    )
     if -(-len(authors) // per_chunk) > max_subs:
         per_chunk = -(-len(authors) // max_subs)
 
@@ -502,21 +549,30 @@ def chunk_plan(sub_id, filters, cap):
     for i in range(0, len(authors), per_chunk):
         idx = i // per_chunk
         cid = base if idx == 0 else f"{base}_{idx:02d}"
-        chunk_filter = {"authors": authors[i:i + per_chunk], **others}
+        chunk_filter = {"authors": authors[i : i + per_chunk], **others}
         wire = req_wire(cid, [chunk_filter])
-        assert len(wire.encode("utf-8")) <= b or len(authors) > per_chunk * max_subs, \
-            f"chunk {idx} over budget"
+        assert (
+            len(wire.encode("utf-8")) <= b or len(authors) > per_chunk * max_subs
+        ), f"chunk {idx} over budget"
         assert len(cid) <= max_id, f"chunk id {cid} > {max_id}"
         out.append((cid, wire))
-        meta["chunks"].append({"sub_id": cid, "authors": len(chunk_filter["authors"]),
-                               "req_bytes": len(wire.encode("utf-8")),
-                               "req_sha256": hashlib.sha256(wire.encode("utf-8")).hexdigest()})
+        meta["chunks"].append(
+            {
+                "sub_id": cid,
+                "authors": len(chunk_filter["authors"]),
+                "req_bytes": len(wire.encode("utf-8")),
+                "req_sha256": hashlib.sha256(wire.encode("utf-8")).hexdigest(),
+            }
+        )
     return out, meta
 
 
 def event_json_len(ev):
     """Serialized EVENT message length (gate 5 input), pinned wire order;
     id/sig count when present."""
-    ordered = {k: ev[k] for k in ("pubkey", "kind", "created_at", "tags", "content", "id", "sig")
-               if k in ev}
+    ordered = {
+        k: ev[k]
+        for k in ("pubkey", "kind", "created_at", "tags", "content", "id", "sig")
+        if k in ev
+    }
     return len(_canon_json(["EVENT", ordered]).encode("utf-8"))
