@@ -60,6 +60,8 @@ if pytest_prog.found()
   test('test_markup', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_markup.py'], env: test_env, timeout: 120)
   # nipw1126-p1 client-side sentinel seams (chunk guard, gates, republish).
   test('test_nipw1126_p1_client_seams', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_nipw1126_p1_client_seams.py'], env: test_env, timeout: 120)
+  # nipw1126-p1 fixback: groups_page NIP-11 fetch routes through proxy_opener.
+  test('test_nipw1126_p1_groups_page_opener', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_nipw1126_p1_groups_page_opener.py'], env: test_env, timeout: 120)
   test('test_feed_collapse', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_feed_collapse.py'], env: test_env, timeout: 120)
   test('test_trust_shield', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_trust_shield.py'], env: test_env, timeout: 120)
   test('test_uploader', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_uploader.py'], env: test_env, timeout: 120)
