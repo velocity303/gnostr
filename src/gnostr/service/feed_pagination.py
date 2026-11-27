@@ -49,6 +49,10 @@ def backfill_filter(kind, owner_pubkey, cursor, page_size, db):
         # NIPW P1 longform: the opt-in article section backfills its own
         # 30023 history — never the kind-1 base (agentic-flood posture).
         return {"kinds": [30023], "until": cursor[0], "limit": page_size}
+    if kind == "goals":
+        # NIPW1123-P3 zap-goals: the opt-in goals section backfills its own
+        # 9041 history — never the kind-1 base (same posture as articles).
+        return {"kinds": [9041], "until": cursor[0], "limit": page_size}
     if kind == "global":
         return base
     if kind == "me":
@@ -105,6 +109,15 @@ def make_source(kind, db, owner_pubkey):
             "articles",
             _kind_page(30023),
             accepts=lambda row: row.get("kind") == 30023,
+        )
+    if kind == "goals":
+        # NIPW1123-P3 zap-goals (nipw2026-11-zap-goals-v1): the opt-in
+        # goals section shares the FeedModel pagination; live 9041 arrivals
+        # belong to this feed only (kind-1 posts never leak in).
+        return FeedSource(
+            "goals",
+            _kind_page(9041),
+            accepts=lambda row: row.get("kind") == 9041,
         )
     if kind == "me":
         return FeedSource(

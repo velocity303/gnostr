@@ -23,6 +23,7 @@ install_data(
     'relay_entries.py',
     'groups.py',
     'longform.py',
+    'goals.py',
     'profile_nips.py',
     'trust_shield.py',
     'trust_settings.py',
