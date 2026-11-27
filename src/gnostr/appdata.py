@@ -83,7 +83,9 @@ def canonical_json(payload):
     (ciphertext is NOT deterministic by design) — the byte-exact layer here
     is THIS canonicalized plaintext.
     """
-    return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(
+        payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    )
 
 
 def normalize_d_id(name):
@@ -93,7 +95,11 @@ def normalize_d_id(name):
     """
     if not isinstance(name, str) or not name:
         raise ValueError("d tag must be a non-empty string")
-    full = name if name.startswith("gnostr_") and name.endswith("_v1") else f"gnostr_{name}_v1"
+    full = (
+        name
+        if name.startswith("gnostr_") and name.endswith("_v1")
+        else f"gnostr_{name}_v1"
+    )
     if not _D_TAG_RE.match(full):
         raise ValueError(f"invalid d tag: {name!r}")
     return full
@@ -145,10 +151,14 @@ class AppDataStore:
         # can rebuild: fail here rather than ship a silent sync failure.
         derived = nostr_utils.get_public_key(priv)
         if isinstance(derived, str) and derived.lower() != self.pubkey:
-            raise ValueError("pubkey does not match privkey — app data would be unreadable")
+            raise ValueError(
+                "pubkey does not match privkey — app data would be unreadable"
+            )
         self._priv = priv
         # Self->self conversation key (NIP-44 ECDH, x(s^2*G)).
-        self._conv = nip44.get_conversation_key(bytes.fromhex(priv), bytes.fromhex(self.pubkey))
+        self._conv = nip44.get_conversation_key(
+            bytes.fromhex(priv), bytes.fromhex(self.pubkey)
+        )
         self._client = client
         self._db = db
         self._clock = clock or time.time
@@ -228,8 +238,11 @@ class AppDataStore:
         if window > 0.0:
             window = max(DEBOUNCE_MIN_S, window)
         event = self._build_signed(d, payload)
-        # The local write is immediate and authoritative for get_namespace.
-        self._accept(event, persist=True)
+        # The local write is immediate and authoritative for get_namespace:
+        # it BYPASSES the relay-merge race (force=True), because two puts in
+        # the same created_at second would otherwise let the tiebreak drop
+        # the user's newest state on the very device that wrote it.
+        self._accept(event, persist=True, force=True)
         self._schedule_publish(d, event, window)
         return event["id"]
 
@@ -322,7 +335,10 @@ class AppDataStore:
         """
         if not isinstance(event, dict):
             return False, "not-an-event"
-        if not all(field in event for field in ("id", "pubkey", "created_at", "kind", "tags", "content")):
+        if not all(
+            field in event
+            for field in ("id", "pubkey", "created_at", "kind", "tags", "content")
+        ):
             return False, "not-an-event"
         if event.get("kind") != APPDATA_KIND:
             return False, "kind"
@@ -341,11 +357,11 @@ class AppDataStore:
         self._accept(event, persist=True)
         return True, "merged"
 
-    def _accept(self, event, persist):
+    def _accept(self, event, persist, force=False):
         d_id = tag_value(event.get("tags"), "d")
         if d_id is None:
             return False
-        if not self._wins(event, self._merged.get(d_id)):
+        if not force and not self._wins(event, self._merged.get(d_id)):
             return False
         self._merged[d_id] = event
         if persist and self._db is not None:
@@ -370,7 +386,11 @@ class AppDataStore:
 
     def startup_filter(self):
         """The single snapshot REQ filter (spec): own 30078 events, last 50."""
-        return {"kinds": [APPDATA_KIND], "authors": [self.pubkey], "limit": STARTUP_LIMIT}
+        return {
+            "kinds": [APPDATA_KIND],
+            "authors": [self.pubkey],
+            "limit": STARTUP_LIMIT,
+        }
 
     def start(self):
         """Open the startup subscription; returns the sub_id, or None when no

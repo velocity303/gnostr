@@ -33,7 +33,9 @@ SPEC_PAYLOAD = {"cols": ["feed", "articles", "goals"], "ts": 1780000000}
 SPEC_CANON = b'{"cols":["feed","articles","goals"],"ts":1780000000}'
 
 # NIP-44 publishes this checksum of nip44.vectors.json (nip-44.md §Test vectors).
-OFFICIAL_VECTORS_SHA256 = "269ed0f69e4c192512cc779e78c555090cebc7c785b609e338a62afc3ce25040"
+OFFICIAL_VECTORS_SHA256 = (
+    "269ed0f69e4c192512cc779e78c555090cebc7c785b609e338a62afc3ce25040"
+)
 
 
 class FakeClient:
@@ -94,7 +96,14 @@ def wire_round_trip(event):
 def recompute_id(event):
     """NIP-01 id = sha256 of the canonical [0, pubkey, created_at, kind, tags, content]."""
     canon = json.dumps(
-        [0, event["pubkey"], event["created_at"], event["kind"], event["tags"], event["content"]],
+        [
+            0,
+            event["pubkey"],
+            event["created_at"],
+            event["kind"],
+            event["tags"],
+            event["content"],
+        ],
         separators=(",", ":"),
         ensure_ascii=False,
     )
@@ -221,7 +230,10 @@ def test_publish_read_back_byte_identical_new_session():
     assert echoed["id"] == signed_id == recompute_id(echoed)
     assert echoed["content"] == published["content"]  # byte-identical ciphertext
     assert device_b.get_namespace("layout") == SPEC_PAYLOAD
-    assert appdata.canonical_json(device_b.get_namespace("gnostr_layout_v1")).encode() == SPEC_CANON
+    assert (
+        appdata.canonical_json(device_b.get_namespace("gnostr_layout_v1")).encode()
+        == SPEC_CANON
+    )
 
 
 def test_two_publishes_of_same_payload_differ_only_by_nonce():
@@ -250,7 +262,8 @@ def test_cross_device_deterministic_decrypt():
     assert accepted, reason
     assert device_b.get_namespace("layout") == device_a.get_namespace("layout")
     assert (
-        appdata.canonical_json(device_b.get_namespace("layout")).encode("utf-8") == SPEC_CANON
+        appdata.canonical_json(device_b.get_namespace("layout")).encode("utf-8")
+        == SPEC_CANON
     )
 
 
@@ -270,7 +283,9 @@ def test_foreign_keypair_cannot_decrypt():
 # --- gate 5: negative ingest ----------------------------------------------------
 
 
-def _signed_event(client_store, content, tags, created_at=1780000001, kind=30078, pubkey=None):
+def _signed_event(
+    client_store, content, tags, created_at=1780000001, kind=30078, pubkey=None
+):
     event = nostr_utils.build_event(
         pubkey or client_store.pubkey, kind, content, tags, created_at
     )
@@ -279,7 +294,9 @@ def _signed_event(client_store, content, tags, created_at=1780000001, kind=30078
 
 def test_reject_unsigned_event():
     store = make_store()
-    event = _signed_event(store, store.encrypt_payload(SPEC_PAYLOAD), [["d", "gnostr_layout_v1"]])
+    event = _signed_event(
+        store, store.encrypt_payload(SPEC_PAYLOAD), [["d", "gnostr_layout_v1"]]
+    )
     event["sig"] = "0" * 64
     accepted, reason = store.ingest(event)
     assert not accepted and reason == "unsigned"
@@ -288,7 +305,9 @@ def test_reject_unsigned_event():
 
 def test_reject_tampered_content_keeps_signature():
     store = make_store()
-    event = _signed_event(store, store.encrypt_payload(SPEC_PAYLOAD), [["d", "gnostr_layout_v1"]])
+    event = _signed_event(
+        store, store.encrypt_payload(SPEC_PAYLOAD), [["d", "gnostr_layout_v1"]]
+    )
     event["content"] = store.encrypt_payload({"cols": ["evil"]})
     accepted, reason = store.ingest(event)
     assert not accepted and reason == "unsigned"  # id recompute fails first
@@ -407,7 +426,9 @@ def test_coalescing_publishes_only_the_last_state():
     assert len(published) == 1
     assert published[0]["id"] == event_id
     assert store.get_namespace("layout") == {"cols": ["feed", "articles", "goals"]}
-    assert json.loads(appdata.canonical_json(store.get_namespace("layout")))["cols"] == [
+    assert json.loads(appdata.canonical_json(store.get_namespace("layout")))[
+        "cols"
+    ] == [
         "feed",
         "articles",
         "goals",
@@ -470,9 +491,9 @@ def test_merge_tiebreak_is_lexicographically_smaller_id():
     assert store.get_namespace("layout") == smaller_payload
     # The loser must never displace the winner, in either arrival order.
     assert store.ingest(larger) == (False, "older")
-    assert store.merged_events()[0]["id"] == smaller[
-        "id"
-    ]  # deterministic: same winner regardless of arrival order
+    assert (
+        store.merged_events()[0]["id"] == smaller["id"]
+    )  # deterministic: same winner regardless of arrival order
     assert store.get_namespace("layout") == smaller_payload
     assert larger_payload != smaller_payload
 
@@ -520,14 +541,20 @@ def test_publish_falls_back_to_write_fanout_without_inbox_relays():
 
 @pytest.fixture
 def real_db(tmp_path, monkeypatch):
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    # raising=False: a prior test's monkeypatch teardown REMOVES the
+    # auto-created Mock attribute; setattr would then fail on setup.
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
     return Database()
 
 
 def test_restart_rehydrates_from_encrypted_rows(real_db):
     client_a = FakeClient()
     device_a = make_store(client_a, db=real_db, debounce_s=0)
-    event_id = device_a.put_namespace("draftptr", {"nevent": "nevent1xyz", "kind": 30023})
+    event_id = device_a.put_namespace(
+        "draftptr", {"nevent": "nevent1xyz", "kind": 30023}
+    )
 
     device_b = make_store(db=real_db)  # no relay traffic yet
     # Restart path: hydrate BEFORE any get_namespace call touches the cold map.
