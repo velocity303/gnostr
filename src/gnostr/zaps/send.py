@@ -60,8 +60,8 @@ class ZapFlow:
         self.settings = settings
         self.budget_sats = budget_sats
         self._relays_override = (
-            None if relays_override is None
-            else [str(r) for r in relays_override])
+            None if relays_override is None else [str(r) for r in relays_override]
+        )
 
     def prepare(self, lnurl_bech32, metadata, amount_msat, comment=None):
         """Build + sign the 9734, fetch the invoice from the callback.
