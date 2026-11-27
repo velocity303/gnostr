@@ -16,6 +16,7 @@ from . import proxy_settings
 from .proxy_settings import proxy_get, url_allowed
 from . import groups
 from . import longform as gnostr_longform
+from . import goals as gnostr_goals
 from . import trust_settings, trust_shield
 from .util.connection_state import ConnectionState
 from .util.tor_state import (TorState, host_is_onion, onion_inert,
@@ -713,6 +714,7 @@ class NostrClient(GObject.Object):
         # article-section sub_ids close_article_section can CLOSE.
         self._longform_fetches = {}
         self._longform_section_subs = set()
+        self._goal_section_subs = set()
         # NIPW1123-P1-C3: which relays host each article (30023 arrival
         # evidence) and/or its comments (1111 fetch hits) — comment posts
         # fan to these ∪ the default write relays.
@@ -2473,6 +2475,34 @@ class NostrClient(GObject.Object):
             for url, r in self._read_relays().items():
                 r.close_sub(sub_id)
         self._longform_section_subs.clear()
+
+    # Opt-in goals section (NIP-75 kind 9041, nipw2026-11-zap-goals-v1).
+    # Same posture as the article section above: its own live REQ, never a
+    # broadening of the kind-1 feed subs (agentic-flood posture). The
+    # filter is the spec's exact shape {"kinds":[9041],"authors":[followed
+    # ...],"limit":N} — the caller (GoalsPage/main) supplies the followed
+    # authors so the client stays state-free about the social graph.
+
+    def open_goal_section(self, authors, limit=gnostr_goals.GOAL_FEED_LIMIT):
+        """Open the opt-in 9041 live section sub on read-role relays.
+        Idempotent re-open re-REQs the same sub_id with the new authors/
+        limit (house shape, mirrors open_article_section). No followed
+        authors -> no REQ (empty-section posture)."""
+        authors = [a for a in (authors or []) if a]
+        if not authors:
+            return
+        sub_id = gnostr_goals.goal_sub_id()
+        filt = gnostr_goals.goal_feed_filter(authors, limit)
+        for url, r in self._read_relays().items():
+            r.subscribe(sub_id, filt, exclusive=False)
+            self._goal_section_subs.add(sub_id)
+
+    def close_goal_section(self):
+        """CLOSE the opt-in 9041 sub on every read relay that opened it."""
+        for sub_id in list(self._goal_section_subs):
+            for url, r in self._read_relays().items():
+                r.close_sub(sub_id)
+        self._goal_section_subs.clear()
 
     def _note_article_relay(self, article_id, relay_url):
         """Arrival evidence: this relay hosts the 30023 (called from

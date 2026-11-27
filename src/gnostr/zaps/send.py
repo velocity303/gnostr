@@ -37,12 +37,17 @@ class ZapFlow:
         event=None,
         settings=None,
         budget_sats=None,
+        relays_override=None,
     ):
         """backend: WalletBackend (ZAPS-C). db: Database (budget ledger).
         write_relays: callable -> list[str] (same set DMs use, §1.3).
         signer: callable(event) -> signed event (main key; client._sign).
         event: (event_id, kind) for a note-zap, None for a profile zap.
-        budget_sats: soft-cap override (tests); None reads GSettings."""
+        budget_sats: soft-cap override (tests); None reads GSettings.
+        relays_override: NIP-75 zap-to-goal (nipw2026-11-zap-goals-v1): when
+        set, the 9734 relays tag AND the publish fan-out use this list
+        verbatim — the goal's own relays, order preserved — instead of the
+        wallet's write relays. None keeps every non-goal flow byte-identical."""
         self.backend = backend
         self.db = db
         self._write_relays = write_relays
@@ -52,6 +57,9 @@ class ZapFlow:
         self.event = event
         self.settings = settings
         self.budget_sats = budget_sats
+        self._relays_override = (
+            None if relays_override is None
+            else [str(r) for r in relays_override])
 
     def prepare(self, lnurl_bech32, metadata, amount_msat, comment=None):
         """Build + sign the 9734, fetch the invoice from the callback.
@@ -61,7 +69,13 @@ class ZapFlow:
         """
         from gnostr.zaps.request import build_9734
 
-        relays = list(self._write_relays() or [])
+        if self._relays_override is not None:
+            # Goal zap: the goal's relays VERBATIM (spec §Zap-to-goal). The
+            # publish fan-out below uses the same list, so the 9734 lands
+            # on the goal's relays — where the recipient publishes the 9735.
+            relays = list(self._relays_override)
+        else:
+            relays = list(self._write_relays() or [])
         unsigned = build_9734(
             self._sender_pubkey(),
             self.recipient_pubkey,

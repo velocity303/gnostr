@@ -280,13 +280,17 @@ class ZapConfirmDialog(Adw.Dialog):
             cb(ok)
 
 
-def start_zap(main_window, pubkey, event=None):
+def start_zap(main_window, pubkey, event=None, goal_relays=None):
     """Entry point from the post-card / profile-header zap button.
 
     Worker threads do resolve -> metadata gate -> invoice -> pay; dialogs
     and toasts happen on the main thread via GLib.idle_add. The confirmation
     dialog is the payment boundary: confirming runs one pay_invoice,
     cancelling runs nothing (§3.4).
+
+    goal_relays (NIP-75 zap-to-goal, nipw2026-11-zap-goals-v1): when set
+    together with event=(goal_id, 9041), the 9734 carries these relays
+    verbatim (the goal's relays tag) instead of the wallet write relays.
     """
     mw = main_window
     if not getattr(mw, "pub_key", None):
@@ -299,15 +303,15 @@ def start_zap(main_window, pubkey, event=None):
         from gnostr.key_manager import run_off_main
 
         def _with_backend(backend):
-            _start_zap_with_backend(mw, pubkey, event, backend)
+            _start_zap_with_backend(mw, pubkey, event, backend, goal_relays)
             return False
 
         run_off_main(lambda: wallet_backend_for(mw), _with_backend)
         return
-    _start_zap_with_backend(mw, pubkey, event, mw._zap_backend)
+    _start_zap_with_backend(mw, pubkey, event, mw._zap_backend, goal_relays)
 
 
-def _start_zap_with_backend(mw, pubkey, event, backend):
+def _start_zap_with_backend(mw, pubkey, event, backend, goal_relays=None):
     from gnostr.zaps.send import ZapFlow
 
     if backend is None:
@@ -332,6 +336,7 @@ def _start_zap_with_backend(mw, pubkey, event, backend):
         sender_pubkey=mw.pub_key,
         recipient_pubkey=pubkey,
         event=event,
+        relays_override=goal_relays,
     )
 
     def idle(fn):

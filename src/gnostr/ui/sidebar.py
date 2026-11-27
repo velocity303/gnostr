@@ -49,6 +49,9 @@ class Sidebar(Gtk.Box):
             # Opening it opens the 30023 live sub; closing detaches it —
             # the kind-1 feeds are never affected (agentic-flood posture).
             ("articles", "Articles", "text-x-generic"),
+            # NIPW1123-P3 zap-goals: opt-in Goals section (NIP-75 kind
+            # 9041) — same posture as Articles (own live sub on open).
+            ("goals", "Goals", "money-symbolic"),
         ]
 
         for r_id, title, icon in items:
@@ -63,6 +66,10 @@ class Sidebar(Gtk.Box):
         # that has a 30023 in the local DB, or a live 30023 from a followed
         # author arrives.
         self.rows["articles"].set_visible(False)
+        # NIPW1123-P3 C-gate: the Goals row starts HIDDEN too — MainWindow
+        # reveals it via set_goals_visible() (DB 9041 evidence from a
+        # followed author, or a live 9041 arrival).
+        self.rows["goals"].set_visible(False)
 
         # Unread-DM badge on the Messages row (hidden at 0). MainWindow
         # refreshes it via update_dm_badge() off gateway queries.
@@ -237,5 +244,13 @@ class Sidebar(Gtk.Box):
         until the user follows at least one 30023 author — MainWindow
         computes the evidence in _refresh_articles_row / live arrivals."""
         row = self.rows.get("articles")
+        if row is not None:
+            row.set_visible(bool(visible))
+
+    def set_goals_visible(self, visible):
+        """Reveal/hide the opt-in Goals row (NIPW1123-P3 gate, same posture
+        as set_articles_visible): hidden until the user follows at least
+        one 9041 author (DB evidence / live arrival)."""
+        row = self.rows.get("goals")
         if row is not None:
             row.set_visible(bool(visible))
