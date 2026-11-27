@@ -32,6 +32,7 @@ install_data(
     'nip44.py',
     'nip06.py',
     'key_health.py',
+    'appdata.py',
     'bip39_wordlist_english.txt',
   ],
   install_dir: pkgdatadir / pkg_name
