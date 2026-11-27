@@ -1,0 +1,2277 @@
+{
+ "spec_id": "nipw1126-p1-vectors-v1",
+ "domain": "nostr",
+ "claim": "Every P1 list-guard + sentinel fixture is byte-exact: fixed inputs produce fixed signed events whose ids recompute and whose BIP-340 signatures verify with the house verifier, and fixed capability/gate/chunk decisions reproduce from the pinned NIP-11 docs.",
+ "citations": [
+  "nipw1126-p1-list-guard-v1.json (t_219141ad)",
+  "nipw-2026-11-26-sentinel-contract.json (t_9df08f76)",
+  "nipw1126-p1-claim-v1.json (t_72fa5303)",
+  "gnostr-spec-vectors SKILL.md",
+  "client.py:81-99 nip01_sub_id @1dace37",
+  "relay_entries.py:22 KNOWN_AUTH_REQUIRED_READ @1dace37"
+ ],
+ "constants": {
+  "TS_PIN": 1893456000,
+  "TS6_PIN": 1893456001,
+  "FETCH_AT_PIN": 1795692600,
+  "DEFAULT_MAX_EVENT_TAGS": 2000,
+  "CAP_MARGIN": 8,
+  "SAFETY_MARGIN": 512,
+  "SAFE_FLOOR": 16384,
+  "SUB_ID_MAX_LEN": 63
+ },
+ "identities": {
+  "author_sec_pin": "0000000000000000000000000000000000000000000000000000000000000001",
+  "author_pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+  "counterparty_sec_pin": "0000000000000000000000000000000000000000000000000000000000000002",
+  "counterparty_pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+  "note": "throwaway test keys only (privkey 1 and 2); never user keys"
+ },
+ "serialization_pins": {
+  "event_line": "json.dumps(event, key order pubkey,kind,created_at,tags,content,id,sig; separators (',',':'); ensure_ascii=False)",
+  "req_line": "json.dumps([\"REQ\", sub_id, filter], separators (\",\",\":\"); ensure_ascii=False)",
+  "filter_key_order": "authors first, then remaining fields in input order"
+ },
+ "test_vectors": [
+  {
+   "id": "TV0-reference-planner-8x8",
+   "input": {
+    "source": "reference_sim.py @ pinned sha256"
+   },
+   "expect": {
+    "all_pass": true,
+    "n_results": 8
+   },
+   "actual": {
+    "all_pass": true,
+    "n_results": 8
+   },
+   "pass": true
+  },
+  {
+   "id": "TV1-acceptance-2001-folkcap2000",
+   "input": {
+    "follows": 2001,
+    "write_caps": [
+     2000
+    ],
+    "ts": 1893456000,
+    "author": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+    "relay_cap_source": "nostr.land advertised max_event_tags=2000 (docs fixture S1)"
+   },
+   "expect": {
+    "cap": 2000,
+    "head_tags": 1992,
+    "shard_p_counts": [
+     1991,
+     10
+    ],
+    "shard_tag_counts": [
+     1992,
+     11
+    ],
+    "pointer_tags": 2,
+    "pointer_a_tags": [
+     "30000:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:gnostr-follows-0",
+     "30000:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:gnostr-follows-1"
+    ],
+    "all_events_le_cap": true,
+    "head_is_prefix_mirror": true,
+    "shards_rebuild_canon": true,
+    "verified_sigs": [
+     true,
+     true,
+     true,
+     true
+    ]
+   },
+   "actual": {
+    "cap": 2000,
+    "head_tags": 1992,
+    "shard_p_counts": [
+     1991,
+     10
+    ],
+    "shard_tag_counts": [
+     1992,
+     11
+    ],
+    "pointer_tags": 2,
+    "pointer_a_tags": [
+     "30000:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:gnostr-follows-0",
+     "30000:79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798:gnostr-follows-1"
+    ],
+    "all_events_le_cap": true,
+    "head_is_prefix_mirror": true,
+    "shards_rebuild_canon": true,
+    "verified_sigs": [
+     true,
+     true,
+     true,
+     true
+    ],
+    "fixtures": [
+     {
+      "fixture": "F-TV1-SHARD0",
+      "id": "e23b12066aaf11e45ad8863274a48dd6d519924728472cea790eb98461f8c7fb",
+      "sig": "de7c625656323d310d8f890a102899f48ca43e098b677e325dd0e7929c80f1536614b955c33f4c1ee684e91e5d430c9d6806208b59e0639415fb254409a35e9e",
+      "created_at": 1893456000,
+      "kind": 30000,
+      "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "n_tags": 1992,
+      "json_bytes": 145713,
+      "json_sha256": "01b831ba8f9d91284e19da18bd093a85523dbc6c4be0dd83eb4ebf203cd7f062"
+     },
+     {
+      "fixture": "F-TV1-SHARD1",
+      "id": "550e9144b18eced08dbbacdbed19bb9f2840e16c2723272c363334b7f6db257d",
+      "sig": "5d75b43d964f629f729f82c66bb473eac224f282f6e722a1aac33919afb2ad3898a1d4f2fe601b3d5daf0666f2bf459343d471cdc431aa4514aca231667f9a1a",
+      "created_at": 1893456000,
+      "kind": 30000,
+      "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "n_tags": 11,
+      "json_bytes": 1100,
+      "json_sha256": "186f77e7fd59e1b5c29ba9798da4eda4da735047b67fcaa8255a90308511061e"
+     },
+     {
+      "fixture": "F-TV1-POINTER",
+      "id": "eb7d86eb24f5c5caf693d249876a9d5c4ea3c4698e7b18d73b5afa7a3e09acf6",
+      "sig": "7407f49b3f03ec9f239841d056406f0280563bacb2da4805eb3e63e4220c206eb03a53d2f7359e7265d301df971f2e39aa535f8779d1060c72a6ef475951ee4d",
+      "created_at": 1893456000,
+      "kind": 10021,
+      "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "n_tags": 2,
+      "json_bytes": 537,
+      "json_sha256": "691f8a18c6138ddc4394fb84ad3f12770b8b685090946a5477496c81c07a5f54"
+     },
+     {
+      "fixture": "F-TV1-HEAD",
+      "id": "e0379eef73af1b1b9192f551906aa2924986cec433cca70a30c58577e7ea8378",
+      "sig": "9f2de6f9777b20b18620ff80a78fa779a19f8763cc7d0ac398af2e96d80a16552bf5b99a586e3b1585436ac5a467d74376c944fd6ffb39f8aded120bebafe9fe",
+      "created_at": 1893456000,
+      "kind": 3,
+      "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+      "n_tags": 1992,
+      "json_bytes": 145757,
+      "json_sha256": "b23e6eae0f49a293bb65252add3ffea30b5ff948c9374b0325d9edbfef80fc92"
+     }
+    ]
+   },
+   "pass": true
+  },
+  {
+   "id": "TV2-run-order-invariance",
+   "input": {
+    "caps": [
+     2000
+    ],
+    "caps2": [
+     4000,
+     2000,
+     null
+    ],
+    "follows2": "reversed input"
+   },
+   "expect": {
+    "identical_struct": true
+   },
+   "actual": {
+    "identical_struct": true
+   },
+   "pass": true
+  },
+  {
+   "id": "TV3-default-cap-2000",
+   "input": {
+    "write_caps": [
+     null,
+     null
+    ]
+   },
+   "expect": {
+    "cap": 2000,
+    "n_shards": 2,
+    "head_tags": 1992,
+    "pointer_tags": 2
+   },
+   "actual": {
+    "cap": 2000,
+    "n_shards": 2,
+    "head_tags": 1992,
+    "pointer_tags": 2
+   },
+   "pass": true
+  },
+  {
+   "id": "TV4-wine-cap4000-no-shards",
+   "input": {
+    "write_caps": [
+     4000
+    ]
+   },
+   "expect": {
+    "cap": 4000,
+    "head_tags": 2001,
+    "head_le_cap": true,
+    "n_shards": 0,
+    "no_30000_or_10021": true,
+    "head_equals_F-UNCAPPED-HEAD2001": true
+   },
+   "actual": {
+    "cap": 4000,
+    "head_tags": 2001,
+    "head_le_cap": true,
+    "n_shards": 0,
+    "no_30000_or_10021": true,
+    "head_equals_F-UNCAPPED-HEAD2001": true
+   },
+   "pass": true
+  },
+  {
+   "id": "TV5-boundaries-1992-1993",
+   "input": {
+    "follows": [
+     1992,
+     1993
+    ],
+    "cap": 2000
+   },
+   "expect": {
+    "1992": {
+     "n_shards": 0,
+     "shard_p_counts": []
+    },
+    "1993": {
+     "n_shards": 2,
+     "shard_p_counts": [
+      1991,
+      2
+     ]
+    }
+   },
+   "actual": {
+    "1992": {
+     "n_shards": 0,
+     "shard_p_counts": []
+    },
+    "1993": {
+     "n_shards": 2,
+     "shard_p_counts": [
+      1991,
+      2
+     ]
+    }
+   },
+   "pass": true
+  },
+  {
+   "id": "TV6-shrink-tombstones",
+   "input": {
+    "follows": 1900,
+    "prior_d_tags": [
+     "gnostr-follows-0",
+     "gnostr-follows-1"
+    ],
+    "ts": 1893456001
+   },
+   "expect": {
+    "tombstoned": [
+     "gnostr-follows-0",
+     "gnostr-follows-1"
+    ],
+    "pointer_cleared": true,
+    "head_tags": 1900,
+    "no_new_shards": true,
+    "verified_sigs": [
+     true,
+     true,
+     true,
+     true
+    ]
+   },
+   "actual": {
+    "tombstoned": [
+     "gnostr-follows-0",
+     "gnostr-follows-1"
+    ],
+    "pointer_cleared": true,
+    "head_tags": 1900,
+    "no_new_shards": true,
+    "verified_sigs": [
+     true,
+     true,
+     true,
+     true
+    ]
+   },
+   "pass": true
+  },
+  {
+   "id": "TV7-mute-list-order-and-truncation",
+   "input": {
+    "mutes_full": "4-way mutes (2 p, 2 word, 1 t, 1 e) cap 2000; mutes_big (10 p, 5 word, 5 t, 5 e) synthetic cap 16",
+    "ts": 1893456000
+   },
+   "expect": {
+    "tags_full": 6,
+    "order_full": [
+     "p",
+     "p",
+     "word",
+     "word",
+     "t",
+     "e"
+    ],
+    "truncated_full": false,
+    "tags_trunc": 16,
+    "truncated_trunc": true,
+    "order_trunc": [
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "word",
+     "word",
+     "word",
+     "word",
+     "word",
+     "t"
+    ],
+    "verified_sigs": [
+     true,
+     true
+    ]
+   },
+   "actual": {
+    "tags_full": 6,
+    "order_full": [
+     "p",
+     "p",
+     "word",
+     "word",
+     "t",
+     "e"
+    ],
+    "truncated_full": false,
+    "tags_trunc": 16,
+    "truncated_trunc": true,
+    "order_trunc": [
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "p",
+     "word",
+     "word",
+     "word",
+     "word",
+     "word",
+     "t"
+    ],
+    "verified_sigs": [
+     true,
+     true
+    ]
+   },
+   "pass": true
+  },
+  {
+   "id": "TV8-mute-feed-filter",
+   "input": {
+    "mutes": {
+     "p": [
+      "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5"
+     ],
+     "word": [
+      "spamword"
+     ],
+     "t": [
+      "spoilers"
+     ],
+     "e": [
+      "17ca1a6b52702d88c0e4a50afcb13ccd155dbbf11927de4c554e36eeae0eb93b"
+     ]
+    },
+    "events": [
+     "F-TV8-E1",
+     "F-TV8-E2",
+     "F-TV8-E3",
+     "F-TV8-E4",
+     "F-TV8-E5"
+    ]
+   },
+   "expect": {
+    "F-TV8-E1": true,
+    "F-TV8-E2": false,
+    "F-TV8-E3": true,
+    "F-TV8-E4": true,
+    "F-TV8-E5": true
+   },
+   "actual": {
+    "F-TV8-E1": true,
+    "F-TV8-E2": false,
+    "F-TV8-E3": true,
+    "F-TV8-E4": true,
+    "F-TV8-E5": true
+   },
+   "pass": true
+  },
+  {
+   "id": "S-normalize-capability-records",
+   "input": {
+    "docs": "nipw-2026-11-26-nip11-docs.json verbatim (embedded in fixtures section)"
+   },
+   "expect": {
+    "S1-nostr.land": {
+     "relay": "wss://nostr.land",
+     "limits_superset_V1": {
+      "max_message_length": 65535,
+      "max_event_tags": 2000,
+      "max_subscriptions": 200,
+      "auth_required": false,
+      "payment_required": true,
+      "max_limit": null,
+      "max_subid_length": null
+     },
+     "fees_admission_msats": null,
+     "claims": {
+      "42": false,
+      "45": false,
+      "51": false,
+      "65": false
+     },
+     "fetched_at": 1795692600,
+     "provenance": "nip11",
+     "health": "unknown"
+    },
+    "S2-nostr.wine": {
+     "relay": "wss://nostr.wine",
+     "limits_superset_V1": {
+      "max_message_length": 524288,
+      "max_event_tags": 4000,
+      "max_subscriptions": 50,
+      "auth_required": false,
+      "payment_required": true,
+      "max_limit": 1000,
+      "max_subid_length": 71,
+      "restricted_writes": true,
+      "created_at_lower_limit": 94608000,
+      "created_at_upper_limit": 300,
+      "min_pow_difficulty": 0
+     },
+     "fees_admission_msats": 18888000,
+     "claims": {
+      "42": true,
+      "45": false,
+      "51": false,
+      "65": false
+     },
+     "fetched_at": 1795692600,
+     "provenance": "nip11",
+     "health": "unknown"
+    },
+    "S3-nos.lol": {
+     "relay": "wss://nos.lol",
+     "limits_superset_V1": {
+      "max_message_length": 131072,
+      "max_event_tags": null,
+      "max_subscriptions": 200,
+      "max_limit": 500
+     },
+     "fees_admission_msats": null,
+     "claims": {
+      "42": false,
+      "45": true,
+      "51": false,
+      "65": false
+     },
+     "fetched_at": 1795692600,
+     "provenance": "nip11",
+     "health": "unknown"
+    },
+    "S4-relay.primal.net": {
+     "relay": "wss://relay.primal.net",
+     "limits_superset_V1": {
+      "max_message_length": 1000000,
+      "max_event_tags": null,
+      "max_subscriptions": 20,
+      "max_limit": 500
+     },
+     "fees_admission_msats": null,
+     "claims": {
+      "42": false,
+      "45": true,
+      "51": false,
+      "65": false
+     },
+     "fetched_at": 1795692600,
+     "provenance": "nip11",
+     "health": "unknown"
+    },
+    "S5-relay.snort.social": {
+     "relay": "wss://relay.snort.social",
+     "limits_superset_V1": {
+      "idle_timeout": 10,
+      "max_limit": 5000,
+      "max_message_length": 524288,
+      "max_subscriptions": 300
+     },
+     "fees_admission_msats": null,
+     "claims": {
+      "42": false,
+      "45": false,
+      "51": false,
+      "65": false
+     },
+     "fetched_at": 1795692600,
+     "provenance": "nip11",
+     "health": "unknown"
+    },
+    "S6-nostr.band": {
+     "relay": "wss://nostr.band",
+     "limits_all_none": true,
+     "fees_admission_msats": null,
+     "claims": {},
+     "fetched_at": null,
+     "provenance": "default",
+     "health": "unknown"
+    }
+   },
+   "actual": {
+    "S1-nostr.land": {
+     "relay": "wss://nostr.land",
+     "fees_admission_msats": null,
+     "claims": {
+      "42": false,
+      "45": false,
+      "51": false,
+      "65": false
+     },
+     "fetched_at": 1795692600,
+     "provenance": "nip11",
+     "health": "unknown",
+     "limits_superset_V1": {
+      "max_message_length": 65535,
+      "max_event_tags": 2000,
+      "max_subscriptions": 200,
+      "auth_required": false,
+      "payment_required": true,
+      "max_limit": null,
+      "max_subid_length": null
+     }
+    },
+    "S2-nostr.wine": {
+     "relay": "wss://nostr.wine",
+     "fees_admission_msats": 18888000,
+     "claims": {
+      "42": true,
+      "45": false,
+      "51": false,
+      "65": false
+     },
+     "fetched_at": 1795692600,
+     "provenance": "nip11",
+     "health": "unknown",
+     "limits_superset_V1": {
+      "max_message_length": 524288,
+      "max_event_tags": 4000,
+      "max_subscriptions": 50,
+      "auth_required": false,
+      "payment_required": true,
+      "max_limit": 1000,
+      "max_subid_length": 71,
+      "restricted_writes": true,
+      "created_at_lower_limit": 94608000,
+      "created_at_upper_limit": 300,
+      "min_pow_difficulty": 0
+     }
+    },
+    "S3-nos.lol": {
+     "relay": "wss://nos.lol",
+     "fees_admission_msats": null,
+     "claims": {
+      "42": false,
+      "45": true,
+      "51": false,
+      "65": false
+     },
+     "fetched_at": 1795692600,
+     "provenance": "nip11",
+     "health": "unknown",
+     "limits_superset_V1": {
+      "max_message_length": 131072,
+      "max_event_tags": null,
+      "max_subscriptions": 200,
+      "max_limit": 500
+     }
+    },
+    "S4-relay.primal.net": {
+     "relay": "wss://relay.primal.net",
+     "fees_admission_msats": null,
+     "claims": {
+      "42": false,
+      "45": true,
+      "51": false,
+      "65": false
+     },
+     "fetched_at": 1795692600,
+     "provenance": "nip11",
+     "health": "unknown",
+     "limits_superset_V1": {
+      "max_message_length": 1000000,
+      "max_event_tags": null,
+      "max_subscriptions": 20,
+      "max_limit": 500
+     }
+    },
+    "S5-relay.snort.social": {
+     "relay": "wss://relay.snort.social",
+     "fees_admission_msats": null,
+     "claims": {
+      "42": false,
+      "45": false,
+      "51": false,
+      "65": false
+     },
+     "fetched_at": 1795692600,
+     "provenance": "nip11",
+     "health": "unknown",
+     "limits_superset_V1": {
+      "idle_timeout": 10,
+      "max_limit": 5000,
+      "max_message_length": 524288,
+      "max_subscriptions": 300
+     }
+    },
+    "S6-nostr.band": {
+     "relay": "wss://nostr.band",
+     "fees_admission_msats": null,
+     "claims": {},
+     "fetched_at": null,
+     "provenance": "default",
+     "health": "unknown",
+     "limits_all_none": true
+    }
+   },
+   "pass": true
+  },
+  {
+   "id": "G-write-gates-order",
+   "input": {
+    "now_ts": 1893456000
+   },
+   "expect": {
+    "G1-land-payment-deny": [
+     false,
+     "payment_required"
+    ],
+    "G2-restricted-writes-deny": [
+     false,
+     "restricted_writes"
+    ],
+    "G3-noslol-allow": [
+     true,
+     null
+    ],
+    "G4a-uncapped2001-tags-deny": [
+     false,
+     "max_event_tags"
+    ],
+    "G4b-sharded-head1992-allow": [
+     true,
+     null
+    ],
+    "G5-message-length-deny": [
+     false,
+     "max_message_length",
+     146424
+    ],
+    "G6a-created-too-new-deny": [
+     false,
+     "created_at_out_of_range"
+    ],
+    "G6b-created-too-old-deny": [
+     false,
+     "created_at_out_of_range"
+    ],
+    "G6c-created-ok-allow": [
+     true,
+     null
+    ],
+    "G7-observed-payment-reject-deny": [
+     false,
+     "payment_required"
+    ],
+    "G8-wine-backstop-tags-allow-then-payment-deny": [
+     false,
+     "payment_required"
+    ]
+   },
+   "actual": {
+    "G1-land-payment-deny": [
+     false,
+     "payment_required"
+    ],
+    "G2-restricted-writes-deny": [
+     false,
+     "restricted_writes"
+    ],
+    "G3-noslol-allow": [
+     true,
+     null
+    ],
+    "G4a-uncapped2001-tags-deny": [
+     false,
+     "max_event_tags"
+    ],
+    "G4b-sharded-head1992-allow": [
+     true,
+     null
+    ],
+    "G5-message-length-deny": [
+     false,
+     "max_message_length",
+     146424
+    ],
+    "G6a-created-too-new-deny": [
+     false,
+     "created_at_out_of_range"
+    ],
+    "G6b-created-too-old-deny": [
+     false,
+     "created_at_out_of_range"
+    ],
+    "G6c-created-ok-allow": [
+     true,
+     null
+    ],
+    "G7-observed-payment-reject-deny": [
+     false,
+     "payment_required"
+    ],
+    "G8-wine-backstop-tags-allow-then-payment-deny": [
+     false,
+     "payment_required"
+    ]
+   },
+   "pass": true
+  },
+  {
+   "id": "GR-read-gates",
+   "input": {},
+   "expect": {
+    "GR1-wine-observed-auth-kind4-deny": [
+     false,
+     "auth_required"
+    ],
+    "GR2-wine-kind1-allow": [
+     true,
+     null
+    ],
+    "GR3-seed-aggr-noslol-land-deny": [
+     false,
+     "auth_required"
+    ],
+    "GR4-unreachable-deny": [
+     false,
+     "unreachable"
+    ]
+   },
+   "actual": {
+    "GR1-wine-observed-auth-kind4-deny": [
+     false,
+     "auth_required"
+    ],
+    "GR2-wine-kind1-allow": [
+     true,
+     null
+    ],
+    "GR3-seed-aggr-noslol-land-deny": [
+     false,
+     "auth_required"
+    ],
+    "GR4-unreachable-deny": [
+     false,
+     "unreachable"
+    ]
+   },
+   "pass": true
+  },
+  {
+   "id": "CT-count-tri-state",
+   "input": {
+    "live_count_seen": "explicit arg (see OQ3)"
+   },
+   "expect": {
+    "CT1-land-claims45-false": "none",
+    "CT2-land-observed-unsupported": "none",
+    "CT3-primal-claimed": "claimed",
+    "CT4-observed-live-seen": "observed",
+    "CT5-claimed-no-live-seen": "claimed",
+    "CT6-none-after-unsupported": "none"
+   },
+   "actual": {
+    "CT1-land-claims45-false": "none",
+    "CT2-land-observed-unsupported": "none",
+    "CT3-primal-claimed": "claimed",
+    "CT4-observed-live-seen": "observed",
+    "CT5-claimed-no-live-seen": "claimed",
+    "CT6-none-after-unsupported": "none"
+   },
+   "pass": true
+  },
+  {
+   "id": "R2-chunk-2000-authors-land",
+   "input": {
+    "sub_id": "feed_follows",
+    "filter": {
+     "n_authors": 2000,
+     "authors": "f'{i:064x}' for i in 0..1999"
+    },
+    "cap": "S1 nostr.land (max_message_length 65535)"
+   },
+   "expect": {
+    "budget": 65023,
+    "template_bytes": 37,
+    "per_chunk": 969,
+    "ids": [
+     "feed_follows",
+     "feed_follows_01",
+     "feed_follows_02"
+    ],
+    "author_counts": [
+     969,
+     969,
+     62
+    ],
+    "authors_order_preserved_full": true,
+    "max_req_le_budget": true
+   },
+   "actual": {
+    "budget": 65023,
+    "template_bytes": 37,
+    "per_chunk": 969,
+    "ids": [
+     "feed_follows",
+     "feed_follows_01",
+     "feed_follows_02"
+    ],
+    "author_counts": [
+     969,
+     969,
+     62
+    ],
+    "req_bytes": [
+     64959,
+     64962,
+     4193
+    ],
+    "authors_order_preserved_full": true,
+    "max_req_le_budget": true
+   },
+   "pass": true
+  },
+  {
+   "id": "R3-chunk-undeclared-default",
+   "input": {
+    "sub_id": "feed_follows",
+    "filter": {
+     "n_authors": 2000
+    },
+    "cap": "S6 nostr.band default provenance (no limits)"
+   },
+   "expect": {
+    "budget": 15872,
+    "per_chunk": 236,
+    "n_chunks": 9,
+    "ids": [
+     "feed_follows",
+     "feed_follows_01",
+     "feed_follows_02",
+     "feed_follows_03",
+     "feed_follows_04",
+     "feed_follows_05",
+     "feed_follows_06",
+     "feed_follows_07",
+     "feed_follows_08"
+    ],
+    "author_counts": [
+     236,
+     236,
+     236,
+     236,
+     236,
+     236,
+     236,
+     236,
+     112
+    ]
+   },
+   "actual": {
+    "budget": 15872,
+    "per_chunk": 236,
+    "n_chunks": 9,
+    "ids": [
+     "feed_follows",
+     "feed_follows_01",
+     "feed_follows_02",
+     "feed_follows_03",
+     "feed_follows_04",
+     "feed_follows_05",
+     "feed_follows_06",
+     "feed_follows_07",
+     "feed_follows_08"
+    ],
+    "author_counts": [
+     236,
+     236,
+     236,
+     236,
+     236,
+     236,
+     236,
+     236,
+     112
+    ]
+   },
+   "pass": true
+  },
+  {
+   "id": "R1-chunk-fits-passthrough",
+   "input": {
+    "sub_id": "feed_follows",
+    "filter": {
+     "n_authors": 100
+    },
+    "cap": "S1 nostr.land"
+   },
+   "expect": {
+    "n_chunks": 1,
+    "unchanged_bytes": 6736
+   },
+   "actual": {
+    "n_chunks": 1,
+    "unchanged_bytes": 6736
+   },
+   "pass": true
+  },
+  {
+   "id": "R5-subid-fit-and-idempotence",
+   "input": {
+    "base": "dm_auth_chunkprobe_follow_list_refresh (38 chars) chunk 3",
+    "base2": "'x'*80 chunk 1",
+    "max_len": "SUB_ID_MAX_LEN-3=60",
+    "cap": "S2 nostr.wine (max_subid_length=71)"
+   },
+   "expect": {
+    "base38": "dm_auth_chunkprobe_follow_list_refresh",
+    "base38_chunk3": "dm_auth_chunkprobe_follow_list_refresh_03",
+    "x80_clamped_len": 60,
+    "id_len_x80_chunk1": 63,
+    "idempotent_60": true,
+    "matches_merged_at_63_all_samples": true,
+    "wine_71_never_binds": true
+   },
+   "actual": {
+    "base38": "dm_auth_chunkprobe_follow_list_refresh",
+    "base38_chunk3": "dm_auth_chunkprobe_follow_list_refresh_03",
+    "x80_clamped": "d929cdeea7e6a0f46b59448d36a6fd491df8647cf292040508162ee5f643",
+    "x80_chunk1": "d929cdeea7e6a0f46b59448d36a6fd491df8647cf292040508162ee5f643_01",
+    "id_len_x80_chunk1": 63,
+    "idempotent_60": true,
+    "matches_merged_at_63_all_samples": true,
+    "wine_71_never_binds": true,
+    "x80_clamped_len": 60
+   },
+   "pass": true
+  },
+  {
+   "id": "X-tamper-negatives",
+   "input": {
+    "method": "house verify_event_sig on mutated copies"
+   },
+   "expect": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "actual": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "pass": true
+  },
+  {
+   "id": "D-signature-determinism",
+   "input": {
+    "method": "re-sign fixtures from unsigned fields"
+   },
+   "expect": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "actual": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "pass": true
+  }
+ ],
+ "reference_planner_layer_results": {
+  "tv1_acceptance_2001": {
+   "cap": 2000,
+   "head_tags": 1992,
+   "shards": [
+    1991,
+    10
+   ],
+   "shard_tag_counts": [
+    1992,
+    11
+   ],
+   "pointer_tags": 2
+  },
+  "tv2_determinism_across_runs": {
+   "identical": true,
+   "capA": 2000,
+   "capB": 2000
+  },
+  "tv3_no_advertised_caps_default": {
+   "cap": 2000,
+   "shards": [
+    1991,
+    10
+   ]
+  },
+  "tv4_wine_only_no_shards": {
+   "cap": 4000,
+   "head_tags": 2001,
+   "shards": 0
+  },
+  "tv5_boundaries": {
+   "1992": 0,
+   "1993": 2
+  },
+  "tv6_shrink_tombstones": {
+   "tombstoned": [
+    "gnostr-follows-0",
+    "gnostr-follows-1"
+   ],
+   "pointer_cleared": true
+  },
+  "tv7_mute_vector": {
+   "tags": 6,
+   "order": [
+    "p",
+    "p",
+    "word",
+    "word",
+    "t",
+    "e"
+   ],
+   "truncation_cut": [
+    "p",
+    "p",
+    "p",
+    "p",
+    "p",
+    "p",
+    "p",
+    "p",
+    "p",
+    "p",
+    "word",
+    "word",
+    "word",
+    "word",
+    "word",
+    "t"
+   ]
+  },
+  "tv8_mute_feed_filter": {
+   "hits": 5,
+   "filter": true
+  }
+ },
+ "event_fixtures": [
+  {
+   "line": 1,
+   "fixture": "F-TV1-SHARD0",
+   "id": "e23b12066aaf11e45ad8863274a48dd6d519924728472cea790eb98461f8c7fb",
+   "sig": "de7c625656323d310d8f890a102899f48ca43e098b677e325dd0e7929c80f1536614b955c33f4c1ee684e91e5d430c9d6806208b59e0639415fb254409a35e9e",
+   "created_at": 1893456000,
+   "kind": 30000,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 1992,
+   "json_bytes": 145713,
+   "json_sha256": "01b831ba8f9d91284e19da18bd093a85523dbc6c4be0dd83eb4ebf203cd7f062"
+  },
+  {
+   "line": 2,
+   "fixture": "F-TV1-SHARD1",
+   "id": "550e9144b18eced08dbbacdbed19bb9f2840e16c2723272c363334b7f6db257d",
+   "sig": "5d75b43d964f629f729f82c66bb473eac224f282f6e722a1aac33919afb2ad3898a1d4f2fe601b3d5daf0666f2bf459343d471cdc431aa4514aca231667f9a1a",
+   "created_at": 1893456000,
+   "kind": 30000,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 11,
+   "json_bytes": 1100,
+   "json_sha256": "186f77e7fd59e1b5c29ba9798da4eda4da735047b67fcaa8255a90308511061e"
+  },
+  {
+   "line": 3,
+   "fixture": "F-TV1-POINTER",
+   "id": "eb7d86eb24f5c5caf693d249876a9d5c4ea3c4698e7b18d73b5afa7a3e09acf6",
+   "sig": "7407f49b3f03ec9f239841d056406f0280563bacb2da4805eb3e63e4220c206eb03a53d2f7359e7265d301df971f2e39aa535f8779d1060c72a6ef475951ee4d",
+   "created_at": 1893456000,
+   "kind": 10021,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 2,
+   "json_bytes": 537,
+   "json_sha256": "691f8a18c6138ddc4394fb84ad3f12770b8b685090946a5477496c81c07a5f54"
+  },
+  {
+   "line": 4,
+   "fixture": "F-TV1-HEAD",
+   "id": "e0379eef73af1b1b9192f551906aa2924986cec433cca70a30c58577e7ea8378",
+   "sig": "9f2de6f9777b20b18620ff80a78fa779a19f8763cc7d0ac398af2e96d80a16552bf5b99a586e3b1585436ac5a467d74376c944fd6ffb39f8aded120bebafe9fe",
+   "created_at": 1893456000,
+   "kind": 3,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 1992,
+   "json_bytes": 145757,
+   "json_sha256": "b23e6eae0f49a293bb65252add3ffea30b5ff948c9374b0325d9edbfef80fc92"
+  },
+  {
+   "line": 5,
+   "fixture": "F-UNCAPPED-HEAD2001",
+   "id": "24c60ce88392e9e99913eae4a13cfad21ae366e0d63c6f9995f763126a12c51d",
+   "sig": "a9960e896b764f29247898794019a18d0144255a652cc075f72dcee6a9bc18504c40a8048c0a54195e038a981c25af192dc59c9afe961653426da5e7e6a6b86e",
+   "created_at": 1893456000,
+   "kind": 3,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 2001,
+   "json_bytes": 146414,
+   "json_sha256": "7658c2b3aee0e4cc3e7f4bef947423c75a142af4ed269fc53d083e2f0bd4e7bd"
+  },
+  {
+   "line": 6,
+   "fixture": "F-TV6-HEAD",
+   "id": "bdb3968a77aa6b3024530d5edf54f10a2d3f526390bef36207f2a53ccccb2ed4",
+   "sig": "588179a214fa8093bfa9f80e788cc9c844475f0da948647b67747ab3cb5d9738aea5e07db05cdc9577ba29a692a596ddc76372acc531c082fa325886f45a5cb8",
+   "created_at": 1893456001,
+   "kind": 3,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 1900,
+   "json_bytes": 139041,
+   "json_sha256": "02d823ca73ffebfdd387aafcda39e09cb359f20a038acde9fdfdb7e743afbe4d"
+  },
+  {
+   "line": 7,
+   "fixture": "F-TV6-TOMBSTONE0",
+   "id": "11867469c580a522250f234ddfb25d4dc62c32c55c2882de4d033b767e21a3cb",
+   "sig": "513f5abac8456de4c6de70fa4a9bda118263f5834a5d280f64f3782c41e889f5d25eabebd447c0e54521d4e31e7b85059425dabb655d32739f3d01a5ff9c852e",
+   "created_at": 1893456001,
+   "kind": 30000,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 1,
+   "json_bytes": 370,
+   "json_sha256": "d42a498aca6158e82867545dd1a0633a75021ee41235703d36ca4f6471c8423b"
+  },
+  {
+   "line": 8,
+   "fixture": "F-TV6-TOMBSTONE1",
+   "id": "143e85f7e55163247219a5a1ead6cf41ea51681287e57f881aaafc6771e5bc29",
+   "sig": "928c9bb63068665dc11e8e03fbf853e9589e3775930c25ab732f32c9007eef39119a51fd9ee60ef8716f3935444dbfacafeb4c2e1801ab2cab79458a336737a2",
+   "created_at": 1893456001,
+   "kind": 30000,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 1,
+   "json_bytes": 370,
+   "json_sha256": "8f3ac92601e4b3c996cfe1cd8326b32cf889c4cc24b2d63c76e4e3315c0649a8"
+  },
+  {
+   "line": 9,
+   "fixture": "F-TV6-POINTER-CLEAR",
+   "id": "1f5fe683c30cf9bd36d2429f0b5327fd5fb4f235a2257d674c5c2822c1363c80",
+   "sig": "a3fa00775ad342aec7e5eb1ac6594ca9819b0aea673bb0e3aba9fae11af9f5628d6b0e6cf8c892c91cff11c2b3c05e0184203456dcc2f555e25d51acc258ce00",
+   "created_at": 1893456001,
+   "kind": 10021,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 0,
+   "json_bytes": 346,
+   "json_sha256": "4f55ad299e0efe3bb14653418e43b8d8ad188a840152e722eecbdcaef9c33a3e"
+  },
+  {
+   "line": 10,
+   "fixture": "F-TV7-MUTE6",
+   "id": "0a14695083de1b07e809ae45d6ba1fb404c0e2d633c7b7f90156ea539b75ac58",
+   "sig": "5808cb6fb1ef9a7aa518cd4262c8f26aa015f3931c32435f5814d8a508eb086121a815574594b76e20dcf7ba81f40495ae6f3dcd98fc2188646ec1f578476eb6",
+   "created_at": 1893456000,
+   "kind": 10000,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 6,
+   "json_bytes": 628,
+   "json_sha256": "8a03ed60393af96eb81258c58f98764db85e3ce90da69f87acfb73be2918ab69"
+  },
+  {
+   "line": 11,
+   "fixture": "F-TV7-MUTE-TRUNC16",
+   "id": "7ba8c585fc7bf334d39e3bd2bcb5d58658c04db97d636ca6056758f1881bccd3",
+   "sig": "039095dd74b9211cfcd952e1730e266959c51798d98389b69847e22bbd6e93eb374bdaf7ee65e13dc9ed30ecd8c8774f593f561bf62896814c2c4becd1da978e",
+   "created_at": 1893456000,
+   "kind": 10000,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 16,
+   "json_bytes": 1156,
+   "json_sha256": "878c7104946f7ec2ee3dcde93a8e2168b4472fd70bc06294c043f07409e69a08"
+  },
+  {
+   "line": 12,
+   "fixture": "F-TV8-EMUTE-TARGET",
+   "id": "17ca1a6b52702d88c0e4a50afcb13ccd155dbbf11927de4c554e36eeae0eb93b",
+   "sig": "2f283c3999f07517b182f3da17a28d0344f5c33ea4a7f4e4f6e8443a643d27f67b60fc82e5e074f47a8011cf2aa2751f943dd198add4d2bb550bb72277800486",
+   "created_at": 1893456000,
+   "kind": 1,
+   "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+   "n_tags": 0,
+   "json_bytes": 359,
+   "json_sha256": "0d9acd4f292d986a1dbc348d7f76e990664ec7a40ff87674a2b0924316edd6f7"
+  },
+  {
+   "line": 13,
+   "fixture": "F-TV8-E1",
+   "id": "540aea38d30152397edd8e2d9c981103edfdcfa66e79d8057fbb4485d5b05cdd",
+   "sig": "24aa1f600bd157a37e359dc231b1ad5b2786feb005c2e7d2c84d8a51f315703473de3755f0b24f78d8c5f948a9767102faed10f829a10dc2e53d7263179721f5",
+   "created_at": 1893456000,
+   "kind": 1,
+   "pubkey": "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5",
+   "n_tags": 0,
+   "json_bytes": 371,
+   "json_sha256": "521eefc65dfda72bcbc231a571bdbae14e286a57629993ed03fef50ca39fbd8d"
+  },
+  {
+   "line": 14,
+   "fixture": "F-TV8-E2",
+   "id": "fa53e13d85aaf9ea27a056e61989b9221fef574abb33f8dc6f4d7d5b7ac9b9a5",
+   "sig": "f4ef53798a4724b35c4ea12234e1d8e42294fd5a702bd2897b595e92c24d9f5382943aa6f342b2e5c2603da682fc99ce682cc5a430ad980ff25cd41deda9171f",
+   "created_at": 1893456000,
+   "kind": 1,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 0,
+   "json_bytes": 346,
+   "json_sha256": "e768eda501abf739ad85b37dd26642f0854e4e1652a8d98677ad54aa757cd6aa"
+  },
+  {
+   "line": 15,
+   "fixture": "F-TV8-E3",
+   "id": "ccaebff4c935061c0244f893f7aabf388c49414c9b8c386260adad419b338e71",
+   "sig": "47276260e6e6f9a136dfe782ebb14705ffdbcbacb1afc6184b7dd9332705b2a3b8e177cc696eac1e0c2569b8e7820366422f8c53ea3f07163989eca2f11b6801",
+   "created_at": 1893456000,
+   "kind": 1,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 0,
+   "json_bytes": 364,
+   "json_sha256": "01331842ba914ebf96a59458745c7aade853e201dc7eb4df99698c09c07caf2b"
+  },
+  {
+   "line": 16,
+   "fixture": "F-TV8-E4",
+   "id": "d8821ef243c75a84f40605e522b611d690739cd45f6dc9be247bb3bf8baf13c6",
+   "sig": "7acc6246cbbaf85cdd64ec94eaf843f9968b223fcec8d1f2c01cce8ddf4ca83ddc6c99a084562360db3c3afb20bab7a147ecad20ef600efaf891b94ca622b540",
+   "created_at": 1893456000,
+   "kind": 1,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 1,
+   "json_bytes": 415,
+   "json_sha256": "f9551e45f37f1aead746d48b248c58590a09391982c7ededaf1ed0df6e47aa72"
+  },
+  {
+   "line": 17,
+   "fixture": "F-TV8-E5",
+   "id": "34befd5600a01d8b17facccb564ff3c388dc19c14b9c0a3de1d1f318f04377ee",
+   "sig": "7cbfb0dacc6d7dc6c5255fca04a54450a66898311d1d3d076d87154f40b8d37fa27f6b8cad8f200c1e68e875fd5dbb7a0a3c03e00ea9e3d4c30293dbc70e40f8",
+   "created_at": 1893456000,
+   "kind": 1,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 1,
+   "json_bytes": 359,
+   "json_sha256": "0726c715e95339f756a74a41fc75a26355a91f792e04eaa6f74aed6823d77bcb"
+  },
+  {
+   "line": 18,
+   "fixture": "F-PROBE-K3-1TAG",
+   "id": "b8a141a6e1a6b3e9fd2d8335385d2ede9e3bea17e52c82648c8377c13f1d3b83",
+   "sig": "ca734b65bf73bc2b87616cfaf938dd33867d7ac4264f66d3ff01cc03d5f0fd2d0f49bf34f1898888d7fa9262b118242ec7c6a70d3dbdce11240a7c002ed9de65",
+   "created_at": 1893456000,
+   "kind": 3,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 1,
+   "json_bytes": 414,
+   "json_sha256": "3588f2b6350cd4811d4fe671fcf44b87351edad03aa7cfcfaf50609d962b499d"
+  },
+  {
+   "line": 19,
+   "fixture": "F-PROBE-K1",
+   "id": "ce8f4320cdcd02cd08f14445b1c4bd7ee16cbdff07f44f60931135934041dec2",
+   "sig": "69b859fbe23d96e91fb596325d2aacdb0782dc996f338ed2aad4e7762ad794a0d9f86d5d62a36cb3c915e05f76bee4adf50e3897ea1d5b3c57949d434d7b6736",
+   "created_at": 1893456000,
+   "kind": 1,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 0,
+   "json_bytes": 352,
+   "json_sha256": "ceba728dc8e0f115a7e7ff91fecde86aeed4e7e91c6a6d3ab5cd664ab789022c"
+  },
+  {
+   "line": 20,
+   "fixture": "F-G6-CREATED-TOO-NEW",
+   "id": "9a2dc5339c2d85dd1377fef2e6faa7bea0445dbf7d01fcc16166de93967f4ca4",
+   "sig": "005541d0b9e171f11ce2f0a45db87a94691484d71d33d5b74f258021270e096e43c98e04ad63af22e1a6b5c9b49dab42e1fa4a987e37bc98386d657cfbff12bd",
+   "created_at": 1893456301,
+   "kind": 1,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 0,
+   "json_bytes": 342,
+   "json_sha256": "80f384dd32a087375a1bdbb8fdf8fbfde082ef42a900656ecbaa88bb247243d0"
+  },
+  {
+   "line": 21,
+   "fixture": "F-G6-CREATED-TOO-OLD",
+   "id": "ec9a6e87301fa4f7c78106690da44c1a72d79a0ea8c7a2dfe94183047ca49142",
+   "sig": "07c10a2fc77437a09bcd378e5ec438d3cb68dfcfc851bf5a19f06ac9348a87cc32a7d7e1fae23ec173c21369fd3d09efc5706f10349784edd02064b246100095",
+   "created_at": 94607999,
+   "kind": 1,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 0,
+   "json_bytes": 340,
+   "json_sha256": "dbf60804ea3c8c918359f11cbfbc1aa457fd1a72242fd57fc8ac653cc9065151"
+  },
+  {
+   "line": 22,
+   "fixture": "F-G6-CREATED-OK",
+   "id": "46542fc8f2ffcaaabbbe8c43a77494fba0fbd04a50f04387ab5e4e0f878aa5e4",
+   "sig": "b1845bbf782c8c530dbea92827f2490a4cef01e6f51b3b4b81246e79a7ede4b446c7f94ff5153e0f246c735b4c3f0dd4e62f6a176e5ccd90b9dcc6101710b68d",
+   "created_at": 1893455999,
+   "kind": 1,
+   "pubkey": "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798",
+   "n_tags": 0,
+   "json_bytes": 342,
+   "json_sha256": "4496d020ec2fefc637663d5bd1718a72fc218a8f411936cd39c13f461adca1a6"
+  }
+ ],
+ "event_fixture_ids": [
+  "F-TV1-SHARD0",
+  "F-TV1-SHARD1",
+  "F-TV1-POINTER",
+  "F-TV1-HEAD",
+  "F-UNCAPPED-HEAD2001",
+  "F-TV6-HEAD",
+  "F-TV6-TOMBSTONE0",
+  "F-TV6-TOMBSTONE1",
+  "F-TV6-POINTER-CLEAR",
+  "F-TV7-MUTE6",
+  "F-TV7-MUTE-TRUNC16",
+  "F-TV8-EMUTE-TARGET",
+  "F-TV8-E1",
+  "F-TV8-E2",
+  "F-TV8-E3",
+  "F-TV8-E4",
+  "F-TV8-E5",
+  "F-PROBE-K3-1TAG",
+  "F-PROBE-K1",
+  "F-G6-CREATED-TOO-NEW",
+  "F-G6-CREATED-TOO-OLD",
+  "F-G6-CREATED-OK"
+ ],
+ "req_fixtures": [
+  {
+   "line": 1,
+   "fixture": "R2-CHUNK00",
+   "bytes": 64959,
+   "sha256": "d52bee53d76ff4637f38849a289ab1231f4edf635c92b66696949c592f7f6021"
+  },
+  {
+   "line": 2,
+   "fixture": "R2-CHUNK01",
+   "bytes": 64962,
+   "sha256": "653fc86ceb0c6679c798e4e97b576a484b66156c86b45815865fa30e26a0302b"
+  },
+  {
+   "line": 3,
+   "fixture": "R2-CHUNK02",
+   "bytes": 4193,
+   "sha256": "325bc7755177a47d844937de1942702839374cf36aeabd76758702382f9f8697"
+  },
+  {
+   "line": 4,
+   "fixture": "R3-CHUNK00",
+   "bytes": 15848,
+   "sha256": "bfed6f0c2426223124f7ca8f04db185a247bb2d30139fffc6bdd27982385594d"
+  },
+  {
+   "line": 5,
+   "fixture": "R3-CHUNK01",
+   "bytes": 15851,
+   "sha256": "106dec62c427d5f90ce0804953d9823d6571b1c76ba286870d1db670918a5a0e"
+  },
+  {
+   "line": 6,
+   "fixture": "R3-CHUNK02",
+   "bytes": 15851,
+   "sha256": "e330056830bd48fb40c50db6580abf1bf9c176bba38b5ca3dca025da22350f46"
+  },
+  {
+   "line": 7,
+   "fixture": "R3-CHUNK03",
+   "bytes": 15851,
+   "sha256": "1b81f392a63a8b61102dd0e386d6c5ad626f85a74157c04653bd2ba5b551a4aa"
+  },
+  {
+   "line": 8,
+   "fixture": "R3-CHUNK04",
+   "bytes": 15851,
+   "sha256": "8d5f333ee8b8a928fc646247c42424cd60f2249aab1115d4ffe9b3cbc6db6280"
+  },
+  {
+   "line": 9,
+   "fixture": "R3-CHUNK05",
+   "bytes": 15851,
+   "sha256": "525e552150b09a84ca64fc3c80c2f047cecf16f265389357313512340fae1220"
+  },
+  {
+   "line": 10,
+   "fixture": "R3-CHUNK06",
+   "bytes": 15851,
+   "sha256": "770e7b72c04906df9d4e30bcc87b8271d1ca341975057752a0b89c3ed5b84cd5"
+  },
+  {
+   "line": 11,
+   "fixture": "R3-CHUNK07",
+   "bytes": 15851,
+   "sha256": "28111fd086cbf6eed39485ef83afbdd9f826d6455c12d146557e48163ee0e83e"
+  },
+  {
+   "line": 12,
+   "fixture": "R3-CHUNK08",
+   "bytes": 7543,
+   "sha256": "3f237914328bcaf673c322ff55872fd627f60d89f9fff4ff5bfab539dce61818"
+  },
+  {
+   "line": 13,
+   "fixture": "R1-CHUNK00",
+   "bytes": 6736,
+   "sha256": "17acabdbdc788df4b4638206b5bb25140a6190e91edac58da55dc3ec42fefb4f"
+  }
+ ],
+ "capability_record_fixtures": {
+  "S1-nostr.land": {
+   "relay": "wss://nostr.land",
+   "doc": {
+    "name": "\u2728 nostr.land",
+    "description": "\u2728 the leading Nostr relay powered by NFDB\n\ud83c\udf10 connected to fi-transitory-01",
+    "pubkey": "52b4a076bcbbbdc3a1aefa3735816cf74993b1b8db202b01c883c58be7fad8bd",
+    "software": "NFDB",
+    "icon": "https://i.nostr.build/j6xguiCQRrdk6MsL.jpg",
+    "supported_nips": [],
+    "version": "2.0 \u03b35",
+    "limitation": {
+     "payment_required": true,
+     "max_message_length": 65535,
+     "max_event_tags": 2000,
+     "max_subscriptions": 200,
+     "auth_required": false
+    },
+    "payments_url": "https://nostr.land",
+    "canonical_url": "wss://nostr.land",
+    "terms_of_service": "https://nostr.land/terms"
+   },
+   "limits": {
+    "max_message_length": 65535,
+    "max_subscriptions": 200,
+    "max_limit": null,
+    "max_event_tags": 2000,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": false,
+    "payment_required": true,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {
+    "42": false,
+    "45": false,
+    "51": false,
+    "65": false
+   },
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": 1795692600,
+   "provenance": "nip11"
+  },
+  "S2-nostr.wine": {
+   "relay": "wss://nostr.wine",
+   "doc": {
+    "contact": "wino@nostr.wine",
+    "description": "A paid nostr relay for wine enthusiasts and everyone else.",
+    "fees": {
+     "admission": [
+      {
+       "amount": 18888000,
+       "unit": "msats"
+      }
+     ]
+    },
+    "icon": "https://image.nostr.build/30acdce4a81926f386622a07343228ae99fa68d012d54c538c0b2129dffe400c.png",
+    "language_tags": [
+     "*"
+    ],
+    "limitation": {
+     "auth_required": false,
+     "created_at_lower_limit": 94608000,
+     "created_at_upper_limit": 300,
+     "max_event_tags": 4000,
+     "max_limit": 1000,
+     "max_message_length": 524288,
+     "max_subid_length": 71,
+     "max_subscriptions": 50,
+     "min_pow_difficulty": 0,
+     "payment_required": true,
+     "restricted_writes": true
+    },
+    "name": "nostr.wine",
+    "payments_url": "https://nostr.wine/invoices",
+    "privacy_policy": "https://nostr.wine/terms",
+    "pubkey": "4918eb332a41b71ba9a74b1dc64276cfff592e55107b93baae38af3520e55975",
+    "relay_countries": [
+     "*"
+    ],
+    "software": "https://nostr.wine",
+    "supported_nips": [
+     1,
+     2,
+     4,
+     9,
+     11,
+     40,
+     42,
+     50,
+     70
+    ],
+    "terms_of_service": "https://nostr.wine/terms",
+    "version": "0.3.3"
+   },
+   "limits": {
+    "max_message_length": 524288,
+    "max_subscriptions": 50,
+    "max_limit": 1000,
+    "max_event_tags": 4000,
+    "max_subid_length": 71,
+    "idle_timeout": null,
+    "auth_required": false,
+    "payment_required": true,
+    "restricted_writes": true,
+    "created_at_lower_limit": 94608000,
+    "created_at_upper_limit": 300,
+    "min_pow_difficulty": 0
+   },
+   "fees_admission_msats": 18888000,
+   "claims": {
+    "42": true,
+    "45": false,
+    "51": false,
+    "65": false
+   },
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": 1795692600,
+   "provenance": "nip11"
+  },
+  "S3-nos.lol": {
+   "relay": "wss://nos.lol",
+   "doc": {
+    "description": "Generally accepts notes, except spammy ones.",
+    "icon": "https://nos.lol/favicon.ico",
+    "limitation": {
+     "max_limit": 500,
+     "max_message_length": 131072,
+     "max_subscriptions": 200
+    },
+    "name": "nos.lol",
+    "negentropy": 1,
+    "pubkey": "c5fadeb5d90d68baffc631455a07ca340ccf1e31110955e16d45eb5f87147cd9",
+    "software": "git+https://github.com/hoytech/strfry.git",
+    "supported_nips": [
+     1,
+     2,
+     4,
+     9,
+     11,
+     28,
+     40,
+     45,
+     70
+    ],
+    "terms_of_service": "https://wikifreedia.xyz/nos.lol/",
+    "version": "1.1.3-3-g337829d"
+   },
+   "limits": {
+    "max_message_length": 131072,
+    "max_subscriptions": 200,
+    "max_limit": 500,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {
+    "42": false,
+    "45": true,
+    "51": false,
+    "65": false
+   },
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": 1795692600,
+   "provenance": "nip11"
+  },
+  "S4-relay.primal.net": {
+   "relay": "wss://relay.primal.net",
+   "doc": {
+    "contact": "primal.net",
+    "description": "Primal Public Relay",
+    "icon": "https://blossom.primal.net/4aa623c632c62f0ae442547e263931ca58c58acf79c718f79ba943e4591c6076.png",
+    "limitation": {
+     "max_limit": 500,
+     "max_message_length": 1000000,
+     "max_subscriptions": 20
+    },
+    "name": "Primal Public Relay",
+    "negentropy": 1,
+    "pubkey": "dd9b989dfe5e0840a92538f3e9f84f674e5f17ab05932efbacb4d8e6c905f302",
+    "software": "git+https://github.com/hoytech/strfry.git",
+    "supported_nips": [
+     1,
+     2,
+     4,
+     9,
+     11,
+     28,
+     40,
+     45,
+     70
+    ],
+    "version": "1.1.3"
+   },
+   "limits": {
+    "max_message_length": 1000000,
+    "max_subscriptions": 20,
+    "max_limit": 500,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {
+    "42": false,
+    "45": true,
+    "51": false,
+    "65": false
+   },
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": 1795692600,
+   "provenance": "nip11"
+  },
+  "S5-relay.snort.social": {
+   "relay": "wss://relay.snort.social",
+   "doc": {
+    "description": "High-performance in-memory Nostr relay",
+    "limitation": {
+     "idle_timeout": 10,
+     "max_limit": 5000,
+     "max_message_length": 524288,
+     "max_subscriptions": 300
+    },
+    "name": "memlay",
+    "software": "https://github.com/v0l/memlay",
+    "supported_nips": [
+     1,
+     9,
+     11
+    ],
+    "version": "0.2.0"
+   },
+   "limits": {
+    "max_message_length": 524288,
+    "max_subscriptions": 300,
+    "max_limit": 5000,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": 10,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {
+    "42": false,
+    "45": false,
+    "51": false,
+    "65": false
+   },
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": 1795692600,
+   "provenance": "nip11"
+  },
+  "S6-nostr.band": {
+   "relay": "wss://nostr.band",
+   "doc": null,
+   "limits": {
+    "max_message_length": null,
+    "max_subscriptions": null,
+    "max_limit": null,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {},
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": null,
+   "provenance": "default"
+  }
+ },
+ "synthetic_cap_fixtures": {
+  "CAP_RESTRICTED": {
+   "relay": "wss://restricted.example",
+   "doc": null,
+   "limits": {
+    "max_message_length": null,
+    "max_subscriptions": null,
+    "max_limit": null,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": true,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {},
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": null,
+   "provenance": "default"
+  },
+  "CAP_2000": {
+   "relay": "wss://cap2000.example",
+   "doc": null,
+   "limits": {
+    "max_message_length": null,
+    "max_subscriptions": null,
+    "max_limit": null,
+    "max_event_tags": 2000,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {},
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": null,
+   "provenance": "default"
+  },
+  "CAP_1024": {
+   "relay": "wss://msg1024.example",
+   "doc": null,
+   "limits": {
+    "max_message_length": 1024,
+    "max_subscriptions": null,
+    "max_limit": null,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {},
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": null,
+   "provenance": "default"
+  },
+  "CAP_CREATED": {
+   "relay": "wss://bounds.example",
+   "doc": null,
+   "limits": {
+    "max_message_length": null,
+    "max_subscriptions": null,
+    "max_limit": null,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": 94608000,
+    "created_at_upper_limit": 300,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {},
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": null,
+   "provenance": "default"
+  },
+  "CAP_PAYREJ": {
+   "relay": "wss://payrej.example",
+   "doc": null,
+   "limits": {
+    "max_message_length": null,
+    "max_subscriptions": null,
+    "max_limit": null,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {},
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": 1795692600
+   },
+   "health": "unknown",
+   "fetched_at": null,
+   "provenance": "default"
+  },
+  "CAP_COUNT": {
+   "relay": "wss://count.example",
+   "doc": null,
+   "limits": {
+    "max_message_length": null,
+    "max_subscriptions": null,
+    "max_limit": null,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {
+    "42": false,
+    "45": true,
+    "51": false,
+    "65": false
+   },
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": null,
+   "provenance": "default"
+  },
+  "CAP_SEED": {
+   "relay": "wss://aggr.nostr.land",
+   "doc": null,
+   "limits": {
+    "max_message_length": null,
+    "max_subscriptions": null,
+    "max_limit": null,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {},
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unknown",
+   "fetched_at": null,
+   "provenance": "default"
+  },
+  "CAP_UNREACH": {
+   "relay": "wss://nos.lol",
+   "doc": {
+    "description": "Generally accepts notes, except spammy ones.",
+    "icon": "https://nos.lol/favicon.ico",
+    "limitation": {
+     "max_limit": 500,
+     "max_message_length": 131072,
+     "max_subscriptions": 200
+    },
+    "name": "nos.lol",
+    "negentropy": 1,
+    "pubkey": "c5fadeb5d90d68baffc631455a07ca340ccf1e31110955e16d45eb5f87147cd9",
+    "software": "git+https://github.com/hoytech/strfry.git",
+    "supported_nips": [
+     1,
+     2,
+     4,
+     9,
+     11,
+     28,
+     40,
+     45,
+     70
+    ],
+    "terms_of_service": "https://wikifreedia.xyz/nos.lol/",
+    "version": "1.1.3-3-g337829d"
+   },
+   "limits": {
+    "max_message_length": 131072,
+    "max_subscriptions": 200,
+    "max_limit": 500,
+    "max_event_tags": null,
+    "max_subid_length": null,
+    "idle_timeout": null,
+    "auth_required": null,
+    "payment_required": null,
+    "restricted_writes": null,
+    "created_at_lower_limit": null,
+    "created_at_upper_limit": null,
+    "min_pow_difficulty": null
+   },
+   "fees_admission_msats": null,
+   "claims": {
+    "42": false,
+    "45": true,
+    "51": false,
+    "65": false
+   },
+   "observed": {
+    "auth_required_for": {},
+    "unsupported": {},
+    "rate_limited_ts": null,
+    "payment_rejected_ts": null
+   },
+   "health": "unreachable",
+   "fetched_at": 1795692600,
+   "provenance": "nip11"
+  }
+ },
+ "nip11_doc_fixtures": {
+  "nostr.land": {
+   "name": "\u2728 nostr.land",
+   "description": "\u2728 the leading Nostr relay powered by NFDB\n\ud83c\udf10 connected to fi-transitory-01",
+   "pubkey": "52b4a076bcbbbdc3a1aefa3735816cf74993b1b8db202b01c883c58be7fad8bd",
+   "software": "NFDB",
+   "icon": "https://i.nostr.build/j6xguiCQRrdk6MsL.jpg",
+   "supported_nips": [],
+   "version": "2.0 \u03b35",
+   "limitation": {
+    "payment_required": true,
+    "max_message_length": 65535,
+    "max_event_tags": 2000,
+    "max_subscriptions": 200,
+    "auth_required": false
+   },
+   "payments_url": "https://nostr.land",
+   "canonical_url": "wss://nostr.land",
+   "terms_of_service": "https://nostr.land/terms"
+  },
+  "nostr.wine": {
+   "contact": "wino@nostr.wine",
+   "description": "A paid nostr relay for wine enthusiasts and everyone else.",
+   "fees": {
+    "admission": [
+     {
+      "amount": 18888000,
+      "unit": "msats"
+     }
+    ]
+   },
+   "icon": "https://image.nostr.build/30acdce4a81926f386622a07343228ae99fa68d012d54c538c0b2129dffe400c.png",
+   "language_tags": [
+    "*"
+   ],
+   "limitation": {
+    "auth_required": false,
+    "created_at_lower_limit": 94608000,
+    "created_at_upper_limit": 300,
+    "max_event_tags": 4000,
+    "max_limit": 1000,
+    "max_message_length": 524288,
+    "max_subid_length": 71,
+    "max_subscriptions": 50,
+    "min_pow_difficulty": 0,
+    "payment_required": true,
+    "restricted_writes": true
+   },
+   "name": "nostr.wine",
+   "payments_url": "https://nostr.wine/invoices",
+   "privacy_policy": "https://nostr.wine/terms",
+   "pubkey": "4918eb332a41b71ba9a74b1dc64276cfff592e55107b93baae38af3520e55975",
+   "relay_countries": [
+    "*"
+   ],
+   "software": "https://nostr.wine",
+   "supported_nips": [
+    1,
+    2,
+    4,
+    9,
+    11,
+    40,
+    42,
+    50,
+    70
+   ],
+   "terms_of_service": "https://nostr.wine/terms",
+   "version": "0.3.3"
+  },
+  "nos.lol": {
+   "description": "Generally accepts notes, except spammy ones.",
+   "icon": "https://nos.lol/favicon.ico",
+   "limitation": {
+    "max_limit": 500,
+    "max_message_length": 131072,
+    "max_subscriptions": 200
+   },
+   "name": "nos.lol",
+   "negentropy": 1,
+   "pubkey": "c5fadeb5d90d68baffc631455a07ca340ccf1e31110955e16d45eb5f87147cd9",
+   "software": "git+https://github.com/hoytech/strfry.git",
+   "supported_nips": [
+    1,
+    2,
+    4,
+    9,
+    11,
+    28,
+    40,
+    45,
+    70
+   ],
+   "terms_of_service": "https://wikifreedia.xyz/nos.lol/",
+   "version": "1.1.3-3-g337829d"
+  },
+  "relay.primal.net": {
+   "contact": "primal.net",
+   "description": "Primal Public Relay",
+   "icon": "https://blossom.primal.net/4aa623c632c62f0ae442547e263931ca58c58acf79c718f79ba943e4591c6076.png",
+   "limitation": {
+    "max_limit": 500,
+    "max_message_length": 1000000,
+    "max_subscriptions": 20
+   },
+   "name": "Primal Public Relay",
+   "negentropy": 1,
+   "pubkey": "dd9b989dfe5e0840a92538f3e9f84f674e5f17ab05932efbacb4d8e6c905f302",
+   "software": "git+https://github.com/hoytech/strfry.git",
+   "supported_nips": [
+    1,
+    2,
+    4,
+    9,
+    11,
+    28,
+    40,
+    45,
+    70
+   ],
+   "version": "1.1.3"
+  },
+  "relay.snort.social": {
+   "description": "High-performance in-memory Nostr relay",
+   "limitation": {
+    "idle_timeout": 10,
+    "max_limit": 5000,
+    "max_message_length": 524288,
+    "max_subscriptions": 300
+   },
+   "name": "memlay",
+   "software": "https://github.com/v0l/memlay",
+   "supported_nips": [
+    1,
+    9,
+    11
+   ],
+   "version": "0.2.0"
+  }
+ },
+ "fixture_files": {
+  "events_ndjson": "p1_fixtures_events.ndjson",
+  "req_ndjson": "p1_fixtures_req.ndjson"
+ },
+ "deviations": [
+  "D1 author pubkey: contract fixture '11'*32 is not signable (BIP-340 requires the secret key; dlog infeasible) -> house throwaway keypair privkey=1 (pubkey G.x, matches vectors/gen_vectors.py lineage) + privkey=2 for TV8 counterpart; ALL structural assertions invariant.",
+  "D2 created_at pin 1893456000/1893456001 (future, skill rule) instead of reference_sim 1735689600/1735689601; tag/shard structure identical.",
+  "D3 TV8 filter event authors use the signable keypair pubkeys instead of reference_sim seed_pk hex strings so every fixture signature is verifiable; hidden/shown semantics unchanged.",
+  "D4 F-UNCAPPED-HEAD2001 is ONE fixture serving TV4 (planner head at cap 4000) and G4a (2001 tags > 2000 deny): identical tag sets make them the same event; documented rather than duplicated.",
+  "D5 gate fixtures inject now_ts=TS pin so created_at_upper_limit (relative +300 s) stays deterministic."
+ ],
+ "open_questions": [
+  "OQ1 (owner audit t_83fe2b7d): sentinel prose watches claims {42,45,65,51,11} but its V1 vector expects exactly {42,45,65,51}; fixtures emit the 4-key V1 form (kind-11 presence is the doc's own kind and gates nothing).",
+  "OQ2 (owner audit t_83fe2b7d): canonical record is 12 fields but V1 expect lists 7 'exact' limits; fixtures assert full 12-field shape + 7-key value equality as superset.",
+  "OQ3 (owner audit t_83fe2b7d): 'observed' COUNT tri-state needs a session live-seen signal absent from the observed record schema; fixtures model it as an explicit live_count_seen arg \u2014 merged sentinel ABI must pin the real field.",
+  "OQ4 (owner audit t_83fe2b7d): live rejection observation (TV-CLAIM falsifier half) cannot exercise max_event_tags on nostr.land/nostr.wine because both deny at payment gate FIRST; G4a uses synthetic CAP_2000 relay. Q9 live test must pick a no-payment cap-advertising relay."
+ ],
+ "manifest": {
+  "generated_by": "gen_p1_vectors.py (t_31cfd182)",
+  "interpreter_note": "/usr/bin/python3 (ecdsa-backed); see manifest.runtime",
+  "runtime": {
+   "python": "3.14.4",
+   "ecdsa_module": "0.19.2"
+  },
+  "source_commit": "1dace379768d3c636d502763f48c96bd3a2ad234 (gitea/main @ t_9df08f76 pin)",
+  "vendored_files_sha256": {
+   "nostr_utils.py": "7c81e244da163813c400fbf795b4acfe8917eaca9270c4d934dfccf2e27b96eb",
+   "proxy_opener.py": "4d52e161c6b468ab5ac2968eb1df7c50069190c085e885c61d22320514a641d9",
+   "proxy_settings.py": "77dca486dc8dfb80a0595e658d0ab305a1134b9ab583cb29d91ae73106f4dd14"
+  },
+  "vendored_files_sha256_zaps": {
+   "request.py": "48077bdf66b143059a0633fa88e751f4d9a617c68fbfb9be5a841e6628869303",
+   "lnurl.py": "addabe451f75989fa8290b9b2abb2dea834013f7467cd9dd59bfa1e38d98c594"
+  },
+  "reference_sim_sha256": "1c586c284450070580b91fc338d37b7bf6ade45fae1082147c87dc492967e551",
+  "nip11_docs_sha256": "519f669e8a9cb1942288115397651be7100df0f081ffdf8f026fb5eb1c670e4c",
+  "harness_shims": [
+   "vendor/gnostr/__init__.py",
+   "vendor/gnostr/zaps/__init__.py"
+  ]
+ },
+ "audit_resolution_t_83fe2b7d": {
+  "oq4": "CLOSED \u2014 live falsifier EXECUTED 2026-11-26T14:27Z at nostr.wine: OK accepted=false 'invalid: too many tags: 4001' at advertised cap 4000; premise 'payment gate denies FIRST' empirically false for tag validation at wine (tags validated before payment); nostr.land AUTH-then-'restricted: Pay\u2026' on 2001 tags. G4a synthetic vector remains the deterministic unit-test anchor. Evidence: nipw1126-p1-final-v1.json + q9_results.json.",
+  "determinism_recheck": "2026-11-26 audit (t_83fe2b7d): generator run twice from a clean pinned tree (git show 1dace37, system python3.14.4+ecdsa) -> out1==out2==shipped package byte-for-byte (sha256 events 899e20936a1107e21122b5b6cc27f410209f373e6bcb9005ce4ed514ffb7b704, req 203de9db09f76b39dc03d6457f04ddefce42c4e2f06a6847fd81b791df8d608b, manifest-stripped core f5d0bd4cebb96d3570abcf8d802b5b6e000b7c68d790f6b5699bd70524691934); independent verifier: 22/22 event ids+sigs PASS, 13/13 REQ budget/order PASS, TV1 byte-layer 10/10 PASS.",
+  "d6_ruling": "authors-only REQ template (template_bytes=37) binding per shipped R2/R3/R1 fixtures; per-chunk 'limit' replication semantics deferred to P1.5.",
+  "q5": "CLOSED \u2014 max_subscriptions measured live 2026-11-26: nostr.land=200, nostr.wine=50, nos.lol=200, relay.primal.net=20; pinned chunk plans need <=9 concurrent subs; subscribe_guard default 100 when undeclared (never fabricated).",
+  "oq1": "WATCHED_CLAIM_KINDS ruling = {42,45,51,65}; kind-11 not watched (gates nothing).",
+  "oq2": "canonical RelayCapability = sentinel 12-key top-level; 'limits_superset_V1' naming binding (7-key value superset asserted inside full-shape record).",
+  "oq3": "observed gains count_ok_ts dict[action->ts] session-scoped (maps live_count_seen arg); derivation none>observed>claimed>none."
+ }
+}

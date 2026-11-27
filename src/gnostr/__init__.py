@@ -15,6 +15,12 @@ from . import profile_nips
 # ast-extraction test harness (their namespace carries `gnostr` only).
 from . import relay_entries
 
+# NIPW1126-P1: relay capability sentinel + NIP-51 pure planner are stdlib-only
+# (gi-free by contract) and follow the same rule: package attributes before
+# client.py's seams execute, including under the ast-extraction harness.
+from . import nip51
+from . import relay_sentinel
+
 # Import submodules to make them available as package attributes
 # This ensures that `from gnostr.gateway import gateway` works
 from . import nostr_utils

@@ -74,6 +74,9 @@ class DeriveKeyDialog(Adw.Window):
             return
         self.client.set_keys(pub_hex, priv_hex)
         self.client.fetch_user_relays()
+        # NIPW1126-P1 list guard: sync our OWN kind-10000 mute list at login
+        # (authors=[self]); state lands in db.get_mute_state via _handle_event.
+        self.client.fetch_own_mute_list()
         self.client.fetch_contacts()
         p = self.get_transient_for()
         if p and hasattr(p, "perform_login"):

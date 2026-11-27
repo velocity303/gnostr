@@ -82,7 +82,9 @@ REQ_DEDUP_WINDOW = 2.0  # s; same sub_id enqueued twice inside this window = 1 R
 SUB_ID_MAX_LEN = 63  # NIP-01 "<64" bound
 
 
-def nip01_sub_id(sub_id):
+def nip01_sub_id(sub_id, max_len=63):  # literal == SUB_ID_MAX_LEN: AST-bound
+    # house-fake harnesses (tests/test_group_fix3.py) exec this function alone
+    # — a module-constant default would NameError at def time.
     """Clamp a subscription id to the NIP-01 <64-char limit.
 
     Deterministic and idempotent: an id that already fits is returned
@@ -92,11 +94,11 @@ def nip01_sub_id(sub_id):
     as startswith("thread_") keeps working — and replaces the body with a
     sha256 slice of the whole id (56 hex chars for a 7-char prefix).
     """
-    if len(sub_id) < 64:
+    if len(sub_id) <= max_len:
         return sub_id
     cut = sub_id.find("_")
     prefix = sub_id[: cut + 1] if cut >= 0 else ""
-    budget = SUB_ID_MAX_LEN - len(prefix)
+    budget = max(0, max_len - len(prefix))
     return prefix + hashlib.sha256(sub_id.encode("utf-8")).hexdigest()[:budget]
 
 
@@ -152,6 +154,80 @@ EVENT_BATCH_SIZE = 50  # events buffered before a synchronous flush
 EVENT_BATCH_FLUSH_MS = 200  # main-thread flush window for a lone straggler
 
 
+# --- NIPW1126-P1 subscribe guard (spec nipw1126-p1-final-v1 §subscribe_guard)
+# Module-level on purpose: the AST-extract harnesses (test_relay_usage_economy,
+# test_group_fix3, ...) bind NostrRelay methods onto plain fake selves, and
+# auto-bind module-level functions they reference. Instance state is
+# materialized on demand so a fake created before this guard existed still
+# drives the REAL planning code.
+def relay_chunk_ids_for(relay, sub_id):
+    """Chunk ids currently open for a base sub_id (the id itself when the REQ
+    was never chunked: a REQ that fits keeps its own id, chunk 0 == base)."""
+    maps = getattr(relay, "_chunks_by_base", None)
+    return list((maps or {}).get(sub_id) or [sub_id])
+
+
+def relay_send_req_chunks(relay, sub_id, filters, snapshot=False):
+    """plan_chunks before ws.send (spec §subscribe_guard). Uses the sentinel's
+    CACHED capability only — the hot REQ path must never block on a NIP-11 doc
+    fetch (groups.fetch_nip11 owns the single TTL cache; peek_nip11 reads it).
+    A REQ that fits the relay budget goes out byte-identical (R1); an
+    authors-heavy REQ goes out as chunk REQs in original authors order, each
+    chunk id registered for EOSE/CLOSE so a refusal or idle sweep is seen per
+    chunk. Returns the ids actually sent."""
+    sentinel = getattr(gnostr, "relay_sentinel", None)
+    flist = filters if isinstance(filters, list) else [filters]
+    maps = getattr(relay, "_chunks_by_base", None)
+    if maps is None:
+        maps = relay._chunks_by_base = {}
+    rev = getattr(relay, "_chunk_base", None)
+    if rev is None:
+        rev = relay._chunk_base = {}
+    if sentinel is None:
+        # House-fake gnostr without the sentinel: legacy single REQ, unchanged
+        # bytes. On device gnostr.relay_sentinel always exists (imported in
+        # gnostr/__init__.py).
+        wire = json.dumps(["REQ", sub_id] + flist)
+        try:
+            relay.ws.send(wire)
+        except Exception:
+            return []
+        relay.active_sub_ids.add(sub_id)
+        maps[sub_id] = [sub_id]
+        rev[sub_id] = sub_id
+        if snapshot:
+            relay.snapshot_ids.add(sub_id)
+        return [sub_id]
+    cap = sentinel.cached_capability(getattr(relay, "url", ""))
+    sent = []
+    try:
+        chunks = sentinel.plan_chunks(sub_id, flist, cap)
+    except Exception as e:
+        # Both budgets cannot hold this filter at once (an authors slice that
+        # needs more chunks than the relay's max_subscriptions AND more bytes
+        # per chunk than its max_message_length). Shipping it unchunked would
+        # break the very guard the chunker exists for, so the REQ is refused
+        # here: nothing goes out, no ids are registered, and the normal
+        # retry/backfill path can ask for a smaller slice.
+        print(f"⚠️ [chunk-guard] REQ {sub_id} refused on "
+              f"{getattr(relay, 'url', '?')}: {e}")
+        return []
+    for cid, wire in chunks:
+        try:
+            relay.ws.send(wire)
+        except Exception:
+            continue
+        sent.append(cid)
+        relay.active_sub_ids.add(cid)
+        rev[cid] = sub_id
+        if snapshot:
+            relay.snapshot_ids.add(cid)
+    if snapshot and sub_id not in sent:
+        relay.snapshot_ids.discard(sub_id)  # re-clamped away by chunking
+    maps[sub_id] = sent
+    return sent
+
+
 class NostrRelay(GObject.Object):
     def __init__(
         self, url, on_event, on_status, on_ok=None, on_eose=None, on_connect_error=None
@@ -183,6 +259,12 @@ class NostrRelay(GObject.Object):
         # the next manual feed switch — DMs stopped arriving after a flap.
         # Reconnect now replays these through the rate-limited queue.
         self.live_subs = {}
+        # NIPW1126-P1 subscribe guard (spec §subscribe_guard): the chunk ids
+        # actually REQ'd per base sub_id (base -> [cid]) and the reverse map
+        # (cid -> base) used by EOSE/CLOSED bookkeeping. Chunk ids are the
+        # base clamped at 60 chars plus a '_NN' suffix (id 0 keeps the base).
+        self._chunks_by_base = {}
+        self._chunk_base = {}
         # REQ rate limiting (issue #26): token bucket refilled at
         # REQ_RATE_LIMIT/s; the queue worker sleeps instead of bursting past
         # a relay's per-IP REQ cap (nos.lol bans at 200 REQ/10 s per IP).
@@ -241,6 +323,12 @@ class NostrRelay(GObject.Object):
                         # print(f"DEBUG [{self.url}] Closing Snapshot {sub_id}")
                         self.ws.send(json.dumps(["CLOSE", sub_id]))
                         self.snapshot_ids.remove(sub_id)
+                        # NIPW1126-P1: snapshot REQs are tracked per chunk.
+                        b = getattr(self, "_chunk_base", {}).pop(sub_id, None)
+                        if b is not None:
+                            tracked = getattr(self, "_chunks_by_base", {}).get(b)
+                            if tracked is not None:
+                                tracked[:] = [c for c in tracked if c != sub_id]
                     if self.on_eose:
                         self.on_eose(sub_id, self.url)
                 elif d[0] == "CLOSED":
@@ -350,6 +438,14 @@ class NostrRelay(GObject.Object):
             self.ws.close()
         return True
 
+    # Thin delegators to the module-level guard (kept for call-site clarity;
+    # the real logic lives at module level so AST-bound fakes share it).
+    def _chunk_ids_for(self, sub_id):
+        return relay_chunk_ids_for(self, sub_id)
+
+    def _send_req_chunks(self, sub_id, filters, snapshot=False):
+        return relay_send_req_chunks(self, sub_id, filters, snapshot=snapshot)
+
     def subscribe(self, sub_id, filters, snapshot=False, exclusive=True):
         # NIP-01: clamp before anything keys on the id (previous-CLOSE,
         # snapshot/live sets, REQ) so CLOSE always matches what was REQ'd.
@@ -372,11 +468,14 @@ class NostrRelay(GObject.Object):
             and self.sub_id
             and self.sub_id != sub_id
         ):
-            try:
-                self.ws.send(json.dumps(["CLOSE", self.sub_id]))
-            except Exception:
-                pass
-            self.active_sub_ids.discard(self.sub_id)
+            for sid in relay_chunk_ids_for(self, self.sub_id):
+                try:
+                    self.ws.send(json.dumps(["CLOSE", sid]))
+                except Exception:
+                    pass
+                self.active_sub_ids.discard(sid)
+                getattr(self, "_chunk_base", {}).pop(sid, None)
+            getattr(self, "_chunks_by_base", {}).pop(self.sub_id, None)
             self.live_subs.pop(self.sub_id, None)  # closed: not replayed
 
         if snapshot:
@@ -403,16 +502,8 @@ class NostrRelay(GObject.Object):
                 self.wake()  # explicit activity: park ends, on_open replays
             return
 
-        self.active_sub_ids.add(sub_id)
-        try:
-            self.ws.send(
-                json.dumps(
-                    ["REQ", sub_id]
-                    + (filters if isinstance(filters, list) else [filters])
-                )
-            )
-        except Exception:
-            pass
+        # NIPW1126-P1: chunk plan before ws.send (see _send_req_chunks).
+        relay_send_req_chunks(self, sub_id, filters, snapshot=snapshot)
 
     def _enqueue(self, sub_id, filters):
         """Queue a REQ for the rate-limited worker. Dedup (issue #26): the
@@ -442,16 +533,25 @@ class NostrRelay(GObject.Object):
         """Explicitly CLOSE a subscription on this relay (group leave /
         page detach). Removes it from replay state so a flap won't reopen it."""
         sub_id = nip01_sub_id(sub_id)
-        self.active_sub_ids.discard(sub_id)
+        # NIPW1126-P1: CLOSE every chunk REQ the guard opened — a bare CLOSE
+        # on the base id would orphan chunk_01+ (relay-side sub leak).
+        ids = relay_chunk_ids_for(self, sub_id)
+        maps = getattr(self, "_chunks_by_base", {})
+        rev = getattr(self, "_chunk_base", {})
+        for sid in ids:
+            self.active_sub_ids.discard(sid)
+            self.snapshot_ids.discard(sid)
+            rev.pop(sid, None)
+        maps.pop(sub_id, None)
         self.live_subs.pop(sub_id, None)
-        self.snapshot_ids.discard(sub_id)
         if self.sub_id == sub_id:
             self.sub_id = None
         if self.is_connected and self.ws:
-            try:
-                self.ws.send(json.dumps(["CLOSE", sub_id]))
-            except Exception:
-                pass
+            for sid in ids:
+                try:
+                    self.ws.send(json.dumps(["CLOSE", sid]))
+                except Exception:
+                    pass
 
     def handle_sub_closed(self, sub_id, reason):
         """Relay sent CLOSED for sub_id. Policy refusals (rate-limit, auth,
@@ -461,19 +561,31 @@ class NostrRelay(GObject.Object):
         sub: without this a group timeline that the relay swept stayed dead
         until page re-entry (FLX1: feed sometimes stopped loading)."""
         sub_id = nip01_sub_id(sub_id)
-        dropped_live = self.live_subs.pop(sub_id, None)
-        self.active_sub_ids.discard(sub_id)
-        self.snapshot_ids.discard(sub_id)
+        # NIPW1126-P1: a chunked subscription gets CLOSED per chunk id. Map
+        # back to the base so cleanup and the reopen retry re-plan the FULL
+        # authors list instead of only the chunk that was closed (the
+        # windowed _enqueue dedup collapses the duplicate closures).
+        maps = getattr(self, "_chunks_by_base", {})
+        base = getattr(self, "_chunk_base", {}).pop(sub_id, sub_id)
+        tracked = maps.get(base)
+        if tracked is not None:
+            tracked[:] = [c for c in tracked if c != sub_id]
+            if not tracked:
+                maps.pop(base, None)
+        for sid in {sub_id, base}:
+            self.active_sub_ids.discard(sid)
+            self.snapshot_ids.discard(sid)
+            self.queued_sub_ids.discard(sid)
+        dropped_live = self.live_subs.pop(base, None)
         self.request_queue = [
-            (sid, f) for (sid, f) in self.request_queue if sid != sub_id
+            (sid, f) for (sid, f) in self.request_queue if sid not in (sub_id, base)
         ]
-        self.queued_sub_ids.discard(sub_id)
         if "rate-limited" in reason and not self._closed_notified:
             self._closed_notified = True
             print(f"⚠️ [{self.url}] rate-limited: {reason}")
-        if is_group_sub_id(sub_id):
+        if is_group_sub_id(base):
             print(
-                f"[GROUP] step=sub_close relay={self.url} sub={sub_id} "
+                f"[GROUP] step=sub_close relay={self.url} sub={base} "
                 f"result=fail reason={reason or 'unspecified'}"
             )
         if "auth" in (reason or "").lower():
@@ -490,14 +602,14 @@ class NostrRelay(GObject.Object):
                 )
             return False
         if dropped_live is not None and sub_closed_reopenable(reason):
-            n = self._reopen_counts.get(sub_id, 0)
+            n = self._reopen_counts.get(base, 0)
             if n >= 5:
                 return False  # relay keeps sweeping this sub: stop hammering
-            self._reopen_counts[sub_id] = n + 1
-            self._enqueue(sub_id, dropped_live)
-            if is_group_sub_id(sub_id):
+            self._reopen_counts[base] = n + 1
+            self._enqueue(base, dropped_live)
+            if is_group_sub_id(base):
                 print(
-                    f"[GROUP] step=sub_reopen relay={self.url} sub={sub_id} "
+                    f"[GROUP] step=sub_reopen relay={self.url} sub={base} "
                     f"result=ok attempt={n + 1}"
                 )
             return True
@@ -528,15 +640,10 @@ class NostrRelay(GObject.Object):
                 wait = self._next_send_wait()
                 if wait > 0:
                     time.sleep(wait)
-                try:
-                    self.ws.send(
-                        json.dumps(
-                            ["REQ", sub_id]
-                            + (filters if isinstance(filters, list) else [filters])
-                        )
-                    )
-                    self.active_sub_ids.add(sub_id)
-                except Exception:
+                # NIPW1126-P1: chunk plan before ws.send.
+                if not relay_send_req_chunks(
+                    self, sub_id, filters, snapshot=sub_id in self.snapshot_ids
+                ):
                     break
             self.is_processing_queue = False
 
@@ -584,6 +691,9 @@ class NostrClient(GObject.Object):
         "group-event-received": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
         "profile-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "contacts-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # NIPW1126-P1 list guard: our own kind-10000 mute list changed
+        # (published or synced). State itself lives in db.get_mute_state().
+        "mute-list-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "status-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         # relay-connected: (url:str) — one relay reached CONNECTED (main
         # thread). NIPW-P3-HARDEN: pages that queued subs for a not-yet-up
@@ -1420,12 +1530,27 @@ class NostrClient(GObject.Object):
             # no longer logs an auth failure either). Publish (write role)
             # still targets them — blossom joins must reach blossom relays;
             # only the read fan-out skips them.
-            known_auth = gnostr.relay_entries.KNOWN_AUTH_REQUIRED_READ
-            out = {
-                u: r
-                for u, r in out.items()
-                if not getattr(r, "_auth_required", False) and u not in known_auth
-            }
+            # NIPW1126-P1 (spec nipw1126-p1-final-v1 §read_gate): the decision
+            # moves to sentinel.read_allowed(cap, action), whose seed IS
+            # KNOWN_AUTH_REQUIRED_READ (relay_entries stays the single source
+            # of truth for the seed) plus live CLOSED 'auth-required:'
+            # observations and NIP-11 limits.auth_required. cached_capability
+            # is cache-only — routing never blocks on a doc fetch.
+            sentinel = getattr(gnostr, "relay_sentinel", None)
+            keep = {}
+            for u, r in out.items():
+                if getattr(r, "_auth_required", False):
+                    continue
+                if sentinel is not None:
+                    ok, _reason = sentinel.read_allowed(
+                        sentinel.cached_capability(u), "read:*"
+                    )
+                    if not ok:
+                        continue
+                elif u in gnostr.relay_entries.KNOWN_AUTH_REQUIRED_READ:
+                    continue  # pre-P1 fake gnostr without the sentinel
+                keep[u] = r
+            out = keep
         return out
 
     def _read_relays(self):
@@ -1436,9 +1561,23 @@ class NostrClient(GObject.Object):
 
     def publish(self, event):
         # Role routing (spec §A): publishes fan out to write-role relays.
+        # NIPW1126-P1 (spec §write_gate): write_allowed gates each target on
+        # its CACHED capability first, in the frozen gate order 1-6 — payment
+        # posture, restricted_writes, observed write auth, then the tag/message
+        # size backstops (a list-guard-sharded plan passes 4 by construction).
+        # A relay the sentinel will not take this event from never sees it.
         targets = self._write_relays()
+        sentinel = getattr(gnostr, "relay_sentinel", None)
         sent_urls = set()
+        skipped = []
         for url, r in targets.items():
+            if sentinel is not None:
+                ok, reason = sentinel.write_allowed(
+                    sentinel.cached_capability(url), event
+                )
+                if not ok:
+                    skipped.append(reason)
+                    continue
             if r.publish(event):
                 sent_urls.add(url)
         # Surface how many relays actually received the EVENT — the like flow
@@ -1447,6 +1586,11 @@ class NostrClient(GObject.Object):
             f"[w] EVENT {event['id'][:8]} sent to "
             f"{len(sent_urls)}/{len(targets)} relay(s)"
         )
+        if skipped:
+            self._log_relay(
+                "[w] EVENT cap/auth gate skipped "
+                f"{len(skipped)} write relay(s): {', '.join(sorted(set(skipped)))}"
+            )
         return sent_urls
 
     def _build_and_publish(self, kind, content, tags, label="Event"):
@@ -1783,21 +1927,137 @@ class NostrClient(GObject.Object):
         self._publish_contact_list(following, label="Unfollow")
         print(f"✅ Unfollowed {target_pubkey[:8]}...")
 
+    def _list_clock_ts(self):
+        """Mono lists clock (spec nipw1126-p1-list-guard-v1): kinds 3 / 10000 /
+        10021 / 30000 must never share a created_at, so each republish takes
+        max(now, last_list_ts + 1). int() coercion keeps a non-numeric DB value
+        (or a test double) from poisoning the clock."""
+        try:
+            last = int(self.db.get_last_list_ts() or 0)
+        except (TypeError, ValueError, AttributeError):
+            last = 0
+        return max(int(time.time()), last + 1)
+
+    def _list_write_caps(self):
+        """ADVERTISED max_event_tags of the relays the sentinel gates as
+        writeable. The shims never fabricate a cap; a None in the list means
+        'this relay advertises nothing' and the planner applies
+        DEFAULT_MAX_EVENT_TAGS itself. A relay-routing or sentinel failure must
+        not block a republish, so it degrades to [None] (= default cap)."""
+        sentinel = getattr(gnostr, "relay_sentinel", None)
+        if sentinel is None:
+            return [None]
+        try:
+            caps = [
+                sentinel.sentinel_max_event_tags(url)
+                for url in self._write_relays()
+                if sentinel.can_write(url)
+            ]
+        except Exception as e:
+            print(f"⚠️ [list-guard] write caps unavailable ({e}); default cap")
+            return [None]
+        return caps or [None]
+
     def _publish_contact_list(self, following, label="Follow"):
-        tags = [["p", pk] for pk in following]
-        event = {
-            "pubkey": self.my_pubkey,
-            "created_at": int(time.time()),
-            "kind": 3,
-            "tags": tags,
-            "content": "",
-        }
+        """Kind-3 republish, cap-guarded (NIPW1126-P1 list guard, spec
+        nipw1126-p1-list-guard-v1). The historical uncapped single kind-3 was
+        rejected outright by relays advertising limitation.max_event_tags
+        (nostr.land: 2000, live-probed 2026-11-26). Plan:
+          caps = the ADVERTISED max_event_tags of relays the sentinel gates as
+                 writeable — None entries mean 'advertised nothing', and the
+                 planner applies DEFAULT_MAX_EVENT_TAGS internally (the shim
+                 never fabricates a cap);
+          ts   = max(now, db.get_last_list_ts() + 1) — the mono lists clock
+                 shared by kinds 3 / 10000 / 10021 / 30000;
+          events = the planner's order (kind-30000 shards -> kind-10021 'a'
+                 pointer -> kind-3 head <= cap-8 -> tombstones for shard
+                 d_tags that dropped out), dispatched in that order.
+        A pre-P1 client (fake gnostr without the sentinel, or a db without the
+        list-state seams) keeps the historical single-event behavior."""
+        following = list(following)
+        sentinel = getattr(gnostr, "relay_sentinel", None)
+        planner = getattr(gnostr, "nip51", None)
+        prior_d = getattr(self.db, "get_list_shard_d_tags", None)
+        if sentinel is None or planner is None or prior_d is None:
+            event = {
+                "pubkey": self.my_pubkey,
+                "created_at": int(time.time()),
+                "kind": 3,
+                "tags": [["p", pk] for pk in following],
+                "content": "",
+            }
+
+            def _after_legacy(signed):
+                self.db.save_contacts(self.my_pubkey, following)
+                GLib.idle_add(self.emit, "contacts-updated", self.my_pubkey)
+
+            self._dispatch_signed(event, label, after=_after_legacy)
+            return
+
+        caps = self._list_write_caps()
+        ts = self._list_clock_ts()
+        plan = planner.build_contact_list_events(
+            self.my_pubkey, following, caps, ts,
+            prior_d_tags=list(prior_d() or ()),
+        )
+        d_tags = [
+            t[1]
+            for ev in plan["events"]
+            if ev["kind"] == 30000
+            for t in ev["tags"]
+            if t and t[0] == "d" and len(t) > 1
+        ]
 
         def _after(signed):
-            self.db.save_contacts(self.my_pubkey, following)
+            self.db.save_contacts(self.my_pubkey, plan["canonical"])
+            self.db.set_list_shard_d_tags(d_tags)
+            self.db.set_last_list_ts(ts)
             GLib.idle_add(self.emit, "contacts-updated", self.my_pubkey)
 
-        self._dispatch_signed(event, label, after=_after)
+        events = plan["events"]
+        last = len(events) - 1
+        for i, ev in enumerate(events):
+            # One DB/state pass per republish, attached to the final event.
+            self._dispatch_signed(ev, label, after=_after if i == last else None)
+
+    def publish_mute_list(self):
+        """Publish the replaceable kind-10000 mute list (pseudocode pinned in
+        nipw1126-p1-list-guard-v1 §client_seam_replacements). Mute state is
+        local (db.get_mute_state); truncation is the planner's deterministic
+        p > word > t > e prefix cut, so the LEAST actionable entries are the
+        ones dropped when the list exceeds the strictest advertised cap."""
+        planner = getattr(gnostr, "nip51", None)
+        if planner is None:
+            return False
+        mutes = self.db.get_mute_state()
+        caps = self._list_write_caps()
+        ts = self._list_clock_ts()
+        ev, cap, truncated = planner.build_mute_event(
+            self.my_pubkey, mutes, caps, ts
+        )
+        if truncated:
+            print(
+                "⚠️ [list-guard] mute list exceeds the strictest write cap "
+                f"({cap} tags); least-actionable entries dropped"
+            )
+
+        def _after(signed):
+            self.db.set_last_list_ts(ts)
+            GLib.idle_add(self.emit, "mute-list-updated", self.my_pubkey)
+
+        return self._dispatch_signed(ev, "Mute list", after=_after)
+
+    def fetch_own_mute_list(self):
+        """OWN-list-only kind-10000 read (contract disposition on Q5): gnostr
+        reads its OWN mute list and nobody else's — authors=[self]. Lands
+        through the normal event path (see the kind-10000 branch in
+        _handle_event)."""
+        if not self.my_pubkey:
+            return
+        self.request_once(
+            f"own_mutes_{self.my_pubkey[:8]}",
+            {"kinds": [10000], "authors": [self.my_pubkey], "limit": 1},
+        )
 
     def get_ref_id(self, tags):
         for t in tags:
@@ -2028,6 +2288,24 @@ class NostrClient(GObject.Object):
                 except Exception:
                     pass
             GLib.idle_add(self.emit, "contacts-updated", pubkey)
+
+        elif kind == 10000 and pubkey == self.my_pubkey:
+            # NIPW1126-P1 list guard: OWN mute list only (Q5 disposition —
+            # reading other users' kind-10000 is not part of P1). Highest
+            # created_at wins, with OUR lists clock as the floor: a lagging
+            # relay's stale copy never overwrites a fresher list, and a truly
+            # newer own list (published elsewhere) advances the clock.
+            get_ts = getattr(self.db, "get_last_list_ts", None)
+            floor = get_ts() if get_ts is not None else 0
+            if ev.get("created_at", 0) >= floor:
+                try:
+                    state = gnostr.nip51.parse_mute_event(ev)
+                except Exception:
+                    state = None
+                if state is not None:
+                    self.db.set_mute_state(state)
+                    self.db.set_last_list_ts(ev["created_at"])
+                    GLib.idle_add(self.emit, "mute-list-updated", self.my_pubkey)
 
         elif kind == 10002:
             if pubkey == self.my_pubkey:

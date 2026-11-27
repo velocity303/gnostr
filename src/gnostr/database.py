@@ -176,6 +176,19 @@ class Database:
                 """
             )
 
+            # NIPW1126-P1 list-guard state (spec nipw1126-p1-list-guard-v1
+            # §database_seam_additions). One tiny key-value table instead of a
+            # column per field: list planning state is a handful of small JSON
+            # blobs and a new table costs no migration for existing DBs.
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS client_state (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """
+            )
+
             # Indexes for feed queries (JOIN on pubkey + ORDER BY created_at).
             # Without these, feed loads full-table-scan on a growing DB.
             cursor.execute(
@@ -1065,3 +1078,69 @@ class Database:
             cursor = self.conn.cursor()
             cursor.execute("DELETE FROM trust_ranks WHERE provider != ?", (provider,))
             self.conn.commit()
+
+    # --------------------------------------------------------- list-guard state
+    # Names pinned by spec nipw1126-p1-list-guard-v1 §database_seam_additions —
+    # do not rename. All three ride the client_state key-value table.
+
+    def _kv_get(self, key, default=None):
+        if not self.conn:
+            return default
+        with self.lock:
+            cursor = self.conn.cursor()
+            cursor.execute("SELECT value FROM client_state WHERE key = ?", (key,))
+            row = cursor.fetchone()
+            return row[0] if row else default
+
+    def _kv_set(self, key, value):
+        if not self.conn:
+            return
+        with self.lock:
+            try:
+                self.conn.execute(
+                    "INSERT OR REPLACE INTO client_state (key, value) VALUES (?, ?)",
+                    (key, value),
+                )
+                self.conn.commit()
+            except Exception as e:
+                print(f"⚠️ DB client_state Error: {e}")
+
+    def get_list_shard_d_tags(self):
+        """Last published gnostr-follows-* d tags (tombstone diff input, TV6)."""
+        try:
+            raw = json.loads(self._kv_get("list_shard_d_tags", "[]"))
+        except Exception:
+            return []
+        return list(raw) if isinstance(raw, list) else []
+
+    def set_list_shard_d_tags(self, d_tags):
+        self._kv_set("list_shard_d_tags", json.dumps(list(d_tags or ())))
+
+    def get_last_list_ts(self):
+        """Monotonic lists clock shared by kinds 3 / 10000 / 10021 / 30000."""
+        try:
+            return int(self._kv_get("last_list_ts", "0") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def set_last_list_ts(self, ts):
+        try:
+            self._kv_set("last_list_ts", str(int(ts)))
+        except (TypeError, ValueError):
+            pass
+
+    def get_mute_state(self):
+        """MuteState: dict of sets {'p','word','t','e'} (nip51 semantics;
+        stored as sorted JSON lists)."""
+        try:
+            raw = json.loads(self._kv_get("mute_state", "{}"))
+        except Exception:
+            raw = {}
+        return {k: set(raw.get(k) or ()) for k in ("p", "word", "t", "e")}
+
+    def set_mute_state(self, mutes):
+        mutes = mutes or {}
+        self._kv_set(
+            "mute_state",
+            json.dumps({k: sorted(mutes.get(k, ())) for k in ("p", "word", "t", "e")}),
+        )

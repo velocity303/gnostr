@@ -526,6 +526,15 @@ def nip11_cache_clear():
     _nip11_cache.clear()
 
 
+def peek_nip11(relay_url):
+    """NIPW1126-P1 sentinel accessor: (doc, ts) of the FRESH success-only
+    cache entry, or None — reads THE cache, never fetches (no second cache)."""
+    hit = _nip11_cache.get(relay_url)
+    if hit is not None and (time.time() - hit[1]) < NIP11_TTL_S:
+        return hit
+    return None
+
+
 def fetch_nip11(relay_url, opener=None, timeout=4, attempts=3, force=False,
                 sleep=None):
     """GET the NIP-11 doc (Accept: application/nostr+json). `opener` is an

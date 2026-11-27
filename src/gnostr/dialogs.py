@@ -968,6 +968,7 @@ class LoginDialog(Adw.Window):
                 return
             self.client.set_keys(nostr_utils.get_public_key(h), h)
             self.client.fetch_user_relays()
+            self.client.fetch_own_mute_list()
             self.client.fetch_contacts()
             p = self.get_transient_for()
             if p and hasattr(p, "perform_login"):

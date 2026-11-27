@@ -58,6 +58,10 @@ if pytest_prog.found()
   test('test_settings_no_sync_secrets', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_settings_no_sync_secrets.py'], env: test_env, timeout: 120)
   test('test_zap_flood_pipeline', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_zap_flood_pipeline.py'], env: test_env, timeout: 120)
   test('test_markup', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_markup.py'], env: test_env, timeout: 120)
+  # nipw1126-p1 client-side sentinel seams (chunk guard, gates, republish).
+  test('test_nipw1126_p1_client_seams', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_nipw1126_p1_client_seams.py'], env: test_env, timeout: 120)
+  # nipw1126-p1 fixback: groups_page NIP-11 fetch routes through proxy_opener.
+  test('test_nipw1126_p1_groups_page_opener', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_nipw1126_p1_groups_page_opener.py'], env: test_env, timeout: 120)
   test('test_feed_collapse', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_feed_collapse.py'], env: test_env, timeout: 120)
   test('test_trust_shield', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_trust_shield.py'], env: test_env, timeout: 120)
   test('test_uploader', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_uploader.py'], env: test_env, timeout: 120)
@@ -73,6 +77,9 @@ if pytest_prog.found()
   test('test_relay_log_wrap', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_relay_log_wrap.py'], env: test_env, timeout: 120)
   # HYGIENE t_1c40a299: NIP-01 sub_id <64-char clamp (REQ/CLOSE parity).
   test('test_subid_nip01', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_subid_nip01.py'], env: test_env, timeout: 120)
+  # NIPW1126-P1 (spec nipw1126-p1-final-v1): 19 vector groups + byte-exact
+  # fixtures run against the shipped relay_sentinel / nip51 / house verifier.
+  test('test_nipw1126_p1_vectors', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_nipw1126_p1_vectors.py'], env: test_env, timeout: 300)
   # RELSET-2 (spec relays-and-settings-v1 §A): relay_entries pure data model
   # + client wiring (legacy migration, role routing, NIP-65 10002 markers,
   # parking, reorder persistence, import merge, activity-log role tags).

@@ -25,7 +25,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, GObject, Pango
 
-from .. import groups, nostr_utils
+from .. import groups, nostr_utils, proxy_opener
 
 AdwClamp = Adw.Clamp
 
@@ -398,7 +398,7 @@ class GroupDetailPage(Gtk.Box):
             # fetch_nip11 now retries internally (timeout + 2 retries) and
             # serves the per-relay TTL cache — re-entry is instant.
             t0 = time.monotonic()
-            doc = groups.fetch_nip11(self.relay)
+            doc = groups.fetch_nip11(self.relay, opener=proxy_opener.proxy_opener())
             ms = int((time.monotonic() - t0) * 1000)
             GLib.idle_add(self._on_nip11, doc, ms)
 
