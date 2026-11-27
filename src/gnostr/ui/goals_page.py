@@ -41,6 +41,7 @@ from ..service.feed_pagination import backfill_filter, make_source
 try:
     from ..longform import _ago, _short_pk
 except Exception:  # pragma: no cover
+
     def _ago(ts):
         return ""
 
@@ -53,10 +54,10 @@ class GoalsPage(Gtk.Box):
     on the all-kinds quote signal, section-bounded to kind 9041 from
     followed authors (plus the owner)."""
 
-    GOAL_LIMIT = goals.GOAL_FEED_LIMIT      # 30/page/relay (spec)
-    GOAL_LIVE_CAP = 500                     # bounded in-memory buffer (house)
-    GOAL_SCAN_LIMIT = 1000                  # local scan window cap
-    FEED_ID = goals.goal_sub_id()           # "nipw1123_goals"
+    GOAL_LIMIT = goals.GOAL_FEED_LIMIT  # 30/page/relay (spec)
+    GOAL_LIVE_CAP = 500  # bounded in-memory buffer (house)
+    GOAL_SCAN_LIMIT = 1000  # local scan window cap
+    FEED_ID = goals.goal_sub_id()  # "nipw1123_goals"
 
     def __init__(self, main_window):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
@@ -76,8 +77,8 @@ class GoalsPage(Gtk.Box):
             live_limit=self.GOAL_LIVE_CAP,
         )
 
-        self._cards = {}        # goal_id -> GoalCard
-        self._row_by_id = {}    # goal_id -> Gtk.ListBoxRow
+        self._cards = {}  # goal_id -> GoalCard
+        self._row_by_id = {}  # goal_id -> Gtk.ListBoxRow
         self._live_events = {}  # goal_id -> raw 9041 event
         self._rows_pooled = 0
 
@@ -203,12 +204,14 @@ class GoalsPage(Gtk.Box):
         events = []
         if self.db is not None:
             try:
-                events = self.db.get_feed_kind(goals.KIND_GOAL,
-                                                limit=self.GOAL_SCAN_LIMIT) or []
+                events = (
+                    self.db.get_feed_kind(goals.KIND_GOAL, limit=self.GOAL_SCAN_LIMIT)
+                    or []
+                )
             except Exception:
                 events = []
 
-        visible = events[:self.GOAL_LIMIT]
+        visible = events[: self.GOAL_LIMIT]
         self._render_cards(visible)
         self._prime_model(events)
         self.empty_hint.set_visible(not visible)
@@ -260,8 +263,12 @@ class GoalsPage(Gtk.Box):
 
         prof = self.db.get_profile(card.pubkey) if self.db is not None else None
         prof = prof or {}
-        name = prof.get("display_name") or prof.get("name") or \
-            nostr_utils.hex_to_npub(card.pubkey) or _short_pk(card.pubkey)
+        name = (
+            prof.get("display_name")
+            or prof.get("name")
+            or nostr_utils.hex_to_npub(card.pubkey)
+            or _short_pk(card.pubkey)
+        )
         meta_text = f"{name} · {_ago(card.created_at)}"
         if card.amount_msat:
             meta_text += f" · ⚡{card.amount_msat // 1000:,} sats goal"
@@ -279,8 +286,12 @@ class GoalsPage(Gtk.Box):
         if goals.tally_enabled() and not card.malformed:
             progress = None
             try:
-                receipts = self.db.get_feed_kind(
-                    goals.KIND_ZAP_RECEIPT, limit=self.GOAL_SCAN_LIMIT) or []
+                receipts = (
+                    self.db.get_feed_kind(
+                        goals.KIND_ZAP_RECEIPT, limit=self.GOAL_SCAN_LIMIT
+                    )
+                    or []
+                )
                 progress = goals.tally_goal_progress(card, receipts)
             except Exception:
                 progress = None
@@ -290,11 +301,13 @@ class GoalsPage(Gtk.Box):
                 bar.set_show_text(True)
                 bar.set_text(
                     f"{progress.sum_msat // 1000:,} / "
-                    f"{progress.amount_msat // 1000:,} sats")
+                    f"{progress.amount_msat // 1000:,} sats"
+                )
                 box.append(bar)
                 if progress.skipped:
                     skip = Gtk.Label(
-                        label=f"{progress.skipped} receipt(s) with no readable amount")
+                        label=f"{progress.skipped} receipt(s) with no readable amount"
+                    )
                     skip.add_css_class("dim-label")
                     skip.set_xalign(0)
                     box.append(skip)
@@ -346,13 +359,19 @@ class GoalsPage(Gtk.Box):
         """Zap-to-goal (spec §Zap-to-goal): the SAME entry point the feed /
         article reader use (zaps.ui.start_zap -> ZapFlow). The event pointer
         carries this goal's id and kind 9041; goal_relays carries the
-        goal's relays tag VERBATIM — ZapFlow overrides both the 9734 relays
-        tag and the publish fan-out with it. start_zap owns every toast and
-        dialog (recipient-has-no-lnurl included); this page signs nothing."""
+        goal's relays tag VERBATIM — ZapFlow builds the 9734 (never itself
+        published) with it as the relays tag, so the recipient publishes the
+        9735 receipt on the goal's own relays. start_zap owns every toast
+        and dialog (recipient-has-no-lnurl included); this page signs
+        nothing."""
         from ..zaps.ui import start_zap
-        start_zap(self.main_window, card.pubkey,
-                  event=(card.id, goals.KIND_GOAL),
-                  goal_relays=goals.goal_zap_relays(card))
+
+        start_zap(
+            self.main_window,
+            card.pubkey,
+            event=(card.id, goals.KIND_GOAL),
+            goal_relays=goals.goal_zap_relays(card),
+        )
 
     def _on_refresh(self, _btn):
         self._reload()
@@ -395,11 +414,10 @@ class GoalsPage(Gtk.Box):
     # ------------------------------------------------------------------
 
     def _on_scroll_adjustments(self, _scroll, _pspec):
-        adj = scroll = _scroll.get_vadjustment()
+        adj = _scroll.get_vadjustment()
         if adj is None:
             return
-        if (adj.get_value() + adj.get_page_size()
-                >= adj.get_upper() - 240):
+        if adj.get_value() + adj.get_page_size() >= adj.get_upper() - 240:
             if self._request_history():
                 return
             if self.model is not None:
@@ -441,8 +459,9 @@ class GoalsPage(Gtk.Box):
             return False
         cursor = self.model.cursor
         try:
-            filt = backfill_filter(self.FEED_ID, self._owner, cursor,
-                                   self.GOAL_LIMIT, self.db)
+            filt = backfill_filter(
+                self.FEED_ID, self._owner, cursor, self.GOAL_LIMIT, self.db
+            )
         except Exception:
             return False
         if filt is None:

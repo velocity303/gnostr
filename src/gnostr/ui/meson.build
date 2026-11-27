@@ -14,6 +14,7 @@ install_data(
     'dm_thread_view.py',
     'groups_page.py',
     'articles_page.py',
+    'goals_page.py',
     'icons.py',
     'derive_key.py',
     'compose_box.py',

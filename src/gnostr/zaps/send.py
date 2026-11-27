@@ -45,9 +45,11 @@ class ZapFlow:
         event: (event_id, kind) for a note-zap, None for a profile zap.
         budget_sats: soft-cap override (tests); None reads GSettings.
         relays_override: NIP-75 zap-to-goal (nipw2026-11-zap-goals-v1): when
-        set, the 9734 relays tag AND the publish fan-out use this list
-        verbatim — the goal's own relays, order preserved — instead of the
-        wallet's write relays. None keeps every non-goal flow byte-identical."""
+        set, the 9734 relays tag uses this list verbatim — the goal's own
+        relays, order preserved — instead of the wallet's write relays. In
+        NIP-57 that tag is where the recipient's LNURL server publishes the
+        9735 receipt (the 9734 is never published), i.e. goal receipts land
+        on the goal's relays. None keeps every non-goal flow byte-identical."""
         self.backend = backend
         self.db = db
         self._write_relays = write_relays
@@ -70,9 +72,11 @@ class ZapFlow:
         from gnostr.zaps.request import build_9734
 
         if self._relays_override is not None:
-            # Goal zap: the goal's relays VERBATIM (spec §Zap-to-goal). The
-            # publish fan-out below uses the same list, so the 9734 lands
-            # on the goal's relays — where the recipient publishes the 9735.
+            # Goal zap: the goal's relays VERBATIM (spec §Zap-to-goal). In
+            # NIP-57 this relays tag tells the recipient's LNURL server
+            # WHERE to publish the 9735 — i.e. goal receipts land on the
+            # goal's own relays, where goal progress is read (NIP-75). The
+            # 9734 itself is never published (spec §1.3).
             relays = list(self._relays_override)
         else:
             relays = list(self._write_relays() or [])

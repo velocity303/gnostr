@@ -337,6 +337,8 @@ class MainWindow(Adw.ApplicationWindow):
             self.show_groups()
         elif r_id == "articles":
             self.show_articles()
+        elif r_id == "goals":
+            self.show_goals()
         self.split_view.set_show_content(True)
 
     @staticmethod
@@ -387,6 +389,23 @@ class MainWindow(Adw.ApplicationWindow):
 
         view = DraftsPage(self)
         page = Adw.NavigationPage(title="Drafts", child=view)
+        self.content_nav.push(page)
+
+    def show_goals(self):
+        """Open the opt-in Goals section (NIPW1123-P3, NIP-75 kind 9041).
+
+        Opening this row IS the opt-in: GoalsPage opens the live 9041
+        section sub on map and CLOSEs it on unmap (the longform
+        open/close_article_section contract); the kind-1 feed subs are
+        never broadened.
+        """
+        try:
+            from gnostr.ui.goals_page import GoalsPage
+        except ImportError:
+            from .ui.goals_page import GoalsPage
+
+        view = GoalsPage(self)
+        page = Adw.NavigationPage(title="Goals", child=view)
         self.content_nav.push(page)
 
     def show_groups(self):
@@ -816,6 +835,14 @@ class MainWindow(Adw.ApplicationWindow):
             if callable(reveal):
                 reveal(pubkey)
 
+        if kind == 9041:
+            # NIPW1123-P3 goals gate, same contract (C2-style): a live 9041
+            # from a FOLLOWED author reveals the opt-in Goals row. GoalsPage
+            # itself listens to this signal for its list boundary.
+            reveal = getattr(self, "_reveal_goals_for_author", None)
+            if callable(reveal):
+                reveal(pubkey)
+
         # Addressable coordinate for naddr cards: kind:pubkey:d-tag.
         d_tag = ""
         for t in tags:
@@ -931,6 +958,44 @@ class MainWindow(Adw.ApplicationWindow):
         except Exception:
             pass
 
+    def _refresh_goals_row(self):
+        """Opt-in Goals row gate (NIPW1123-P3).
+
+        Revealed only when the user follows at least one author that already
+        has a 9041 goal in the local DB — offline evidence only, never a new
+        REQ (relay economy; live 9041 arrivals reveal via
+        _reveal_goals_for_author). Mirrors _refresh_articles_row exactly.
+        """
+        show = False
+        try:
+            if self.pub_key:
+                following = set(self.db.get_following_list(self.pub_key) or [])
+                if following:
+                    # Capped evidence scan (same 100-row budget as articles):
+                    # newest stored 9041s prove "follows at least one goal
+                    # author" at P3 scale.
+                    for row in self.db.get_feed_kind(9041, limit=100) or []:
+                        if row.get("pubkey") in following:
+                            show = True
+                            break
+        except Exception:
+            pass
+        try:
+            self.sidebar.set_goals_visible(show)
+        except Exception:
+            pass
+
+    def _reveal_goals_for_author(self, pubkey):
+        """First-arrival reveal (NIPW1123-P3): a live 9041 from a FOLLOWED
+        author reveals the Goals row. Non-followed arrivals never reveal it."""
+        try:
+            if not self.sidebar or not self.pub_key or not pubkey:
+                return
+            if pubkey in (self.db.get_following_list(self.pub_key) or []):
+                self.sidebar.set_goals_visible(True)
+        except Exception:
+            pass
+
     def on_contacts_updated(self, client, pubkey):
         # An owner's following list was reconciled (own or foreign kind-3).
         # Open FollowsListView widgets self-refresh via the signal; nothing
@@ -951,6 +1016,10 @@ class MainWindow(Adw.ApplicationWindow):
             refresh = getattr(self, "_refresh_articles_row", None)
             if callable(refresh):
                 refresh()
+            # NIPW1123-P3: same re-evaluation for the Goals row gate.
+            refresh_goals = getattr(self, "_refresh_goals_row", None)
+            if callable(refresh_goals):
+                refresh_goals()
 
     def on_profile_updated(self, client, pubkey):
         # Profile metadata (kind 0) arrived — refresh avatars/names in existing
@@ -1102,6 +1171,10 @@ class MainWindow(Adw.ApplicationWindow):
         refresh = getattr(self, "_refresh_articles_row", None)
         if callable(refresh):
             GLib.idle_add(refresh)
+        # NIPW1123-P3: same login-time evidence scan for the Goals row.
+        refresh_goals = getattr(self, "_refresh_goals_row", None)
+        if callable(refresh_goals):
+            GLib.idle_add(refresh_goals)
 
     def switch_feed(self, feed_type):
         self.active_feed_type = feed_type

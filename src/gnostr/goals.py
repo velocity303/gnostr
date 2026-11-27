@@ -15,7 +15,12 @@ Live-data findings baked in (probe 2026-11-26, tools/probe_goals.py):
     nostr.mutiny.lol, nostr.wine (and more); 12-relay survey in probe_out.json.
   * ~11.5% of live goals are MALFORMED (missing the amount or relays tag)
     -> parse_goal returns a GoalCard(malformed=True, closed=None): renders
-    degraded, never zappable, never raises.
+    degraded, never zappable, never raises. Live variants found: 3/26 with
+    NEITHER tag (bare 9041s) + 1/26 zap-stream amount as decimal sats
+    ("0.28782390657220996") instead of NIP-75 integer msat — a float amount
+    is malformed in v1 (contract requires int-msat; leniency is a
+    post-E2E decision, and it is exactly why the vendored nos.lol sample
+    fixture has 4 malformed goals, not 3).
   * Receipts observed on goal relays for goal-targeted zaps: 61/61 are
     kind 9735 with the goal id in the TOP-LEVEL e tag; the amount lives in
     the nested 9734 (description tag JSON) 'amount' tag, in msat. NO kind
@@ -54,12 +59,17 @@ def tally_enabled() -> bool:
     """True when GNOSTR_GOALS_TALLY=1|true|yes|on. Default OFF until the
     live goal-zap E2E (goal -> zap -> observed receipt form) is run."""
     return str(os.environ.get(TALLY_ENV_VAR, "")).strip().lower() in (
-        "1", "true", "yes", "on")
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
 
 
 # ---------------------------------------------------------------------------
 # GoalCard
 # ---------------------------------------------------------------------------
+
 
 @dataclass
 class GoalCard:
@@ -94,10 +104,12 @@ class GoalCard:
     @property
     def zappable(self) -> bool:
         """Zap button gate: well-formed, open, single-beneficiary."""
-        return (not self.malformed
-                and self.closed is False
-                and not self.multi_beneficiary
-                and bool(self.goal_relays))
+        return (
+            not self.malformed
+            and self.closed is False
+            and not self.multi_beneficiary
+            and bool(self.goal_relays)
+        )
 
 
 def _tag_values(tags, name):
@@ -141,14 +153,13 @@ def parse_goal(ev, now=None) -> GoalCard | None:
         amount_msat = _tag_int(tags, "amount")
         closed_at = _tag_int(tags, "closed_at")
         multi_beneficiary = any(
-            isinstance(t, list) and len(t) >= 2 and t[0] == "zap"
-            for t in tags)
+            isinstance(t, list) and len(t) >= 2 and t[0] == "zap" for t in tags
+        )
 
         malformed = amount_msat is None or not goal_relays
         if now is None:
             now = int(time.time())
-        closed = None if malformed else (
-            closed_at is not None and closed_at <= now)
+        closed = None if malformed else (closed_at is not None and closed_at <= now)
 
         image = _tag_value(tags, "image")
         if not image.startswith("https://"):
@@ -175,6 +186,7 @@ def parse_goal(ev, now=None) -> GoalCard | None:
 # Opt-in section subscription (spec code_contract shape)
 # ---------------------------------------------------------------------------
 
+
 def goal_feed_filter(authors, limit: int = GOAL_FEED_LIMIT) -> dict:
     """Opt-in goals-section live REQ filter (code_contract verbatim shape):
     {"kinds": [9041], "authors": [followed...], "limit": N}. The main
@@ -190,6 +202,7 @@ def goal_sub_id() -> str:
 # Zap-to-goal (NIP-57 request for a 9041 target)
 # ---------------------------------------------------------------------------
 
+
 def goal_zap_relays(card: GoalCard) -> list:
     """The zap request's relays tag: the goal's relays tag copied VERBATIM
     — same strings, same order, no dedupe, no trailing-slash normalization
@@ -197,35 +210,49 @@ def goal_zap_relays(card: GoalCard) -> list:
     return list(card.goal_relays)
 
 
-def build_goal_zap_request(sender_pubkey: str, card: GoalCard, lnurl: str,
-                           amount_msat: int, content: str = "",
-                           priv_key: str | None = None) -> dict:
+def build_goal_zap_request(
+    sender_pubkey: str,
+    card: GoalCard,
+    lnurl: str,
+    amount_msat: int,
+    content: str = "",
+    priv_key: str | None = None,
+) -> dict:
     """NIP-57 9734 zap request targeting a goal (spec §Zap-to-goal):
     recipient = the GOAL AUTHOR (spec §Recipient: zap the goal author's
     lnurl — no goal-addressed lnurl exists in the wild), e tag = the goal's
-    event id, relays copied verbatim from the goal. The k tag names the
-    zapped kind (9041) per NIP-57. Payment orchestration (LUD-18 -> pay
-    -> publish) stays in zaps/send.py ZapFlow — this builder only shapes
-    the request; ZapFlow carries the same relays copy via its
-    relays_override so the published request matches this byte-for-byte."""
+    event id (k tag names the zapped kind, 9041), relays copied VERBATIM
+    from the goal's relays tag. NIP-57: the 9734 is never itself published
+    — its relays tag is where the recipient's LNURL server publishes the
+    9735 receipt, which is exactly where goal progress is read. Payment
+    orchestration (LUD-18 -> pay) stays in zaps/send.py ZapFlow; its
+    relays_override carries the same verbatim copy so the request ZapFlow
+    sends to the callback matches this builder byte-for-byte."""
     if not card.zappable:
-        raise ValueError("goal is not zappable (malformed/closed/"
-                         "multi-beneficiary goals are read-only)")
-    return zap_request.build_9734(
+        raise ValueError(
+            "goal is not zappable (malformed/closed/"
+            "multi-beneficiary goals are read-only)"
+        )
+    request = zap_request.build_9734(
         sender_pubkey,
         card.pubkey,
         amount_msat,
         lnurl,
         goal_zap_relays(card),
-        content=content,
-        priv_key=priv_key,
         event=(card.id, KIND_GOAL),
+        comment=content if content else "Zap!",
+        priv_key_hex=priv_key,
     )
+    if request is None:
+        # build_9734 -> sign_event returns None when ECDSA is unavailable.
+        raise ValueError("could not sign the goal zap request")
+    return request
 
 
 # ---------------------------------------------------------------------------
 # Progress tally — receipts observed on the goal's own relays
 # ---------------------------------------------------------------------------
+
 
 def goal_receipts_filter(goal_id: str, limit: int = 50) -> dict:
     """REQ shape for a goal's zap receipts (OBSERVED 2026-11-26 form: the
