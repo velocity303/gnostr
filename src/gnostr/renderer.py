@@ -35,6 +35,86 @@ from .markup import emphasis_to_pango
 # The [PERF] line in _inspect_pipeline always prints (separate plain print).
 _DEBUG_VIDEO = os.environ.get("GNOSTR_VIDEO_LOG") == "1"
 
+# ---------------------------------------------------------------------------
+# VID-DMABUF renderer experiment (Librem 5 rig, GNOME 50 flatpak, 2026-11-13
+# harness logs). Card rule: a renderer override, if any, must be a
+# devicetree-gated env, never a global default.
+#
+# Measurements / findings captured live on the L5:
+#   - GSK_RENDERER=gl ("ngl" was renamed to "gl" in GTK4/GNOME 50):
+#       Gsk-WARNING: The new GL renderer has been renamed to gl.
+#       Gsk-WARNING: Failed to realize renderer 'GskGLRenderer' for surface
+#                    'GdkWaylandToplevel': No EGL configuration available
+#     GTK then silently falls back to GskVulkanRenderer: the GL renderer
+#     never actually ran on-device. Earlier partial CPU sampling
+#     (vulkan ~0.3 cores at 720p; a 0.18 figure that cannot be told apart
+#     from the desktop CPU-tier sample) is NOT evidence that gl wins.
+#     Card condition "bake only if ngl clearly wins" is therefore UNMET.
+#   - Root cause is shared with the dmabuf tier blocker: gtk4paintablesink
+#     cannot obtain a GDK GL context either ("Failed to create GDK GL
+#     Context: No EGL configuration available"), while raw EGL in the same
+#     sandbox initializes fine and enumerates configs (probe_egl.py: Mesa,
+#     etnaviv renderD128 accessible, EGL_EXT_image_dma_buf_import present).
+#     GDK's stricter window-surface EGL config request is what fails on
+#     etnaviv — an upstream/runtime issue, not a gnostr pipeline issue.
+#
+# Delivered: the gated machinery + kill switch, with NO value baked in —
+# desktop, FLX1 and L5 behavior is byte-unchanged. Once the EGL blocker is
+# fixed upstream, pick the winner by re-running the on-device A/B harness and
+# setting the renderer through the devicetree-gated env (devicetree-only
+# device: desktop/FLX1 ignore it even when set):
+#   GNOSTR_DEVICE_GSK=gl flatpak run tech.livingonlinux.gnostr
+# ---------------------------------------------------------------------------
+
+
+def _device_tree_compatible():
+    """Return /proc/device-tree/compatible as one lower-cased space-joined
+    string (the real file is NUL-separated). "" when the tree is absent
+    (desktop/VM) or unreadable — never raises: runs at import time."""
+    try:
+        with open("/proc/device-tree/compatible", "rb") as handle:
+            raw = handle.read().decode("utf-8", "replace")
+        return raw.replace("\0", " ").lower()
+    except Exception:
+        return ""
+
+
+def _librem5_devicetree_match():
+    """True only on a Purism Librem 5 board: both 'purism' and 'librem5'
+    must appear in the compatible list (e.g. 'purism,librem5'). Vendor+board
+    match, never CPU arch: FLX1 (different vendor / no such tree) and
+    desktop never match."""
+    compat = _device_tree_compatible().lower()
+    return "purism" in compat and "librem5" in compat
+
+
+def _apply_devicetree_gsk_renderer():
+    """Apply a GNOSTR_DEVICE_GSK=<renderer> override ONLY on a devicetree
+    match, never globally (card rule). Returns True when applied.
+    - env unset        -> no-op: nothing is baked in (no renderer has
+      clearly won on-device — see the evidence header above).
+    - GNOSTR_DEVICE_GSK=0 -> explicit kill switch, no-op even on the L5.
+    - user-set GSK_RENDERER always wins over this gate.
+    - no devicetree match (desktop / FLX1) -> no-op EVEN with the env set:
+      the gate cannot be turned into a global override from the environment.
+    """
+    requested = os.environ.get("GNOSTR_DEVICE_GSK", "").strip().lower()
+    if not requested or requested == "0":
+        return False
+    if os.environ.get("GSK_RENDERER", "").strip():
+        return False
+    if not _librem5_devicetree_match():
+        return False
+    os.environ["GSK_RENDERER"] = requested
+    print(
+        "🎬 [Video] devicetree match (purism,librem5): "
+        f"GSK_RENDERER={requested} applied via GNOSTR_DEVICE_GSK gate"
+    )
+    return True
+
+
+_apply_devicetree_gsk_renderer()
+
 
 # Task 10 (measured): videos decode at up to 1080p into a ~600px feed widget.
 # Cap the frame size delivered to the sink so decodebin3 scales to fit this box
