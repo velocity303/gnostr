@@ -19,6 +19,7 @@ import types
 
 import pytest
 
+from gnostr import vocab
 from gnostr.proxy_settings import url_allowed
 from gnostr.util.tor_state import (TorState, host_is_onion, onion_inert,
                                    probe_socks5, probe_socks5_detail)
@@ -57,6 +58,7 @@ def _extract(src_path, class_name, method_name, extra_ns=None):
     if extra_ns:
         ns.update(extra_ns)
     exec(compile(mod, src_path, "exec"), ns)
+    ns.setdefault("vocab", vocab)
     return ns[method_name]
 
 
@@ -386,7 +388,12 @@ def test_skip_toast_once_per_episode():
     win.on_tor_state_changed(c, "down")
     win.on_tor_state_changed(c, "down")  # repeated probe: no second toast
     assert len(win.toasts) == 1
-    assert "1 onion relay(s)" in win.toasts[0].title
+    # NIPW-UA vocabulary pass: UI toast is vocab-routed; wire relay_log
+    # (asserted above from client.py) stays technical in BOTH modes.
+    assert any(
+        s in win.toasts[0].title
+        for s in ("1 onion relay(s)", "1 onion sync server(s)", "1 onion server(s)")
+    )
     assert win.toasts[0].timeout == 5
 
     win.on_tor_state_changed(c, "reachable")

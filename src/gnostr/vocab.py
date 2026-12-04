@@ -1,0 +1,520 @@
+"""Vocabulary layer (NIPW-UA pick 1: friendly nouns + Advanced toggle).
+
+Brainstorm: ~/Briefcase/nostr-watch/brainstorms/2026-12-03-universal-appeal.md
+§3 (glossary) + §5 criterion 1-6. Gitea issue #22.
+
+Design (locked by the orchestrator card t_c22636df):
+  - relay      -> "sync server" (desktop) / "server" (mobile)
+  - npub       -> handle
+  - nsec       -> recovery key
+  - ncryptsec  -> recovery key + password
+  - zap        -> Support
+  - Relay Activity -> Sync log
+  - Every renamed surface keeps its technical name reachable: tooltips/
+    Details in friendly mode; in technical mode nothing changes at all
+    (byte-identical to the pre-vocab strings — existing users' flows).
+  - One switch: GSettings `show-technical-names`, default ON on desktop,
+    OFF on mobile (applied once per install via `vocab-defaults-applied`).
+  - Pure rename: NO wire/protocol change. The glossary lives ONLY here;
+    wire modules (client.py, database.py, nostr_utils, nip*, zaps/,
+    service/, groups.py) must never import this module. Wire event kinds,
+    NIP numbers, filters, URLs, GSettings key names and DB tables are the
+    untouched contract — tests/test_vocab_layer.py asserts that isolation.
+
+Tooltip-surface convention: when a surface IS itself a tooltip, the
+friendly copy may name the technical term in parentheses, e.g.
+"Copy handle (npub)". Toasts can't carry tooltips; their technical names
+live in the Sync log / Settings glossary (documented in docs/glossary.md).
+
+Dev/test override: GNOSTR_VOCAB=friendly|technical forces the mode without
+a settings schema (same hard-fallback philosophy as proxy_settings.py).
+"""
+
+import os
+
+APP_ID = "tech.livingonlinux.gnostr"
+
+# GSettings keys added by this layer (must match gschema.xml).
+_VOCAB_KEYS = {
+    "show-technical-names": "b",
+    "vocab-defaults-applied": "i",
+}
+_DEFAULTS = {
+    "show-technical-names": True,  # desktop-on default (brainstorm §3.1)
+    "vocab-defaults-applied": 0,
+}
+
+# Form factor is reported once by MainWindow.detect_display_metrics().
+_FORM_FACTOR = "desktop"
+
+# Process-local fallback when no settings schema exists (dev run):
+# None = not yet resolved, otherwise the effective boolean.
+_SESSION_SHOW = None
+
+
+def _settings():
+    """Gio.Settings for the app schema, or None when unavailable (dev run,
+    unpackaged tree, missing compiled schema) — same contract as
+    proxy_settings._settings()."""
+    try:
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+
+        return Gio.Settings.new(APP_ID)
+    except Exception:
+        return None
+
+
+def vocab_get(key, fallback=None):
+    if fallback is None:
+        fallback = _DEFAULTS[key]
+    else:
+        _VOCAB_KEYS[key]  # KeyError guard for unknown keys
+    s = _settings()
+    if s is None:
+        return fallback
+    try:
+        kind = _VOCAB_KEYS[key]
+        if kind == "b":
+            return s.get_boolean(key)
+        if kind == "i":
+            return s.get_int(key)
+        return s.get_string(key) or fallback
+    except Exception:
+        return fallback
+
+
+def vocab_set(key, value):
+    """GSettings write with hard fallback: False means 'not persisted' so
+    the UI can report it (same contract as proxy_settings.proxy_set)."""
+    _VOCAB_KEYS[key]  # KeyError guard for unknown keys
+    s = _settings()
+    if s is None:
+        return False
+    try:
+        kind = _VOCAB_KEYS[key]
+        if kind == "b":
+            s.set_boolean(key, bool(value))
+        elif kind == "i":
+            s.set_int(key, int(value))
+        else:
+            s.set_string(key, str(value))
+        return True
+    except Exception:
+        return False
+
+
+def show_technical_names():
+    """True (default) = today's strings untouched. False = friendly nouns."""
+    env = os.environ.get("GNOSTR_VOCAB", "").strip().lower()
+    if env in ("friendly", "technical"):
+        return env == "technical"
+    s = _settings()
+    if s is not None:
+        try:
+            return bool(s.get_boolean("show-technical-names"))
+        except Exception:
+            pass
+    if _SESSION_SHOW is not None:
+        return _SESSION_SHOW
+    return True
+
+
+def friendly_mode():
+    return not show_technical_names()
+
+
+def form_factor():
+    return _FORM_FACTOR
+
+
+def set_form_factor(is_phone):
+    global _FORM_FACTOR
+    _FORM_FACTOR = "mobile" if is_phone else "desktop"
+
+
+def ensure_defaults(is_phone):
+    """First-run form-factor defaults (brainstorm §3.1 + #22 decision):
+    desktop ON, mobile OFF — applied exactly ONCE per install. A user who
+    already flipped `show-technical-names` keeps their choice forever.
+
+    Called from MainWindow.detect_display_metrics() (the existing phone
+    discriminator: monitor width < 600 = phosh phone). Without a settings
+    schema (dev run) the choice still applies for the whole process."""
+    global _SESSION_SHOW
+    set_form_factor(is_phone)
+    s = _settings()
+    if s is not None:
+        try:
+            if s.get_int("vocab-defaults-applied") == 0:
+                if is_phone:
+                    s.set_boolean("show-technical-names", False)
+                s.set_int("vocab-defaults-applied", 1)
+            return
+        except Exception:
+            pass
+    if _SESSION_SHOW is None:
+        _SESSION_SHOW = not is_phone
+
+
+# --------------------------------------------------------------------------
+# The glossary. Each entry:
+#   technical : the EXACT current string (baselined from main@f74e547 via
+#               tools/vocab_inventory.py -> docs/vocab-baseline.json)
+#   desktop   : friendly copy on desktop    mobile : friendly copy on phone
+#               (mobile omitted -> falls back to desktop copy)
+#   tip       : tooltip text attached in friendly mode ONLY on surfaces
+#               that carry no technical name of their own (None otherwise)
+#   surface   : what kind of string this is (label | toast | tooltip |
+#               placeholder | status | description) — the test's banned-
+#               token scan exempts `tooltip` surfaces only.
+# Format placeholders use {name} (e.g. {url}, {n}, {state}, {relay}).
+# --------------------------------------------------------------------------
+
+GLOSSARY = {
+    # ---- Settings -> Relays page ------------------------------------------
+    "relays_page_title": {
+        "technical": "Relays",
+        "desktop": "Sync servers",
+        "mobile": "Servers",
+        "tip": "Relays — wss:// servers that store and fan out your posts",
+        "surface": "label",
+    },
+    "add_relay_row": {
+        "technical": "Add New Relay",
+        "desktop": "Add new sync server",
+        "mobile": "Add new server",
+        "tip": "Add a relay — paste its wss:// address",
+        "surface": "label",
+    },
+    "relay_activity_title": {
+        "technical": "Relay Activity",
+        "desktop": "Sync log",
+        "tip": "Relay Activity — raw connect/publish log (wss:// addresses)",
+        "surface": "label",
+    },
+    "no_relay_activity": {
+        "technical": "No relay activity yet",
+        "desktop": "No sync activity yet",
+        "surface": "status",
+    },
+    "relay_off_desc": {
+        "technical": "Off parks the relay: kept, never connected",
+        "desktop": "Off parks the sync server: kept, never connected",
+        "mobile": "Off parks the server: kept, never connected",
+        "surface": "description",
+    },
+    # ---- Settings -> Wallet page (zap -> Support) --------------------------
+    "zap_budget_row": {
+        "technical": "Monthly zap budget (sats)",
+        "desktop": "Monthly support budget (sats)",
+        "tip": "zaps — Lightning support payments (NIP-57)",
+        "surface": "label",
+    },
+    "zaps_received_desc": {
+        "technical": "Recent zaps to you (verified receipts only).",
+        "desktop": "Recent support to you (verified receipts only).",
+        "surface": "description",
+    },
+    "no_zaps_received": {
+        "technical": "No zaps received yet",
+        "desktop": "No support received yet",
+        "surface": "label",
+    },
+    # ---- Settings -> Network page (Proxy / Tor / Trust Shield) ------------
+    "tor_group_desc": {
+        "technical": "Route relays, LNURL, and media through a local tor SOCKS5 proxy.",
+        "desktop": "Route your sync servers, LNURL, and media through a local tor SOCKS5 proxy.",
+        "mobile": "Route your servers, LNURL, and media through a local tor SOCKS5 proxy.",
+        "surface": "description",
+    },
+    "proxy_group_desc": {
+        "technical": "Route relays, lookups and media through a SOCKS5 proxy (e.g. tor).",
+        "desktop": "Route your sync servers, lookups and media through a SOCKS5 proxy (e.g. tor).",
+        "mobile": "Route your servers, lookups and media through a SOCKS5 proxy (e.g. tor).",
+        "surface": "description",
+    },
+    "proxy_dns_subtitle": {
+        "technical": "Required for .onion relays",
+        "desktop": "Required for .onion sync servers",
+        "mobile": "Required for .onion servers",
+        "surface": "label",
+    },
+    "trust_provider_subtitle": {
+        "technical": "npub… or wss:// relay URL (manual entry)",
+        "desktop": "your handle… or a wss:// sync server URL (manual entry)",
+        "mobile": "your handle… or a wss:// server URL (manual entry)",
+        "tip": "npub… or wss:// relay URL (manual entry)",
+        "surface": "label",
+    },
+    # ---- Settings actions / toasts ----------------------------------------
+    "import_relays_toast": {
+        "technical": "Requesting Relay List...",
+        "desktop": "Requesting your sync server list...",
+        "mobile": "Requesting your server list...",
+        "surface": "toast",
+    },
+    "ws_refused_toast": {
+        "technical": "{url} refused: ws:// is only allowed for .onion relays with the proxy enabled",
+        "desktop": "{url} refused: ws:// is only allowed for .onion sync servers with the proxy enabled",
+        "mobile": "{url} refused: ws:// is only allowed for .onion servers with the proxy enabled",
+        "surface": "toast",
+    },
+    # ---- Login / search / derive (key vocabulary) --------------------------
+    "login_key_row": {
+        "technical": "Private Key",
+        "desktop": "Recovery key",
+        "tip": "nsec · ncryptsec · hex — a recovery key in one of its formats",
+        "surface": "label",
+    },
+    "login_pw_row": {
+        "technical": "Password (ncryptsec only)",
+        "desktop": "Password (for a protected recovery key)",
+        "tip": "ncryptsec — a recovery key encrypted with a password (NIP-49)",
+        "surface": "label",
+    },
+    "search_subtitle": {
+        "technical": "Paste an npub, nprofile, nsec, raw hex pubkey, or nostr: link",
+        "desktop": "Paste a handle, a recovery key, or a nostr: link",
+        "tip": "npub · nprofile · nsec · raw hex pubkey · nostr: link",
+        "surface": "label",
+    },
+    "search_placeholder": {
+        "technical": "npub1... / nprofile1... / hex",
+        "desktop": "handle or key…",
+        "tip": "npub1... / nprofile1... / hex",
+        "surface": "placeholder",
+    },
+    "derive_warning": {
+        # NIP-06's own copy rule stays visible in BOTH modes (brainstorm
+        # pick 6): only the banned noun 'nsec' becomes 'recovery key'.
+        "technical": "NIP-06 seed-phrase derivation is unrecommended for normal users — "
+        "prefer a single nsec. Wallet-tree derivation confuses backup and "
+        "recovery. Only continue if you know why you need it.",
+        "desktop": "NIP-06 seed-phrase derivation is unrecommended for normal users — "
+        "prefer a single recovery key. Wallet-tree derivation confuses backup and "
+        "recovery. Only continue if you know why you need it.",
+        "surface": "label",
+    },
+    # ---- Main window toasts ------------------------------------------------
+    "follow_sync_toast": {
+        "technical": "Follow Sync published — watch Relay Activity",
+        "desktop": "Follow list saved — see the Sync log",
+        "surface": "toast",
+    },
+    "tor_toast_conn": {
+        "technical": "Tor connected — onion relays enabled",
+        "desktop": "Tor connected — onion sync servers enabled",
+        "mobile": "Tor connected — onion servers enabled",
+        "surface": "toast",
+    },
+    "tor_toast_down": {
+        "technical": "Tor proxy not reachable — {n} onion relay(s) inactive until Tor connects",
+        "desktop": "Tor proxy not reachable — {n} onion sync server(s) inactive until Tor connects",
+        "mobile": "Tor proxy not reachable — {n} onion server(s) inactive until Tor connects",
+        "surface": "toast",
+    },
+    # ---- Sidebar -------------------------------------------------------------
+    "net_status": {
+        "technical": "Relays: {state}",
+        "desktop": "Sync servers: {state} (Relays: {state})",
+        "mobile": "Servers: {state}",
+        "surface": "tooltip",  # the tooltip IS the surface; clean copy both modes
+    },
+    "tor_tip_down": {
+        "technical": "Tor proxy not reachable — onion relays are inactive",
+        "desktop": "Tor proxy not reachable — onion sync servers are inactive (onion relays)",
+        "mobile": "Tor proxy not reachable — onion servers are inactive",
+        "surface": "tooltip",
+    },
+    "tor_tip_off": {
+        "technical": "Tor proxy is off — onion relays are inactive",
+        "desktop": "Tor proxy is off — onion sync servers are inactive (onion relays)",
+        "mobile": "Tor proxy is off — onion servers are inactive",
+        "surface": "tooltip",
+    },
+    # ---- Profile view / follows lists ---------------------------------------
+    "copy_npub_tip": {
+        "technical": "Copy npub",
+        "desktop": "Copy handle (npub)",
+        "surface": "tooltip",
+    },
+    "copied_npub_toast": {
+        "technical": "Copied npub",
+        "desktop": "Copied your handle",
+        "surface": "toast",
+    },
+    "zap_btn_label": {
+        "technical": "Zap",
+        "desktop": "Support",
+        "tip": "Zap — send Lightning support (NIP-57)",
+        "surface": "label",
+    },
+    "sync_follows_tip": {
+        "technical": "Push follows to relays",
+        "desktop": "Save my follow list (push follows to relays)",
+        "surface": "tooltip",
+    },
+    "refresh_follows_tip": {
+        "technical": "Fetch follows from relays",
+        "desktop": "Update follow list (fetch follows from relays)",
+        "surface": "tooltip",
+    },
+    # ---- Settings -> Community Shield (added by #77, renamed on top) --------
+    "shield_coord_subtitle": {
+        "technical": "30029:<npub or hex>:<set name>",
+        "desktop": "30029:<handle (npub) or hex>:<set name>",
+        "mobile": "30029:<handle (npub) or hex>:<set name>",
+        "surface": "subtitle",
+    },
+    # ---- DM recipient picker -------------------------------------------------
+    "dm_placeholder": {
+        "technical": "Search follows, or paste npub / hex",
+        "desktop": "Search follows, or paste a handle",
+        "tip": "paste npub / hex",
+        "surface": "placeholder",
+    },
+    "dm_empty_desc": {
+        "technical": "Follow some people, or paste an npub above to start a conversation.",
+        "desktop": "Follow some people, or paste a handle above to start a conversation.",
+        "surface": "description",
+    },
+    # ---- Onboarding (wrap page) ---------------------------------------------
+    "onboarding_wrap_reco": {
+        "technical": "Recommended: also encrypt your backup with a password "
+        "(ncryptsec). The encrypted blob is what you store "
+        "long-term.",
+        "desktop": "Recommended: also protect your backup with a password — the "
+        "protected recovery key + password is what you store "
+        "long-term.",
+        "tip": "ncryptsec — NIP-49: a recovery key encrypted with a password",
+        "surface": "label",
+    },
+    # ---- Communities (groups) -------------------------------------------------
+    "add_group_placeholder": {
+        "technical": "Add group — naddr… or wss://relay group-id",
+        "desktop": "Add group — paste a group link or a server + group id",
+        "tip": "naddr… or wss://relay group-id",
+        "surface": "placeholder",
+    },
+    "invalid_relay_hint": {
+        "technical": "invalid relay hint: {relay}",
+        "desktop": "invalid server hint: {relay}",
+        "mobile": "invalid server hint: {relay}",
+        "surface": "tooltip",
+    },
+    "not_valid_group_input": {
+        "technical": "Not a valid naddr or relay + group id",
+        "desktop": "Not a valid group link or server + group id",
+        "surface": "toast",
+    },
+    "resolve_no_metadata": {
+        "technical": "relay returned no group metadata",
+        "desktop": "the sync server returned no group info",
+        "mobile": "the server returned no group info",
+        "surface": "status",
+    },
+    "resolve_deadline": {
+        "technical": "group metadata not found on relay",
+        "desktop": "group info not found on the sync server",
+        "mobile": "group info not found on the server",
+        "surface": "status",
+    },
+    "join_unconfirmed": {
+        "technical": "Join not confirmed by relay — try again",
+        "desktop": "Join not confirmed by the sync server — try again",
+        "mobile": "Join not confirmed by the server — try again",
+        "surface": "toast",
+    },
+    "leave_unconfirmed": {
+        "technical": "Leave not confirmed by relay — try again",
+        "desktop": "Leave not confirmed by the sync server — try again",
+        "mobile": "Leave not confirmed by the server — try again",
+        "surface": "toast",
+    },
+    "relay_refused_suffix": {
+        "technical": "relay refused",
+        "desktop": "the sync server refused",
+        "mobile": "the server refused",
+        "surface": "toast",  # embedded in f"Leave/Post rejected: ..."
+    },
+    "checking_relay": {
+        "technical": "Checking relay…",
+        "desktop": "Checking sync server…",
+        "mobile": "Checking server…",
+        "surface": "status",
+    },
+    "zapped_chip": {
+        "technical": "⚡ zapped",
+        "desktop": "⚡ supported",
+        "surface": "label",
+    },
+    # ---- Long-form articles ---------------------------------------------------
+    "zap_receipts_tip": {
+        "technical": "Zap receipts",
+        "desktop": "Support receipts (zaps)",
+        "surface": "tooltip",
+    },
+    "zap_article_tip": {
+        "technical": "Zap (1000 sats default)",
+        "desktop": "Support (zap — 1000 sats default)",
+        "surface": "tooltip",
+    },
+    "draft_fail_toast": {
+        "technical": "Could not publish draft (relays unreachable)",
+        "desktop": "Could not publish draft (sync servers unreachable)",
+        "mobile": "Could not publish draft (servers unreachable)",
+        "surface": "toast",
+    },
+    # ---- Settings window: Advanced group (the switch itself) ----------------
+    "vocab_apply_toast": {
+        "technical": "Vocabulary setting saved — applies on next launch",
+        "desktop": "Vocabulary setting saved — applies on next launch",
+        "surface": "toast",
+    },
+    "advanced_group_title": {
+        "technical": "Advanced",
+        "desktop": "Advanced",
+        "surface": "label",
+    },
+    "show_technical_names_row": {
+        "technical": "Show technical names",
+        "desktop": "Show technical names",
+        "tip": "relay · npub · nsec · ncryptsec · zap — the protocol's own words",
+        "surface": "label",
+    },
+}
+
+
+def text(key, **fmt):
+    """The mode-appropriate copy for a glossary key (with optional
+    {placeholder} formatting). Technical mode returns the exact current
+    string byte-for-byte."""
+    e = GLOSSARY[key]
+    if show_technical_names():
+        s = e["technical"]
+    else:
+        s = e.get(_FORM_FACTOR) or e["desktop"]
+    return s.format(**fmt) if fmt else s
+
+
+def tip(key):
+    """Tooltip text for friendly mode; None in technical mode so the
+    technical-mode widget tree stays byte-identical (no new tooltips)."""
+    if show_technical_names():
+        return None
+    return GLOSSARY[key].get("tip")
+
+
+def attach(widget, key):
+    """Attach the technical-name tooltip in friendly mode only. Widgets
+    without tooltip support degrade silently (mock test widgets)."""
+    t = tip(key)
+    if t is None:
+        return
+    try:
+        widget.set_tooltip_text(t)
+    except Exception:
+        pass

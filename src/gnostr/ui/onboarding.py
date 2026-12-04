@@ -12,7 +12,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, Pango
 
-from .. import nostr_utils
+from .. import nostr_utils, vocab
 from ..key_manager import KeyManager
 
 
@@ -142,17 +142,13 @@ class CreateAccountWindow(Adw.Window):
     # ---- page: wrap (optional NIP-49) ------------------------------------
     def _build_wrap(self):
         page = _page()
-        page.append(
-            Gtk.Label(
-                label=(
-                    "Recommended: also encrypt your backup with a password "
-                    "(ncryptsec). The encrypted blob is what you store "
-                    "long-term."
-                ),
-                wrap=True,
-                xalign=0,
-            )
+        _wrap_lbl = Gtk.Label(
+            label=vocab.text("onboarding_wrap_reco"),
+            wrap=True,
+            xalign=0,
         )
+        vocab.attach(_wrap_lbl, "onboarding_wrap_reco")
+        page.append(_wrap_lbl)
         self._pw1 = Adw.PasswordEntryRow(title="Backup password")
         self._pw2 = Adw.PasswordEntryRow(title="Repeat password")
         page.append(self._pw1)

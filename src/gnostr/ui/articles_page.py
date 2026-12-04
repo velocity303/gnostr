@@ -61,7 +61,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango
 
-from .. import longform, markup, nostr_utils
+from .. import longform, markup, nostr_utils, vocab
 from ..util import collapse as collapse_util
 
 AdwClamp = Adw.Clamp
@@ -527,7 +527,7 @@ class ArticleReaderPage(Gtk.Box):
             self.zap_chip.set_child(chip_box)
             self.zap_chip.add_css_class("flat")
             self.zap_chip.set_halign(Gtk.Align.START)
-            self.zap_chip.set_tooltip_text("Zap receipts")
+            self.zap_chip.set_tooltip_text(vocab.text("zap_receipts_tip"))
             self.zap_chip.connect("clicked", self._on_zap_receipts)
             zap_line.append(self.zap_chip)
         if not getattr(self, "_draft", False):
@@ -539,8 +539,7 @@ class ArticleReaderPage(Gtk.Box):
                         self.zap_btn = Gtk.Button(
                             icon_name="thunderbolt-symbolic",
                             css_classes=["flat"])
-                        self.zap_btn.set_tooltip_text(
-                            "Zap (1000 sats default)")
+                        self.zap_btn.set_tooltip_text(vocab.text("zap_article_tip"))
                         self.zap_btn.connect("clicked", self._on_zap_article)
                         zap_line.append(self.zap_btn)
             except Exception:
@@ -1135,7 +1134,7 @@ class DraftsPage(Gtk.Box):
             self._remove_row(entry.wrap_id, row)
             self._toast("Draft published — article sent")
         else:
-            self._toast("Could not publish draft (relays unreachable)")
+            self._toast(vocab.text("draft_fail_toast"))
 
     def _on_delete(self, _btn, entry, row):
         ok = self.client.delete_draft(entry.wrap_id)

@@ -5,6 +5,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
+from .. import vocab
+
 
 class Sidebar(Gtk.Box):
     """Sidebar (spec relays-and-settings-v1 §C, trimmed): navigation menu +
@@ -107,7 +109,9 @@ class Sidebar(Gtk.Box):
             self._net_icon_name("DISCONNECTED")
         )
         self.status_icon.add_css_class("warning")
-        self.status_icon.set_tooltip_text("Relays: disconnected")
+        self.status_icon.set_tooltip_text(
+            vocab.text("net_status", state="disconnected")
+        )
         self.status_row.append(self.status_icon)
         # Logout (tux Q3): a real button (not a bare icon), visually
         # separated from the informational status glyphs by the group
@@ -179,13 +183,11 @@ class Sidebar(Gtk.Box):
             if reason == "auth":
                 tip = "SOCKS proxy requires authentication (unsupported)"
             else:
-                tip = "Tor proxy not reachable — onion relays are inactive"
+                tip = vocab.text("tor_tip_down")
             self.tor_icon.set_tooltip_text(tip)
         else:  # DISABLED
             self.tor_icon.add_css_class("dim-label")
-            self.tor_icon.set_tooltip_text(
-                "Tor proxy is off — onion relays are inactive"
-            )
+            self.tor_icon.set_tooltip_text(vocab.text("tor_tip_off"))
 
     def append_relay_log(self, line):
         """No-op shim (spec §C): the Relay Activity log moved to the
@@ -229,7 +231,7 @@ class Sidebar(Gtk.Box):
         self.status_icon.remove_css_class("warning")
         self.status_icon.remove_css_class("error")
         self.status_icon.add_css_class(css)
-        self.status_icon.set_tooltip_text(f"Relays: {state.lower()}")
+        self.status_icon.set_tooltip_text(vocab.text("net_status", state=state.lower()))
 
     def update_dm_badge(self, count):
         """Show the unread-DM count on the Messages row; hidden at 0."""

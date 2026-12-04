@@ -1,0 +1,3664 @@
+{
+ "src/gnostr/appdata.py": [
+  {
+   "line": 299,
+   "s": "Publish one signed app-data event to the appdata target relay set.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 329,
+   "s": "Validate one relay event and merge it. Returns (accepted, reason).\n\n        Rejects: non-events, foreign authors (our sub is authors=[self]), any\n        kind != 30078, events missing the d tag (NIP-78), events whose id does\n        not recompute or whose BIP-340 sig does not verify (\"unsigned\"), and\n        payloads that do not decrypt to an object.\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 307,
+   "s": " inbox relay(s)",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/client.py": [
+  {
+   "line": 88,
+   "s": "Clamp a subscription id to the NIP-01 <64-char limit.\n\n    Deterministic and idempotent: an id that already fits is returned\n    unchanged (clamp(clamp(x)) == clamp(x), and client-level maps keyed by\n    the id see the same string the relay echoes back in EOSE/CLOSED). An\n    over-long id keeps its leading ``prefix_`` label \u2014 prefix matching such\n    as startswith(\"thread_\") keeps working \u2014 and replaces the body with a\n    sha256 slice of the whole id (56 hex chars for a 7-char prefix).\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 118,
+   "s": "True when a relay's CLOSED reason is an idle/timeout sweep (khatru and\n    semisol relays send 'closed: timeout') rather than a policy refusal.\n    Idle-closed LIVE subs are re-REQ'd with the same filter (the main feed's\n    fresh_* poll pattern); rate-limited/auth/payment refusals stay closed so\n    the client never feeds a banning relay (issue #26 rule).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 171,
+   "s": "plan_chunks before ws.send (spec \u00a7subscribe_guard). Uses the sentinel's\n    CACHED capability only \u2014 the hot REQ path must never block on a NIP-11 doc\n    fetch (groups.fetch_nip11 owns the single TTL cache; peek_nip11 reads it).\n    A REQ that fits the relay budget goes out byte-identical (R1); an\n    authors-heavy REQ goes out as chunk REQs in original authors order, each\n    chunk id registered for EOSE/CLOSE so a refusal or idle sweep is seen per\n    chunk. Returns the ids actually sent.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 400,
+   "s": "Reconnect with randomized exponential backoff (issue #26). Called\n        from the periodic check_connections sweep; returns without reconnecting\n        while the backoff window is still open, or while the relay is parked\n        idle (only explicit activity wakes a parked relay). Randomized jitter\n        (0.5x-1.5x) keeps many clients behind one NAT from reconnecting in\n        lockstep.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 415,
+   "s": "Explicit activity on a parked (idle-closed) relay: reconnect now,\n        backoff reset \u2014 the user asked for something from this relay.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 424,
+   "s": "Park the connection if no inbound traffic for IDLE_RELAY_TIMEOUT\n        (issue #26: idle relays hold sockets and count against per-IP\n        connection caps for nothing \u2014 Gossip's idle-disconnect pattern).\n        Relays with an open live sub are NOT parked: the user is streaming\n        from them (following feed / DM inbox) and parking would delay new\n        events. live_subs survive \u2014 the next subscribe or request wakes a\n        parked relay and replays them.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 533,
+   "s": "Explicitly CLOSE a subscription on this relay (group leave /\n        page detach). Removes it from replay state so a flap won't reopen it.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 557,
+   "s": "Relay sent CLOSED for sub_id. Policy refusals (rate-limit, auth,\n        payment) stay closed \u2014 re-REQ'ing into a banning relay is the issue\n        #26 ban spiral. Idle/timeout sweeps ('closed: timeout' on khatru /\n        semisol) on a LIVE sub are re-REQ'd with the same filter, bounded per\n        sub: without this a group timeline that the relay swept stayed dead\n        until page re-entry (FLX1: feed sometimes stopped loading).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 665,
+   "s": "Send EVENTs queued while this relay was down (DM-3 fallback path:\n        a fallback relay is connected mid-retry and its send is queued until\n        the socket opens).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 701,
+   "s": "relay-connected",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 712,
+   "s": "relay-list-updated",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 721,
+   "s": "relay-log-updated",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 757,
+   "s": "zap-received",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 1074,
+   "s": "Debounced kind-10002 re-publish (same pattern as today's relay\n        add/remove): a burst of UI mutations lands one event. Falls back to\n        an immediate publish when no main loop can arm the timer.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1140,
+   "s": "Sign + publish an unsigned event through the active backend.\n\n        Local backends sign inline (unchanged behaviour). A remote backend\n        (BunkerBackend) needs a relay round-trip plus a user approval prompt,\n        which can take seconds \u2014 so it runs on a worker thread and the UI\n        path returns immediately; the real confirmation still arrives via the\n        OK-ack publish-result signal. `after(signed)` runs post-publish side\n        effects (DB writes + signals) on both paths.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1316,
+   "s": "A.2.1 item 5: while REACHABLE, 3 consecutive proxy-refused/\n        unreachable connect failures on onion relays are proxy-died evidence\n        and re-trigger the probe. Anything else is ordinary relay noise.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1329,
+   "s": "Periodic sweep (main.py: every 300 s). Two jobs (issue #26):\n        - reconnect disconnected relays through NostrRelay.restart(), which\n          now applies randomized exponential backoff instead of hammering a\n          relay that just dropped us (the ban spiral in the issue findings);\n        - park relays with no traffic and no live subscription, so idle\n          sockets do not count against per-IP connection caps.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1464,
+   "s": "One-shot REQ for feed HISTORY older than the window tail.\n\n        Courtesy rules (infinite-scroll phase 2): at most ONE backfill in\n        flight per sub_id, and never two within BACKFILL_MIN_INTERVAL \u2014\n        a user flicking the scroll to the bottom must not turn into a REQ\n        storm (issue #26 ban spiral). Returns False when throttled or\n        nothing was sent; True when at least one relay got the REQ.\n        'backfill-done' fires once every connected relay EOSEs (or the\n        sweep times the batch out).\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1515,
+   "s": "Connected relays carrying `role`. When the entry model is absent\n        (legacy fakes / pre-migration state) every connected relay qualifies;\n        with entries present the routing is strict (acceptance criterion 2:\n        a write-only relay receives no REQs, a read-only relay no EVENTs).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1660,
+   "s": "Send an EVENT to one relay; a relay that isn't up yet (fallback\n        still connecting) gets the event queued for its socket-open flush.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1684,
+   "s": "Settle a publish as failed: one aggregated publish-result so the\n        UI shows a single clear toast naming the rejecting relay.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1710,
+   "s": "Append a relay-activity line to the bounded log and emit the\n        relay-log-updated signal so the UI can show it live.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1718,
+   "s": "NIP-01 OK ack: [\"OK\", event_id, accepted, message]. Resolves the\n        pending publish for this event_id (if tracked) and emits publish-result.\n\n        DM-3 resilient publish: the first OK accepted=true settles the publish\n        (dedupe \u2014 later acks from other relays are ignored). An OK accepted=false\n        logs the rejecting relay and retries the event on any candidate relay not\n        yet tried; publish-result fires only once every candidate has answered\n        (or the 30s sweep expires the entry).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1860,
+   "s": "Manual 'Sync Followers' push: re-publish the DB following list to all\n        relays (kind-3 is replaceable \u2014 relays swap the contact list wholesale),\n        tracked for OK acks so the Relay Activity pane confirms the sync landed.\n        Pairs with the startup pull (fetch_contacts \u2192 kind-3 \u2192 save_contacts)\n        that reconciles the DB from the relays' newest view.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1942,
+   "s": "ADVERTISED max_event_tags of the relays the sentinel gates as\n        writeable. The shims never fabricate a cap; a None in the list means\n        'this relay advertises nothing' and the planner applies\n        DEFAULT_MAX_EVENT_TAGS itself. A relay-routing or sentinel failure must\n        not block a republish, so it degrades to [None] (= default cap).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2069,
+   "s": "Queue a plain ingestion event for batched persistence\n        (gnostr-startup-2). Called from relay reader threads per event.\n\n        The batch lands in ONE executemany+commit either when it reaches\n        EVENT_BATCH_SIZE (flushed here, synchronously, on the calling\n        thread) or on the next main-loop idle hop \u2014 a single idle is\n        attached only when the buffer transitions empty -> non-empty, so a\n        lone straggler still lands within the flush window without\n        re-attaching a source per event. Dedup already happened via\n        seen_events; INSERT OR IGNORE covers relay echoes inside a batch.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2454,
+   "s": "Periodic kind-4 freshness poll (DM-UX). Opening any other feed\n        CLOSEs dm_sub \u2014 RelayConnection.subscribe closes the previous sub_id\n        when a different one opens \u2014 so without this a new DM only surfaces\n        on a manual refresh. One snapshot REQ per relay per DM_POLL_INTERVAL\n        (~1/min) is two orders of magnitude under relay REQ rate limits.\n        Idempotent: re-starting replaces the old timer.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2499,
+   "s": "Encrypt + publish a DM to `peer_pubkey`. Returns the signed rumor\n        dict (its id keys the UI's optimistic bubble) or None on failure.\n\n        Wire: NIP-44 v2 ciphertext riding the kind-4 rumor skeleton the client\n        already subscribes to (NIP-59 gift-wrap envelope is follow-up scope,\n        per issue #19). The rumor is persisted through the DM gateway as our\n        self-copy BEFORE publishing, so the sender's thread shows it even if\n        no relay ever echoes it back. OK-ack tracking uses the rumor id \u2014 the\n        publish-result signal resolves the optimistic bubble.\n\n        Relay targeting (spec 'Relay targeting' step 3): the rumor is published\n        ONLY to the recipient's kind-10050 DM relays, resolved asynchronously \u2014\n        Send never blocks the GTK main loop. If the peer has no 10050 the\n        publish is aborted and `dm-unreachable` is emitted (MainWindow toasts).\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2660,
+   "s": "P4: batch kind-10050 presence probe (spec Phase P).\n\n        Chunked <=50-author REQs ({\"kinds\":[10050],\"authors\":chunk,\n        \"limit\":len}) via request_once on every connected relay; settle on\n        EOSE-from-all-relays OR timeout (kind 10050 is replaceable \u2014 one\n        event per author per relay, so absence across all relays after EOSE\n        is the negative). callback(status_map) fires once with\n        {pubkey: [relays]} for PRESENT peers only; positives are fed into the\n        same dm_relay_cache (TTL 3600) so the first DM to a probed follower\n        skips the lookup. Absent peers are unknown, never cached \u2014 no\n        persisted capability cache (goes stale against peers editing 10050).\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2738,
+   "s": "Open the opt-in 30023 live section sub on read-role relays.\n        exclusive=False: this coexists with the main feed sub on the same\n        relay (the relay's single-sub slot exists only for the feed's\n        rotating queries \u2014 see NostrRelay.subscribe). Idempotent re-open\n        re-REQs the same sub_id with the new limit.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2750,
+   "s": "CLOSE the opt-in 30023 sub on every read relay that opened it\n        (house per-relay shape, see close_sub_on_relay).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2779,
+   "s": "CLOSE the opt-in 9041 sub on every read relay that opened it.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2786,
+   "s": "Arrival evidence: this relay hosts the 30023 (called from\n        _handle_event per relay, before dedup). getattr-guarded: house\n        fakes ast-bind this method without the store dict.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2982,
+   "s": "One-shot kind-1111 fetch for one article; callback(events,\n        meta) on the main context when all responding relays EOSE'd (or\n        after LONGFORM_FETCH_TIMEOUT_MS). `article` is an ArticleCard or a\n        raw 30023 event dict. meta = {\"fallback_used\": bool}.\n\n        Concurrent calls for the same article JOIN the in-flight fetch\n        instead of stacking REQs (relay courtesy). Persisted comments the\n        caller may already have live in db.get_article_comments(article.id,\n        article.address) \u2014 the UI merges by event id (house dedup).\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3076,
+   "s": "Hot path from _handle_event: capture 1111/31234 arrivals into\n        any in-flight fetch. Matching is fully client-side so a relay that\n        ignores tag filters (or answers the authors-fallback with the\n        author's OTHER comments) still lands the right rows \u2014 a comment is\n        kept only if it actually binds to the fetch's article (uppercase\n        root AND lowercase parent refs both count, NIP-26 case discipline),\n        a draft only if authored by self.\n\n        C3 relay attribution: a comment FOUND on relay X proves X carries\n        this article's comment traffic (seen_relays accumulates across the\n        primary and fallback phases; settle merges it into\n        _longform_article_relays).\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3211,
+   "s": "EOSE fan-in for P4 batch probes: a chunk settles once every relay\n        that was connected at REQ time has answered. Other sub_ids are not\n        tracked here and are ignored.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3315,
+   "s": "Publish an event ONLY to the relays in `urls` (NIP-17 targeting).\n        Returns the set of relay URLs the EVENT actually went out on.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3329,
+   "s": "Open a subscription on ONE specific relay (group relays are the\n        group's own hint URL \u2014 group REQs must never fan out to read-role\n        relays). Connects the relay on demand. Returns True if dispatched\n        (the relay object exists; the REQ itself queues until the socket is\n        up \u2014 see NostrRelay.subscribe/_enqueue).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3355,
+   "s": "Publish to exactly one relay (group 9021/9022/posts stay on the\n        group relay \u2014 never general relays). Registers the OK-ack like\n        publish(); `publish-result` resolves as usual, so the join state\n        machine can drive off OK callbacks.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3366,
+   "s": "Sign an unsigned event through the active backend (local inline,\n        bunker on a worker thread \u2014 same split as _dispatch_signed) and\n        publish it to ONE relay only. Group events must never fan out to\n        the write relays.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3420,
+   "s": "Compact role tag for a relay's activity-log lines (spec \u00a7A.6):\n        read\u2192r, write\u2192w, dm\u2192d, e.g. '[rw]'. Empty string when the entry model\n        is absent (legacy log lines stay byte-identical).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3438,
+   "s": "Publish/maintain our own kind-10050 DM-relay list (spec step 4).\n        Default content: 1-2 of the user's write relays. Called at login.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3580,
+   "s": "Trust-shield GSettings change (MainWindow holds the watch ref).\n        A provider/relay switch resets all session state and purges other\n        providers' cached ranks (spec \u00a75.2/\u00a77).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3596,
+   "s": "Feed-pipeline hook (spec \u00a73.1/\u00a73.3): 'normal' | 'collapse'.\n        Always 'normal' while the flag is off, unset, or the provider relay\n        proved unreachable this session (\u00a71.4). Side effect: a rendered\n        author with no fresh rank row joins the pending fetch set (\u00a72 \u2014\n        lazy, rendered authors only, never a bulk pull).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3663,
+   "s": "Fire one batch REQ (max 50 subjects) at the provider relay only\n        (\u00a74). Single flight: while a batch is open, pending just grows.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 996,
+   "s": "relay-list-updated",
+   "calls": [
+    "emit"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1010,
+   "s": "relay-list-updated",
+   "calls": [
+    "emit"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1021,
+   "s": "relay-list-updated",
+   "calls": [
+    "emit"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1039,
+   "s": "relay-list-updated",
+   "calls": [
+    "emit"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1055,
+   "s": "relay-list-updated",
+   "calls": [
+    "emit"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1715,
+   "s": "relay-log-updated",
+   "calls": [
+    "idle_add"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1908,
+   "s": "Relay list",
+   "calls": [
+    "_dispatch_signed"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3744,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3778,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1069,
+   "s": "relay-list-updated",
+   "calls": [
+    "emit"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1587,
+   "s": " relay(s)",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1698,
+   "s": "no relay acknowledged",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1798,
+   "s": "no relay acknowledged within 30s",
+   "calls": [
+    "idle_add"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2385,
+   "s": "relay-list-updated",
+   "calls": [
+    "idle_add"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2977,
+   "s": " relay(s)",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3322,
+   "s": " DM relay(s)",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3480,
+   "s": "relay-connected",
+   "calls": [
+    "emit"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3585,
+   "s": "trust-shield-relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3673,
+   "s": "trust-shield-relay",
+   "calls": [
+    "trust_get"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3692,
+   "s": "trust-shield: provider relay unreachable; shield off this session",
+   "calls": [
+    "_log_relay"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3750,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 588,
+   "s": "[GROUP] step=sub_close relay=",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 655,
+   "s": "] publish skipped: relay not connected",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1447,
+   "s": "zap-received",
+   "calls": [
+    "idle_add"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 1592,
+   "s": " write relay(s): ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1792,
+   "s": " NOT CONFIRMED (no relay ack in 30s)",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3344,
+   "s": "[GROUP] step=sub_open relay=",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3638,
+   "s": "trust-shield-relay",
+   "calls": [
+    "trust_get"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 600,
+   "s": "[relay] ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 612,
+   "s": "[GROUP] step=sub_reopen relay=",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1457,
+   "s": "\u274c zap receipt handling failed: ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 3837,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1269,
+   "s": " onion relay(s) skipped",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1455,
+   "s": "\ud83d\udeab zap receipt rejected: ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 3719,
+   "s": "trust-shield-relay",
+   "calls": [
+    "trust_get"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 3767,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 2323,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/database.py": [
+  {
+   "line": 219,
+   "s": "Persist a batch of events with ONE executemany + ONE commit\n        (gnostr-startup-2: the relay ingestion burst used to mean one\n        fsync per event while the main thread's feed read waited on the\n        same lock \u2014 the startup hang). INSERT OR IGNORE dedupes both relay\n        echoes inside a batch and rows already in the table. Atomic: a\n        mid-batch failure rolls the whole batch back rather than leaving a\n        partial transaction for the next commit to publish. Malformed rows\n        (missing keys) are skipped with a log line, same as save_event.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 325,
+   "s": "Persist a *verified* 9735 receipt (verify_9735 output dict).\n        INSERT OR IGNORE on both dedupe keys: event_id (relay echo of the\n        same event) and bolt11 (rule 6: one receipt per zap request).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay",
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/dialogs.py": [
+  {
+   "line": 16,
+   "s": "Settings (spec relays-and-settings-v1 \u00a7B): four pages\n    Account / Relays / Media / Network (tux Q4 pick). The Relays page shows\n    one AdwExpanderRow per relay entry in preference order \u2014 role switches\n    and per-relay details live inside the expander, the row subtitle carries\n    the role summary, and the suffixes are up/down/remove at >=44px\n    (tux Q1). Relay Activity is a collapsed group at the bottom of the page\n    with its own horizontal scroll region (tux Q2). The last-used page is\n    persisted via client.set_settings_page (AC6 / tux change 6).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 911,
+   "s": "Map any accepted login secret (hex | nsec | ncryptsec) to a hex key.\n\n    Raises ValueError for ncryptsec with wrong password / corruption so the\n    dialog can show it. This is the single decision point the GTK layer\n    calls; unit-tested without widgets (tests/test_onboarding_keys.py).\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "nsec",
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 980,
+   "s": "Produce an NIP-49 ncryptsec backup of the keyring-stored key (P1 #14).\n\n    Closes the loop for users who logged in before the wizard existed: the\n    at-rest libsecret key is wrapped with a user password and shown for\n    copying. The plaintext key is never written to disk here.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 1218,
+   "s": "Search for a user by pasting an npub/nprofile/nsec/hex/nostr: identifier.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub",
+    "nsec"
+   ]
+  },
+  {
+   "line": 1278,
+   "s": "NIP-46 'log in with a bunker' connect dialog (spec P2, issue #15).\n\n    Paste a bunker:// URI (or scan the QR with the signer app \u2014 the QR encodes\n    the SAME URI for signer apps that scan rather than paste). The handshake\n    runs on a worker thread so the UI never blocks on the relay round-trip;\n    on success the session is saved to libsecret and MainWindow switches to\n    the app view through the bunker backend.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 532,
+   "s": "State dot + this month's spend from the zap ledger (spec \u00a73.2).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 918,
+   "s": "ncryptsec",
+   "calls": [
+    "startswith"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 922,
+   "s": "nsec",
+   "calls": [
+    "startswith"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  },
+  {
+   "line": 69,
+   "s": "relay-list-updated",
+   "calls": [
+    "connect"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 70,
+   "s": "relay-log-updated",
+   "calls": [
+    "connect"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 491,
+   "s": "Monthly zap budget (sats)",
+   "calls": [
+    "set_title"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 160,
+   "s": "Add New Relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 175,
+   "s": "Relay Activity",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 185,
+   "s": "No relay activity yet",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 212,
+   "s": "No relay activity yet",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 271,
+   "s": "Off parks the relay: kept, never connected",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 602,
+   "s": "monthly-zap-budget-sats",
+   "calls": [
+    "wallet_set"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 843,
+   "s": "npub\u2026 or wss:// relay URL (manual entry)",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay",
+    "npub"
+   ]
+  },
+  {
+   "line": 944,
+   "s": "Password (ncryptsec only)",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 1243,
+   "s": "Paste an npub, nprofile, nsec, raw hex pubkey, or nostr: link",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub",
+    "nsec"
+   ]
+  },
+  {
+   "line": 1306,
+   "s": "Paste the bunker:// URI from your remote signer (Amber, nsec.app, \u2026)",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  },
+  {
+   "line": 884,
+   "s": "Requesting Relay List...",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/gateway/dm_gateway.py": [
+  {
+   "line": 1,
+   "s": "DM data gateway \u2014 abstract interface + SQLite-backed implementation.\n\nSlice 1 of 5 (DM spec: docs/specs/nip44-nip17-dms.md): the persistence layer\nonly. No relay I/O, no crypto, no UI. The crypto/service/network layers\n(DM-2/DM-3) build on top of this contract.\n\nFollows the existing Gateway/Repository pattern in gateway/gateway.py: an\nabstract contract first, then a concrete SQLite implementation mirroring the\n``Database`` class in src/gnostr/database.py (threaded lock, parameterized\nqueries, JSON tags, per-op error logging).\n\nTables (extend gnostr.db, never replace it):\n\n    dm_conversations (peer_pk TEXT PRIMARY KEY, last_event_id TEXT,\n        last_ts INTEGER, unread_count INTEGER DEFAULT 0)\n    dm_messages (id TEXT PRIMARY KEY, peer_pk TEXT, sender_pk TEXT,\n        content TEXT, rumor_ts INTEGER, inserted_at INTEGER, direction TEXT)\n\nThe schema is created idempotently on init (CREATE TABLE IF NOT EXISTS) so it\ncoexists with the events/profiles/following tables already in the DB.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/gateway/groups_gateway.py": [
+  {
+   "line": 1,
+   "s": "Groups data gateway \u2014 SQLite persistence for NIP-29 communities.\n\nSpec nipw-communities-v1 \u00a74 (schema fixed by the ABI). Extends gnostr.db\nidempotently, same pattern as SQLiteDMGateway: threaded lock, parameterized\nqueries, per-op error logging. No relay I/O, no crypto, no UI.\n\nTables:\n\n    groups (relay TEXT, group_id TEXT, name TEXT, picture TEXT, about TEXT,\n        banner TEXT, flags TEXT, supported_kinds TEXT, admins TEXT,\n        member_count INTEGER, fetched_at INTEGER,\n        PRIMARY KEY (relay, group_id))\n    group_events (id TEXT PRIMARY KEY, relay TEXT, group_id TEXT, kind INT,\n        pubkey TEXT, created_at INT, content TEXT, tags TEXT)\n    group_membership (relay TEXT, group_id TEXT, state TEXT, updated_at INT,\n        PRIMARY KEY (relay, group_id))\n\n`group_membership.state` is 'member' | 'pending' \u2014 the persisted half of the\njoin state machine (spec \u00a74: survives restart).\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 52,
+   "s": "Persistence for the group registry, cached group events, and\n    membership state. Safe for concurrent use (client threads + main).\n\n    NIPW-P3-FIX-4: every relay key is normalized on write AND read, and\n    legacy rows are migrated once at init_db, so a membership row is always\n    reachable regardless of how the relay string was entered.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 115,
+   "s": "NIPW-P3-FIX-4: one-time normalization of stored relay keys.\n        INSERT OR REPLACE folds rows that collide after normalization (the\n        groups row keeps the fresher fetched_at). Idempotent.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 380,
+   "s": "'member' | 'pending' | 'left' | None. NIPW-P3-FIX-4: relay key\n        normalized \u2014 a row written via one relay-string form is readable\n        from any other form of the same relay.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 238,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 73,
+   "s": "\n                CREATE TABLE IF NOT EXISTS groups (\n                    relay TEXT NOT NULL,\n                    group_id TEXT NOT NULL,\n                    name TEXT,\n                    picture TEXT,\n                    about TEXT,\n                    banner TEXT,\n                    flags TEXT,\n                    supported_kinds TEXT,\n                    admins TEXT,\n                    member_count INTEGER,\n                    fetched_at INTEGER,\n                    PRIMARY KEY (relay, group_id)\n                );\n                CREATE TABLE IF NOT EXISTS group_events (\n                    id TEXT PRIMARY KEY,\n                    relay TEXT,\n                    group_id TEXT,\n                    kind INTEGER,\n                    pubkey TEXT,\n                    created_at INTEGER,\n                    content TEXT,\n                    tags TEXT\n                );\n                CREATE INDEX IF NOT EXISTS idx_group_events_group\n                    ON group_events (relay, group_id, created_at);\n                CREATE TABLE IF NOT EXISTS group_membership (\n                    relay TEXT NOT NULL,\n                    group_id TEXT NOT NULL,\n                    state TEXT,\n                    updated_at INTEGER,\n                    PRIMARY KEY (relay, group_id)\n                );\n                ",
+   "calls": [
+    "executescript"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 320,
+   "s": "SELECT id, kind, pubkey, created_at, content, tags FROM group_events WHERE relay=? AND group_id=?",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 141,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 223,
+   "s": "SELECT relay, group_id, name, picture, about, banner, flags, supported_kinds, admins, member_count, fetched_at FROM groups ORDER BY name COLLATE NOCASE",
+   "calls": [
+    "execute"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 277,
+   "s": "DELETE FROM groups WHERE relay=? AND group_id=?",
+   "calls": [
+    "execute"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 281,
+   "s": "DELETE FROM group_membership WHERE relay=? AND group_id=?",
+   "calls": [
+    "execute"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 296,
+   "s": "INSERT OR REPLACE INTO group_events (id, relay, group_id, kind, pubkey, created_at, content, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+   "calls": [
+    "execute"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 353,
+   "s": "DELETE FROM group_events WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM groups g WHERE g.relay = group_events.relay AND g.group_id = group_events.group_id)",
+   "calls": [
+    "execute"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 371,
+   "s": "INSERT OR REPLACE INTO group_membership (relay, group_id, state, updated_at) VALUES (?, ?, ?, ?)",
+   "calls": [
+    "execute"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 163,
+   "s": " WHERE relay=? AND group_id=?",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 208,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 120,
+   "s": "SELECT relay, group_id FROM ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 129,
+   "s": " SET relay=? WHERE relay=? AND group_id=?",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 184,
+   "s": "SELECT 1 FROM groups WHERE relay=? AND group_id=?",
+   "calls": [
+    "execute"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 260,
+   "s": "SELECT relay, group_id, name, picture, about, banner, flags, supported_kinds, admins, member_count, fetched_at FROM groups WHERE relay=? AND group_id=?",
+   "calls": [
+    "execute"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 387,
+   "s": "SELECT state FROM group_membership WHERE relay=? AND group_id=?",
+   "calls": [
+    "execute"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 134,
+   "s": " WHERE relay=? AND group_id=?",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 152,
+   "s": " WHERE relay=? AND group_id=?",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 204,
+   "s": " WHERE relay=? AND group_id=?",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 145,
+   "s": " WHERE relay=? AND group_id=?",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/goals.py": [
+  {
+   "line": 1,
+   "s": "NIP-75 Zap Goals (kind 9041) \u2014 core parsing, section filter, progress tally.\n\nSpec: nipw2026-11-zap-goals-v1 (~/Briefcase/gnostr-scopes/\nnipw-2026-11-23-proposals.md \u00a7P3). Legacy kinds 1344/1345 are dead on\nmajors (probe 2026-11-26) \u2014 this module implements 9041 ONLY, no legacy UI.\n\nHouse split (mirrors longform.py / zaps/receipt.py): everything here is\nGTK-free and deterministically unit-testable; the UI page lives in\ngnostr/ui/goals_page.py and the payment plumbing stays in zaps/send.py\n(this module only produces the 9734 request via zaps.request.build_9734\nwith the goal's relays copied VERBATIM, order preserved).\n\nLive-data findings baked in (probe 2026-11-26, tools/probe_goals.py):\n  * 9041 support confirmed on nos.lol, relay.damus.io, relay.primal.net,\n    nostr.mutiny.lol, nostr.wine (and more); 12-relay survey in probe_out.json.\n  * ~11.5% of live goals are MALFORMED (missing the amount or relays tag)\n    -> parse_goal returns a GoalCard(malformed=True, closed=None): renders\n    degraded, never zappable, never raises. Live variants found: 3/26 with\n    NEITHER tag (bare 9041s) + 1/26 zap-stream amount as decimal sats\n    (\"0.28782390657220996\") instead of NIP-75 integer msat \u2014 a float amount\n    is malformed in v1 (contract requires int-msat; leniency is a\n    post-E2E decision, and it is exactly why the vendored nos.lol sample\n    fixture has 4 malformed goals, not 3).\n  * Receipts observed on goal relays for goal-targeted zaps: 61/61 are\n    kind 9735 with the goal id in the TOP-LEVEL e tag; the amount lives in\n    the nested 9734 (description tag JSON) 'amount' tag, in msat. NO kind\n    10000 receipts were ever observed live \u2014 the spec's \"10000\" wording is\n    superseded by the observed 9735 e-tag form (report \u00a73).\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay",
+    "zap"
+   ]
+  },
+  {
+   "line": 59,
+   "s": "True when GNOSTR_GOALS_TALLY=1|true|yes|on. Default OFF until the\n    live goal-zap E2E (goal -> zap -> observed receipt form) is run.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 76,
+   "s": "A parsed kind-9041 goal.\n\n    malformed: the amount OR the relays tag is missing (~12% live). A\n      malformed card carries closed=None (state unknowable \u2014 no closed_at\n      semantics apply), goal_relays=() and is never zappable.\n    closed: bool | None \u2014 well-formed goals: closed_at <= now -> True;\n      malformed -> None (unknown, per contract).\n    multi_beneficiary: a [\"zap\", ...] tag is present (NIP-57 App. G\n      beneficiary split required to zap it). gnostr's lnurl path\n      (zaps/send.py ZapFlow) is single-recipient \u2014 no zap-tag split \u2014 so\n      such goals render READ-ONLY (spec \u00a7Open questions answer, recorded).\n    goal_relays: exact string tuple from the [\"relays\", ...] tag, in tag\n      order, UN-normalized (live goals carry trailing slashes; the zap\n      relays copy preserves them verbatim).\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 207,
+   "s": "The zap request's relays tag: the goal's relays tag copied VERBATIM\n    \u2014 same strings, same order, no dedupe, no trailing-slash normalization\n    (spec \u00a7Zap-to-goal: \"the relays tag copied VERBATIM ... unit-assert\").",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 221,
+   "s": "NIP-57 9734 zap request targeting a goal (spec \u00a7Zap-to-goal):\n    recipient = the GOAL AUTHOR (spec \u00a7Recipient: zap the goal author's\n    lnurl \u2014 no goal-addressed lnurl exists in the wild), e tag = the goal's\n    event id (k tag names the zapped kind, 9041), relays copied VERBATIM\n    from the goal's relays tag. NIP-57: the 9734 is never itself published\n    \u2014 its relays tag is where the recipient's LNURL server publishes the\n    9735 receipt, which is exactly where goal progress is read. Payment\n    orchestration (LUD-18 -> pay) stays in zaps/send.py ZapFlow; its\n    relays_override carries the same verbatim copy so the request ZapFlow\n    sends to the callback matches this builder byte-for-byte.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 258,
+   "s": "REQ shape for a goal's zap receipts (OBSERVED 2026-11-26 form: the\n    receipts land on the goal's relays as kind 9735 with the goal id in the\n    top-level e tag). NOTE: the \"#e\" tag-filter form has not been live-\n    verified against relays \u2014 settling it is part of the deferred E2E.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 282,
+   "s": "Zap amount (msat) of a 9735 receipt. Observed form (probe 2026-11-26):\n    the nested 9734 sits in the 'description' tag as JSON and carries the\n    msat 'amount' tag; top-level 'amount' kept as a lenient fallback (never\n    seen live). None -> unparseable -> the tally skips it and reports.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 106,
+   "s": "Zap button gate: well-formed, open, single-beneficiary.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 248,
+   "s": "could not sign the goal zap request",
+   "calls": [
+    "ValueError"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 243,
+   "s": "Zap!",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 156,
+   "s": "zap",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/groups.py": [
+  {
+   "line": 1,
+   "s": "NIP-29 relay-based groups \u2014 GTK-free logic layer (spec nipw-communities-v1).\n\nPure parsing/validation/state-machine code for Communities: the kind-10009\ngroup registry, NIP-19 naddr decode, relay-signed 39000/39001 metadata with\nthe NIP-11 self-key signature gate, membership resolution (latest 9000/9001),\nthe preview-gated join state machine, and the REQ/event templates the UI and\nservice layers use. No GTK, no network I/O here (fetch_nip11 takes an injected\nopener so tests never touch the socket).\n\nHard rules from the spec (nipw-communities-v1 \u00a72/\u00a73):\n  * a 39000 whose signer != the relay's NIP-11 `self` pubkey is NEVER shown\n    (preview gate \u2014 no unverified metadata, no 9021 behind it);\n  * `private` groups hard-abort in v1 (no NIP-42 AUTH in gnostr yet);\n  * group traffic flows only on the group's own relay hint, never general\n    relays \u2014 enforced by callers using client.subscribe_on(url, ...).\n\nRelay-hint hygiene reuses trust_shield.normalize_relay_hint (trust-shield-v1\n\u00a71.2) \u2014 same validator, one source of truth.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 80,
+   "s": "One entry of the user's kind-10009 groups list. `valid` is False when\n    the relay hint failed hygiene \u2014 the row is shown greyed, never connected.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 107,
+   "s": "kind-10009 -> list[GroupRef]. Every [\"group\", id, relay?, name?] tag\n    becomes a ref (invalid relay hints keep the row, marked invalid). Empty\n    events (tags:[]) \u2014 common in the wild \u2014 parse to []. [\"r\", relay] tags are\n    informational and ignored for routing (spec \u00a71.3).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 142,
+   "s": "Decode an naddr1\u2026 code (NIP-19 TLV). Returns\n    {identifier, relay, pubkey, kind, invite} or None. A '?invite=<code>'\n    suffix is stripped before decode (spec \u00a72). The identifier (TLV type 0)\n    is SPECIAL/non-hex: raw bytes are the group id string verbatim.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 189,
+   "s": "Inverse of decode_naddr (TLV: 0=special, 1=relay, 2=pubkey, 3=kind BE4).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 201,
+   "s": "Fallback join input: '<wss://relay> <group-id>' (spec \u00a72). Returns\n    (relay, group_id) or None.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 221,
+   "s": "id recompute + schnorr sig check. A lying relay cannot forge a 39000\n    by copying pubkey fields: the sig must match the id, the id the content.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 266,
+   "s": "39000 -> GroupMeta, or None when the event must be dropped:\n    kind != 39000, id/sig invalid, signer != the relay's NIP-11 self pubkey\n    (the preview gate), or no d tag. `relay` is the URL the metadata belongs\n    to (the connection it arrived on); falls back to the event's own hint.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 306,
+   "s": "39001 -> list[(pubkey, role)] from p-tags (role verbatim \u2014 relay\n    vocabulary is arbitrary, e.g. 'king' on hzrd149; never gate UI on it).\n    Same relay-signature gate as 39000; returns None when dropped.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 364,
+   "s": "Latest 9000/9001 with a p-tag == self_pk decides (NIP-29 event\n    definitions: 9000 = Group Remove User, 9001 = Group Add User):\n    latest 9001 -> 'member', latest 9000 -> 'removed', nothing -> 'unknown'.\n    NOTE: spec \u00a72.4 lists this mapping inverted (9000->member); NIP-29 and\n    khatru's groups.hzrd149.com behavior (9021 join -> relay emits 9001)\n    are authoritative \u2014 flagged to miku in the PR.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 540,
+   "s": "GET the NIP-11 doc (Accept: application/nostr+json). `opener` is an\n    injected urllib opener (proxy_opener in production; None = direct).\n    Returns the parsed dict or None on any failure \u2014 callers treat None as\n    'relay could not be reached' (NOT 'does not support groups' \u2014 that verdict\n    needs a doc that lacks 29). Up to `attempts` tries with linear backoff;\n    successes are cached per relay for NIP11_TTL_S (failures never cached,\n    so Retry always hits the network).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 578,
+   "s": "NIP-11 'pubkey' field = relay master key (signer of 39000/39001).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 606,
+   "s": "Preview-gated join flow, pure transitions (I/O lives in the service).\n\n    idle -> resolving -> preview -> join_sent -> member | pending |\n    rejected | already_member. Any pre-join failure -> aborted with a reason.\n    The gate: on_join() only succeeds from 'preview' AND only when the\n    metadata passed on_metadata() was relay-verified and not private \u2014 so no\n    9021 ever leaves the device for unverified or private groups (v1 rule).\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 83,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 165,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 234,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 666,
+   "s": "meta: verified GroupMeta (already signer-gated by the caller) or\n        None when the relay returned nothing / verification failed.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 686,
+   "s": "Caller has signed + published the 9021 to the group relay ONLY.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 696,
+   "s": "OK ack for the 9021. NIP-29 quirks: 'duplicate:' -> already\n        member; any other false carries the relay's reason verbatim.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 722,
+   "s": "no confirmation from relay (timeout)",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 283,
+   "s": "relay",
+   "calls": [
+    "_tag_value"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 642,
+   "s": "could not reach relay (NIP-11 failed)",
+   "calls": [
+    "on_resolve_failed"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 644,
+   "s": "relay does not support groups",
+   "calls": [
+    "_abort"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 671,
+   "s": "group not found on relay",
+   "calls": [
+    "_abort"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 674,
+   "s": "private groups need relay login (NIP-42) \u2014 not supported yet",
+   "calls": [
+    "_abort"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 178,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/key_manager.py": [
+  {
+   "line": 23,
+   "s": "Saves the private key (nsec) securely to the keyring.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  }
+ ],
+ "src/gnostr/longform.py": [
+  {
+   "line": 1,
+   "s": "NIPW P1 long-form data layer (spec nipw2026-11-longform-v1) \u2014 kind-30023\narticles, kind-1111 comments, kind-31234 draft wraps.\n\nGTK-free, network-free parsing + REQ-filter builders + client-side matching.\nThe client wires these into opt-in section fetches (never the main kind-1\nfeed \u2014 agentic-flood posture); the follow-on UI card consumes ArticleCard /\nCommentInfo / DraftEntry rows.\n\nProbe audit 2026-11-23 (live `nak` REQ sweep, 4 relays: nos.lol,\nrelay.snort.social, nostr.wine, relay.primal.net \u2014 raw evidence stored with\nthe P1 card) answers the spec's three open questions and corrects two\nfilter choices the spec could not know before the audit:\n\n1. #K filter support: relays accept the literal key \"K\" in a REQ filter but\n   resolve it against the *kind slot* of K tags (khatru semantics); a\n   #K:[64-hex event id] returns 0 events on 4/4 relays. Live 1111 comments\n   carry K holding the parent KIND (\"30023\"), not the article id. Primary\n   comment REQ therefore uses #E:[article_id] + #A:[article_address] \u2014 both\n   live-verified 4/4 \u2014 instead of the spec's #K:[article_id].\n2. `authors` matches the event AUTHOR, not the comment target: 46/46\n   comments returned by authors=[pubkey...] were authored by the queried\n   pubkeys. The spec-literal fallback authors=[article author] therefore\n   recovers only the author's own replies; the fallback REQ carries that\n   filter AND a broad recent-1111 filter in the same REQ so the spec's\n   client-side K-tag matching can actually recover comments *targeting*\n   the article on a relay with broken tag filtering.\n3. Image policy: 100% of sampled live 30023 covers were https URLs (0\n   http/relative/other) \u2014 the https-only policy (drop cover otherwise)\n   cannot regress a real feed.\n4. Legacy 30024 drafts: 7 live on nos.lol (other users'), 0 on our own\n   test account; they are plaintext, unwrapped drafts. Own drafts in the\n   wild are 31234 wraps, so v1 reads only 31234 \u2014 30024 is defined for\n   documentation but not queried (spec's \"not worth reading\" leaning,\n   confirmed).\n\nNIP-22/NIP-26 case discipline (spec requirement): uppercase K/E/A/P are\nROOT pointers (the article), lowercase k/e/a/p are PARENT pointers (the\nimmediately preceding comment). Both are kept distinct in CommentInfo;\narticle matching considers every candidate binding value of both sets.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 282,
+   "s": "Unsigned kind-1111 template for a top-level comment on an article\n    (NIP-22). `article` is an ArticleCard or a raw 30023 event dict.\n\n    Tags: lowercase parent pointers (a top-level comment's parent IS the\n    article) + the uppercase root pointers E/A/K/P \u2014 the live-probed khatru\n    shape (2026-11-23: relays index #E/#A on those tags; #K matches the\n    parent KIND slot, never an event id). This makes the post round-trip\n    findable by comments_primary_filters + comment_matches.\n\n    House unsigned-template pattern (groups.build_join_event convention):\n    no id/sig \u2014 the downstream signer fills both, and\n    compute_event_id(template) == id(signed), so an optimistic UI row keyed\n    on the template id dedups against the relay echo. Returns None when the\n    pubkey or article is malformed (a comment must bind a real addressable\n    article \u2014 no address, no post).\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 545,
+   "s": "View-model: the C1 reader rendered in draft mode shows the draft's\n    own body, not a relay-stored article. The card is synthetic (id = wrap\n    id, d = draft_d) so the reader's existing renderer needs no special\n    casing for shape; main.py passes draft=True for the banner/composer\n    gating instead.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/main.py": [
+  {
+   "line": 895,
+   "s": "One bounded freshness REQ per startup (spec Phase B1).\n\n        The startup feed render is the local SQLite cache; when relays come\n        up this pull fills the gap between the newest cached post and now,\n        bounded by a 7 d floor so it is a gap-fill, not a re-sync. The 60 s\n        overlap below the newest cached post absorbs relay clock skew and\n        makes the FeedModel echo-back dedup load-bearing. Events land via\n        prepend_new and surface as the 'N new posts' pill while the hold\n        window is active (Phase B2b) \u2014 never an inline viewport jump.\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 923,
+   "s": "Opt-in Articles row gate (NIPW P1 C2).\n\n        Revealed only when the user follows at least one author that already\n        has a 30023 in the local DB \u2014 offline evidence only, never a new REQ\n        (relay economy; live 30023 arrivals reveal via\n        _reveal_articles_for_author). Librem5 sense: no empty-section noise.\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 962,
+   "s": "Opt-in Goals row gate (NIPW1123-P3).\n\n        Revealed only when the user follows at least one author that already\n        has a 9041 goal in the local DB \u2014 offline evidence only, never a new\n        REQ (relay economy; live 9041 arrivals reveal via\n        _reveal_goals_for_author). Mirrors _refresh_articles_row exactly.\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 57,
+   "s": "zap-received",
+   "calls": [
+    "connect"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 59,
+   "s": "relay-log-updated",
+   "calls": [
+    "connect"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1150,
+   "s": "nsec",
+   "calls": [
+    "startswith"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  },
+  {
+   "line": 441,
+   "s": "Follow Sync published \u2014 watch Relay Activity",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 1139,
+   "s": " onion relay(s) inactive until Tor connects",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/media_resolver.py": [
+  {
+   "line": 1,
+   "s": "Read-side Blossom resolver \u2014 NIPW-P1 'Unbreakable Media' (NIP-B7 / BUD-03).\n\nA media URL whose last path segment is a 64-hex sha256 is content-addressed:\neven when the original host dies, the exact blob can be re-fetched from the\nmedia author's own Blossom servers (kind-10063 list, NIP-B7) via\nBUD-03 ``GET <server>/<sha256>``. This module performs that recovery:\n\n  * ``content_hash(url)`` \u2014 pure detection: last path segment is 64-hex\n    (bare, or with a short file extension such as ``<sha>.png``).\n  * ``resolve(url, author_pk)`` / ``resolve_blob(url, author_pk)`` \u2014 fetch\n    the author's kind-10063 server list (relay REQ injected by main.py via\n    ``configure``), try each server in listed order, and return the\n    recovered URL only after the downloaded blob's sha256 matches the hash\n    embedded in the original URL. On mismatch or all-servers-fail the\n    caller keeps the original URL and the existing broken-media UX \u2014\n    wrong bytes are NEVER displayed.\n\nThreading contract: ``resolve``/``resolve_blob`` block (relay REQ wait +\nHTTP GET) and must run on a worker thread only \u2014 callers are\n``ImageLoader._worker_fetch`` and ``VideoPlayer._executor`` jobs, never\nthe GLib main loop. The per-author server cache is TTL'd (1 h) with\nin-flight dedup so a burst of dead media from one author costs a single\nrelay REQ.\n\nEgress reuses the shared media proxy path (``proxy_opener.proxy_opener``,\nVID-PROXY-MEDIA): with the SOCKS5/tor proxy on, Blossom fetches route\nthrough it exactly like every other media fetch.\n\nGSettings ``media-resilience`` (bool, default true) gates the whole\nfeature \u2014 read-side only, this module never publishes or writes events.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 61,
+   "s": "Inject the relay-REQ trigger: called as request_fn(pubkey) to ask\n    the client for the author's kind-10063 list. The answer arrives via\n    on_blossom_event (wired from the client's blossom-servers-updated\n    signal). Without configuration the resolver simply finds no servers\n    and every resolve() is a no-op fallback.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 164,
+   "s": "Blocking: author's Blossom servers (fresh cache hit, or one relay\n    REQ shared by all concurrent waiters). Returns [] on timeout \u2014 the\n    empty list is negative-cached so a burst of dead media from an author\n    without a 10063 costs one REQ, not one per image.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/nip06.py": [
+  {
+   "line": 1,
+   "s": "NIP-06 key derivation from a BIP-39 mnemonic (power-user option, issue #16).\n\nNIP-06 is flagged *unrecommended* by the NIP itself (\"prefer a single nsec\");\ngnostr exposes it only as an explicit power-user option and the UI copy must\ncarry that warning. Pure functions, no GTK \u2014 unit-testable without mocks\n(same contract as nip49.py / nip44.py).\n\nDerivation per current NIP-06 + SLIP-0044 (Nostr entry, coin 1237'):\n    m/44'/1237'/<account>'/0/0\nThe design spec's shorthand `m/1237h/0h/0h` refers to the same scheme; the\nofficial NIP-06 test vectors only validate against the full SLIP-0044 path,\nwhich is what this module implements (account defaults to 0).\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  }
+ ],
+ "src/gnostr/nip49.py": [
+  {
+   "line": 164,
+   "s": "Encrypt a hex private key with a password -> ncryptsec string.\n\n    log_n=16 matches the NIP test vectors (64 MiB scrypt, ~100 ms).\n    KEY_SECURITY_BYTE is 0x02 (client does not track) per NIP-49.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 185,
+   "s": "Decrypt an ncryptsec string -> hex private key.\n\n    Raises ValueError on wrong password, tamper, bad checksum, bad length,\n    or unsupported version. Never returns partial/garbage key material.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 181,
+   "s": "ncryptsec",
+   "calls": [
+    "bech32_encode"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 151,
+   "s": "invalid ncryptsec string",
+   "calls": [
+    "ValueError"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 159,
+   "s": "invalid ncryptsec checksum",
+   "calls": [
+    "ValueError"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 190,
+   "s": "ncryptsec",
+   "calls": [
+    "startswith"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 191,
+   "s": "not an ncryptsec string",
+   "calls": [
+    "ValueError"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 195,
+   "s": "invalid ncryptsec padding",
+   "calls": [
+    "ValueError"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 201,
+   "s": "invalid ncryptsec length",
+   "calls": [
+    "ValueError"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 156,
+   "s": "invalid ncryptsec string",
+   "calls": [
+    "ValueError"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  },
+  {
+   "line": 204,
+   "s": "unsupported ncryptsec version ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  }
+ ],
+ "src/gnostr/nip51.py": [
+  {
+   "line": 1,
+   "s": "NIPW1126-P1 NIP-51 pure planner (contract nipw1126-p1-list-guard-v1).\n\nPure planning: no network, no gating, no signing side effects on caller\ninput. It consumes only ALREADY-GATED values \u2014 the caller resolves relay caps\nthrough the two relay_sentinel shims (sentinel_max_event_tags / can_write)\nand hands this module the resulting list of advertised caps (or None entries).\n\nFrozen constants (final-v1, no re-deciding):\n  DEFAULT_MAX_EVENT_TAGS = 2000  (fallback when NO writeable relay advertises)\n  CAP_MARGIN = 8                  head_max = cap - 8 ('p' tags)\n  shard_max  = cap - 8 - 1        (30000 shards: 30000 'p', +1 reserved 'd')\n  d-tag      = \"gnostr-follows-{i}\"\n  pointer    = kind-10021, tags [\"a\", \"30000:<pubkey>:<d>\"]  (NOT 'k')\n  mono ts    = max(now, last_list_ts + 1)   (caller supplies via db seam)\n  mute priority p > word > t > e (deterministic truncation cut)\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 327,
+   "s": "Cap backstop for non-list kinds with a tagged relay: deterministic\n    prefix cut to max_event_tags. None cap -> untouched (relay advertised\n    nothing; the relay's own gate is the authority then).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/nostr_utils.py": [
+  {
+   "line": 11,
+   "s": "Convert hex public key to npub (bech32).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub"
+   ]
+  },
+  {
+   "line": 113,
+   "s": "Decode a NIP-19 npub into a 64-char hex pubkey. Returns None if invalid.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub"
+   ]
+  },
+  {
+   "line": 356,
+   "s": "Map a pasted Nostr identifier to a 64-char hex pubkey, or None.\n\n    Supports npub, nprofile, nsec (own key), raw 64-char hex, and a `nostr:`\n    URI prefix. nevent/naddr resolve to their author pubkey when present.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub",
+    "nsec"
+   ]
+  },
+  {
+   "line": 478,
+   "s": "Parse a NIP-01 relay OK message: ['OK', <event_id>, <true|false>, <msg>].\n    Returns (event_id, accepted:bool, message:str) or None if not an OK.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 135,
+   "s": "nsec",
+   "calls": [
+    "bech32_encode"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  },
+  {
+   "line": 370,
+   "s": "npub",
+   "calls": [
+    "startswith"
+   ],
+   "terms": [
+    "npub"
+   ]
+  },
+  {
+   "line": 375,
+   "s": "nsec",
+   "calls": [
+    "startswith"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  },
+  {
+   "line": 19,
+   "s": "npub",
+   "calls": [
+    "bech32_encode"
+   ],
+   "terms": [
+    "npub"
+   ]
+  },
+  {
+   "line": 101,
+   "s": "nsec",
+   "calls": [
+    "startswith"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  },
+  {
+   "line": 104,
+   "s": "nsec",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  },
+  {
+   "line": 117,
+   "s": "npub",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub"
+   ]
+  },
+  {
+   "line": 114,
+   "s": "npub",
+   "calls": [
+    "startswith"
+   ],
+   "terms": [
+    "npub"
+   ]
+  }
+ ],
+ "src/gnostr/profile_nips.py": [
+  {
+   "line": 77,
+   "s": "P2 NIP-05 discovery (spec Phase P): address -> pubkey.\n\n    `identifier` is `local-part@domain`. GETs\n    https://<domain>/.well-known/nostr.json?name=<local-part> and reads\n    names[<local-part>]. Returns (pubkey_hex, relay_hints) on confirmation \u2014\n    relay_hints is the optional relays[<local-part>] list (NIP-05 relay hints,\n    [] when absent) \u2014 or None on any failure.\n\n    NIP-05 normative rules enforced here: redirects are refused (the\n    no-redirect opener makes any 3xx an error \u2014 following one could move the\n    identity onto a host the address does not name); names values must be\n    64-char hex; the local-part charset (a-z0-9-_.) is validated client-side\n    before any request. Never raises; the UI calls this off the main thread\n    (same worker pattern as verify_nip05).\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/proxy_opener.py": [
+  {
+   "line": 2,
+   "s": "Shared SOCKS5 urllib opener (spec gnostr-tor-onion-support-v1 \u00a74 card 4).\n\nOne opt-in proxy config (the proxy-* GSettings keys in proxy_settings) routes\nevery gnostr urllib HTTP(S) path \u2014 LNURL/LUD-16 lookups, NIP-11 relay-info\ndocs, and renderer.ImageLoader media fetches \u2014 through the same SOCKS5\nendpoint the relay WS uses. With proxy-remote-dns (default true) the hostname\nis handed to the proxy verbatim (socks5h semantics), so `.onion` targets never\ntouch a local resolver.\n\nProxy disabled (the default) \u21d2 a plain opener: direct connections, unchanged\nbehaviour. Proxy enabled but python-socks missing \u21d2 RuntimeError: the flatpak\nmanifest ships the wheel (tor-v1-deps) and a silent direct fallback would\nleak the user IP \u2014 hard-fail is the spec rule (\u00a73), never rewrite the URL.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/proxy_settings.py": [
+  {
+   "line": 2,
+   "s": "SOCKS5 proxy GSettings access (spec gnostr-tor-onion-support-v1 \u00a74).\n\nOpt-in Tor transport: `proxy-enabled` defaults false; when true, relay WS,\nLNURL/NIP-11 lookups and media fetches route through the SOCKS5 endpoint\nbelow with remote DNS resolution (socks5h semantics) so `.onion` hostnames\nnever touch a local resolver. Consumers (tor-v1-ws / tor-v1-http cards)\nread via proxy_get(); the Settings dialog writes via proxy_set().\n\nSame hard-fallback contract as uploader.settings_get: a dev run or a\nmissing compiled schema must never break the app \u2014 every read returns the\nfallback, every write returns False so the UI can report \"could not\npersist\" instead of crashing.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/relay_entries.py": [
+  {
+   "line": 1,
+   "s": "Relay entry data model (spec docs/specs/relays-and-settings-v1.md section A).\n\nPure GTK-free helpers for the ``relay_entries`` config list: ordered\nper-relay entries ``{\"url\": str, \"roles\": [...], \"enabled\": bool}``. Roles are\n``read`` (REQ/feed queries), ``write`` (publishes) and ``dm`` (DM targeting);\nlist order is the user's preference order (display + fallback order);\n``enabled: false`` parks an entry (kept, never connects).\n\nNostrClient owns the live list; this module owns the shapes and rules so they\nare unit-testable without GObject/GTK (same contract as proxy_settings.py).\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 99,
+   "s": "NIP-65 kind-10002 r-tags from entry roles: plain [\"r\", url] when a\n    relay serves both read and write, [\"r\", url, \"read\"] / [\"r\", url,\n    \"write\"] otherwise. A `dm` role counts as write (DMs are published\n    there). Parked (enabled=false) entries are not advertised.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/relay_sentinel.py": [
+  {
+   "line": 1,
+   "s": "NIPW1126-P1 relay capability sentinel (spec nipw1126-p1-final-v1).\n\nPure module: no GTK, no side effects on the event flow. It reads a relay's\nNIP-11 doc through gnostr.groups.fetch_nip11 \u2014 THE one success-only TTL\ncache (groups.py), this module keeps no second cache \u2014 normalizes it into a\nRelayCapability record, tracks session observations (OK acks and CLOSED\nreasons) in a small overlay, and answers the client's gate/chunk questions\nBEFORE anything is sent.\n\nNetwork policy (contract code_contract.api_or_abi):\n- capability() is the only fetch entry point (opener injection; production\n  passes proxy_opener so NIP-11 obeys the SOCKS5 setting).\n- cached_capability() is network-free (groups cache + overlay only) and is\n  what every hot client seam calls.\n- The adapter shims sentinel_max_event_tags()/can_write() return the raw\n  advertised value or None. The DEFAULT_MAX_EVENT_TAGS fallback belongs to\n  the nip51 planner, never to the shim.\n\nGate order for write_allowed (frozen, final-v1):\n  1 payment_required  2 restricted_writes  3 observed auth_required_for\n  4 max_event_tags backstop  5 max_message_length  6 created_at bounds\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 65,
+   "s": "Canonical relay key: strip one trailing '/' (NIP-11 canonical_url\n    comparison uses the bare wss://host form).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 285,
+   "s": "Connection failure: reads via this relay are denied until a later\n    fetch reconnects it (read_allowed gate).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 308,
+   "s": "Fetch + normalize the relay's NIP-11 capability (groups' TTL cache\n    applies: a warm cache means no network even here). opener/opener_factory\n    is the injected-network seam; production default is proxy_opener (SOCKS5).\n    Fetch failure yields the default record (S6 provenance), never a guess.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 440,
+   "s": "Relay-level writability from gates 1-3 only (payment / restricted /\n    observed write auth). Event-level gates 4-6 belong to write_allowed.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 85,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 201,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 188,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/renderer.py": [
+  {
+   "line": 836,
+   "s": "npub",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub"
+   ]
+  },
+  {
+   "line": 433,
+   "s": "npub",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub"
+   ]
+  }
+ ],
+ "src/gnostr/service/feed_model.py": [
+  {
+   "line": 147,
+   "s": "True when a fresh relay event belongs at the NEW end (pill).\n\n        Events older than the window tail are backfill HISTORY, not\n        'new posts' \u2014 the two-tier backfill (phase 2) pages them in from\n        the DB instead of bumping the viewport with a pill.\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/service/feed_service.py": [
+  {
+   "line": 44,
+   "s": "CACHE MISS: Querying database/relay for global feed chunk. Potential rate-limit zone.",
+   "calls": [
+    "print"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/signer/__init__.py": [
+  {
+   "line": 1,
+   "s": "NIP-46 remote signing + SignerBackend layer (spec: docs/onboarding-key-management.md P2).\n\nThis package is the SOLE home of NIP-46 in gnostr. Nothing else may speak the\nremote-signing protocol. The layer it exposes:\n\n- `SignerBackend` \u2014 the signing interface every publish path goes through\n  (`sign_event`, `get_public_key`). UI code never touches a raw priv_key.\n- `LocalKeyBackend` \u2014 wraps today's local priv_key signing (keyring key).\n- `BunkerBackend` \u2014 NIP-46 client: `bunker://` connect, `sign_event` RPC over\n  NIP-44 v2 boxes, piggybacking on NostrClient's relay ownership (it never\n  opens WebSockets itself).\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/signer/backend.py": [
+  {
+   "line": 31,
+   "s": "Wraps today's priv_key signing (keyring-loaded nsec). Behaviour-identical\n    to the old direct `nostr_utils.sign_event(event, my_privkey)` calls.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  }
+ ],
+ "src/gnostr/signer/bunker.py": [
+  {
+   "line": 1,
+   "s": "NIP-46 bunker client (BunkerBackend).\n\nImplements the client side of NIP-46 remote signing:\n- parse `bunker://<remote-signer-pubkey>?relay=...&secret=...`\n- disposable client keypair (generated here, deleted on disconnect)\n- JSON-RPC requests as kind-24133 events, NIP-44 v2 encrypted to the\n  remote-signer pubkey (reuses gnostr.nip44 \u2014 no second crypto copy)\n- responses decrypted from kind-24133 events authored by the signer and\n  p-tagged to our client pubkey\n- per-sign-request approval callback + sliding-window rate guard\n- `get_public_key` is re-called after `connect` per current NIP-46\n\nTransport: this module NEVER opens a WebSocket. It publishes through the\ninjected NostrClient (`publish` / `request_once` / `add_relay`) and receives\nresponses via `handle_event`, which NostrClient._handle_event routes for\nkind 24133. That keeps client.py's sole-relay-ownership contract intact.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 41,
+   "s": "Parse `bunker://<signer-pubkey>?relay=<r>&relay=<r>&secret=<s>`.\n\n    Returns (signer_pubkey_hex, [relay_urls], secret_or_None).\n    Raises ValueError on a malformed URI (bad scheme, bad key, no relay).\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 56,
+   "s": "bunker URI has no relay= parameter",
+   "calls": [
+    "ValueError"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 54,
+   "s": "relay",
+   "calls": [
+    "get"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/trust_settings.py": [
+  {
+   "line": 25,
+   "s": "trust-shield-relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 33,
+   "s": "trust-shield-relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 128,
+   "s": "Validate a user-entered provider relay URL (\u00a77 save validation).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 119,
+   "s": "npub",
+   "calls": [
+    "startswith"
+   ],
+   "terms": [
+    "npub"
+   ]
+  }
+ ],
+ "src/gnostr/trust_shield.py": [
+  {
+   "line": 2,
+   "s": "trust-shield-v1 \u2014 WoT spam collapse protocol core (spec trust-shield-v1).\n\nPure protocol logic, NO GTK: rank-event validation (R1-R7), staleness,\npolicy decisions, relay-hint validation, kind-10040 discovery parsing and\nREQ construction. The client owns the fetch orchestration; the UI owns\nrendering. Golden acceptance floor: tests/test_trust_shield.py against\ntests/fixtures/trust_shield_test_vectors.json.\n\nEverything here is inert unless GSettings `trust-shield` is true (default\nfalse) \u2014 flag-off must be byte-for-byte the pre-feature behavior.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 128,
+   "s": "\u00a71.2: validate a kind-10040 relay hint. ws:// or wss:// scheme, a\n    parseable hostname containing a dot (rejects 'ws://tapestry/relay'),\n    one trailing '/' stripped. Returns the normalized URL or None (the\n    hint is then simply absent).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 149,
+   "s": "kind-10040 -> list of (provider_pk, relay_hint_or_None). Only the\n    exact tag '30382:rank' counts (\u00a71.2); other tags are ignored. The\n    optional third element is the answer-relay hint (validated).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 171,
+   "s": "Aggregate discovery entries into provider candidates (\u00a71.2 step 3).\n\n    `subject_entries`: {subject_pk: [(provider_pk, relay_or_None), ...]}.\n    Returns a list sorted by number of distinct subjects listing the\n    provider (desc, then provider pk for determinism), each:\n    {\"provider\", \"listed_by\": set, \"relay\": most-common-valid-hint|None}.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 196,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/ui/articles_page.py": [
+  {
+   "line": 2,
+   "s": "NIPW P1 long-form UI (spec nipw2026-11-longform-v1 \u00a7P1 UI scope).\n\nArticlesPage: the opt-in 30023 section. Opening it (sidebar row) is the\nopt-in; the live sub opens when the page maps and CLOSEs when it detaches\n(unmap) \u2014 30023 never enters the kind-1 feed models (agentic-flood\nposture, enforced in service/feed_pagination: the 'articles' source\naccepts kind 30023 only). Pagination rides the shared FeedModel with\nmake_source(\"articles\", ...); live arrivals are upserted in time order.\nCompact row = title + dim author/updated meta line + a \u26a1sats chip when\nverified 9735 zap receipts exist (C2 row spec \"zap count if available\").\nSidebar gating: the Articles row starts hidden and MainWindow reveals it\nonce the user follows at least one 30023 author (DB evidence / live\narrival). Cover images are https-only (longform.parse_article_event\nalready drops anything else \u2014 None means render skip). Edit-replacement\nis transparent: newest wins per (pubkey, d) \u2014 the list defers to\nlongform.dedupe_articles on reload and the _render_card rank guard on\nlive arrivals (same rule as db.get_event_by_a).\n\nArticleReaderPage: title/summary/markdown-as-plaintext (emphasis via\nmarkup.emphasis_to_pango, selectable), cover, author line. Comments thread\nunder the reader: DB rows render offline-first, client.fetch_article_comments\nmerges in by event id (dedupe), OLDEST-first (reply order, card C3). The\ncomposer row (Adw.EntryRow + Post, house composer idiom, brief \u00a72.2.8)\nrenders only for a signed-in window: posting\nbuilds the unsigned 1111 template (longform.build_comment_event: e/a/k\nparent + E/A/K/P root pointers) and hands it to\nclient.publish_article_comment \u2014 the signing happens there\n(signed-then-gated, group-composer pattern), which fans to the article's\nknown relays \u222a default write relays; the optimistic row keyed on the\ntemplate id dedups the relay echo by id. The noisy fallback set\n(meta fallback_used \u2014 relay-side tag filtering broken, spec Q1) shows each\ncomment's UPPERCASE root binding (NIP-26: A/K/P are root pointers) so the\nuser can see why a loosely-matched comment is there; the precise primary\nchain renders no caption. Every async step carries a watchdog + visible\nRetry (GroupDetailPage reliability house rule).\n\nDraftsPage (card C4): NIP-63 kind-31234 list (title, kind, updated, word\ncount) via client.fetch_drafts + per-row View / Publish / Delete actions.\nPublish rebuilds the unsigned 30023 template (longform.build_article_from_draft)\nand hands it to client.publish_draft_article; delete hands the wrap id to\nclient.delete_draft \u2014 the client signs once and fans to seen \u222a write relays,\nand supersede-after-accept removes the wrap (signed-then-gated boundary;\nthe UI never signs and has no editor widgets \u2014 resume-into-editor is a\nfollow-on for a later wave, kind-1234 checkpoints stay out).\n\n30024 legacy drafts (card C4 decision): now surfaced, labelled 'legacy'.\nThe REQ includes kind 30024 so relays that carry the user's own old\nplaintext drafts answer with them (parse-side parse_draft_event flags\nlegacy=True); the 2026-11-23 probe audit found 0 self-authored 30024 rows\non our accounts (7 on nos.lol belong to OTHER authors and stay out via the\nauthors=[self] filter), so in practice the list is 31234 wraps.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay",
+    "zap"
+   ]
+  },
+  {
+   "line": 113,
+   "s": "Verified 9735 zap total in whole sats for one event (0 = no chip).\n\n    NB: deliberately NOT named `_zap_sats` \u2014 the tier-1 AST-extract harness\n    (tests/test_longform_ui.py) compiles ArticlesPage methods into a flat\n    namespace, where a module helper with the same name as the calling\n    method resolves to the method itself and recurses forever. Module\n    helpers in this file (`_rank`, `_short_pk`, `_ago`) are distinct names\n    for the same reason.\n\n    db.zap_totals_for_events sums only VERIFIED split receipts, so an\n    unverified zap is indistinguishable from absent, and a DB blowup yields\n    no chip rather than a broken row or a blank hero. Reads only what the DB\n    already holds \u2014 never a network peek. Single home for the lookup so the\n    list-row meta tail and the reader hero chip cannot disagree (brief\n    \u00a71.4/\u00a72.1.2/\u00a72.2.4).\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 931,
+   "s": "Draft management list (card C4): read NIP-63 kind-31234 wraps (and\n    legacy kind-30024 drafts when relays carry them, labelled 'legacy').\n    Per-row View / Publish / Delete: the row hands an UNSIGNED 30023\n    template or the wrap id to the client \u2014 signing + relay fan stay\n    client-side (house signed-then-gated boundary, C3 precedent). No editor\n    widgets here; confirmation toasts use the window's ToastOverlay.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 285,
+   "s": "Row zap tail (C2 row spec: \"zap count if available\") \u2014 delegates\n        to the module helper the reader hero also uses.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 429,
+   "s": "Build the full reader tree for self.card. Split from __init__ so\n        the standalone harness can exercise the whole render path without\n        instantiating a mocked Gtk.Box base (same reason the DM views keep\n        their build step separate).\n\n        Hero composition (brief nipw2026-11-longform-theming-v1 \u00a72.2 \u2014 the\n        reader is the app's only DOCUMENT surface: unframed, stock classes\n        only, no new CSS): title-1 headline, optional draft banner, the house\n        byline with an actionable name (flat button -> ProfileView), the hero\n        zap line (verified-9735 chip + the gated zap action), the summary\n        lede, the full-column natural-aspect https cover, the markdown-lite\n        body behind the house 500-char collapse, then the comments thread.\n        Measure: clamp cap 600 (house measure \u2014 one column on a 360 px\n        Librem5, centred 600 px on desktop) with 24 px gaps between hero,\n        body and Comments. Nothing here changes behaviour: opt-in gating,\n        subscriptions, watchdog/Retry and composer gating are untouched.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 722,
+   "s": "Zap action: the SAME entry point the feed button uses\n        (zaps.ui.start_zap -> ZapFlow, 1000-sat default; the custom-amount\n        sheet is deferred per brief \u00a75). The event pointer carries THIS\n        article's id and kind 30023 so the 9734 request and the 9735 receipt\n        target the article, not a kind-1 post. start_zap owns every toast and\n        dialog in the flow (spec zaps-payments-v1 \u00a75) \u2014 this page adds none,\n        and signs nothing.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 798,
+   "s": "Post click / EntryRow apply (signed-then-gated like the group\n        composer, test_group_join_race conventions): build the unsigned 1111\n        template (longform.build_comment_event \u2014 e/a/k parent pointers +\n        E/A/K/P root pointers), hand it to client.publish_article_comment,\n        which signs once through the active backend and publishes to the\n        article's known relays \u222a default write relays. The page never signs.\n\n        compute_event_id(template) == id(signed) (id is signature-independent\n        over the canonical serialization), so the optimistic row we insert\n        under that id dedups against the relay echo on the next\n        fetch/refresh \u2014 no double render, no race, no phantom on failure\n        (we only insert after the client accepted the dispatch).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 530,
+   "s": "Zap receipts",
+   "calls": [
+    "set_tooltip_text"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 543,
+   "s": "Zap (1000 sats default)",
+   "calls": [
+    "set_tooltip_text"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/ui/derive_key.py": [
+  {
+   "line": 1,
+   "s": "NIP-06 seed-phrase derivation dialog \u2014 POWER-USER ONLY (issue #16, P3).\n\nNIP-06 itself is flagged `unrecommended` (\"prefer a single nsec\"): the\nwarning below is the NIP's own copy rule and must stay visible, not buried.\nDerives at m/44'/1237'/<account>'/0/0 (SLIP-0044 Nostr entry) and stores the\nresulting key in the keyring like any other login.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  },
+  {
+   "line": 19,
+   "s": "NIP-06 seed-phrase derivation is unrecommended for normal users \u2014 prefer a single nsec. Wallet-tree derivation confuses backup and recovery. Only continue if you know why you need it.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  }
+ ],
+ "src/gnostr/ui/dm_inbox_view.py": [
+  {
+   "line": 2,
+   "s": "DM inbox \u2014 the Messages page (spec: docs/specs/nip44-nip17-dms.md, UI\ncontract from @linux-desktop-researcher).\n\nLayout: AdwClamp -> GtkListBox of Adw.ActionRow (64px min-height, 40px\navatar, name + short npub subtitle, last-message preview, relative\ntimestamp, unread dot). Rows activate into DMThreadView via\nmain_window.show_dm_thread.\n\nData: the DM gateway only (client.dm_gateway.get_conversations /\ntotal_unread) \u2014 never crypto, never the UI thread doing decryption. Live\nrefresh rides the client's `dm-conversations-updated` signal (emitted after\nthe gateway persists a rumor), so the inbox updates when a DM arrives.\n\nSkeleton: 3 fixed 64px shimmer rows shown until the FIRST gateway query\nresult arrives \u2014 removed on that result, never on a timer (contract).\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub"
+   ]
+  }
+ ],
+ "src/gnostr/ui/dm_recipient_view.py": [
+  {
+   "line": 2,
+   "s": "New Message recipient picker (spec: docs/specs/\ndm-initiation-and-feed-freshness.md Phase A2).\n\nLayout: back row -> Gtk.SearchEntry (\"Search follows, or paste npub /\nhex\") -> ScrolledWindow -> AdwClamp(720/504) -> Gtk.ListBox (boxed-list,\nsingle-click activate). Rows are Adw.ActionRow (64px, 40px avatar,\nname + short npub) built from db.get_following_list(own pubkey); each\nrow kicks client.fetch_profile so names/avatars fill in live.\n\nFilter (view-local, no relay search \u2014 NIP-50 is out of scope):\ncase-insensitive substring on display name / npub. A pasted Nostr\nidentifier (hex / npub / nprofile / nevent-author) resolves via\nnostr_utils.resolve_profile_identifier and pins a synthetic first row\n\"Message <npub\u2026>\" -> show_dm_thread(pk). An nsec is NOT a recipient\n(DM-to-self is a no-op): the resolver maps it to our own pubkey and we\ndrop it. NIP-05 addresses resolve only when P2 (lookup_nip05) lands;\nuntil then the paste path is hex/npub only.\n\nEmpty follows: Adw.StatusPage prompting to follow people or paste an\nnpub. Row tap -> main_window.show_dm_thread(pk); the picker stays under\nthe thread in the NavigationView stack.\n\nA5 contract: no reachability gating here \u2014 the async kind-10050 lookup\ninside client.publish_dm is the single decision point; protocol logic\nstays out of widgets.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay",
+    "npub",
+    "nsec"
+   ]
+  },
+  {
+   "line": 109,
+   "s": "Identifier paste -> recipient pubkey, or None.\n\n        Decision table (spec A2): hex / npub / nprofile / nevent-author\n        resolve via resolve_profile_identifier; nsec resolves to OUR OWN\n        pubkey and is rejected (DM-to-self is a no-op); anything else \u2014\n        including a NIP-05 address \u2014 is None until P2 lands.\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub",
+    "nsec"
+   ]
+  },
+  {
+   "line": 64,
+   "s": "Search follows, or paste npub / hex",
+   "calls": [
+    "set_placeholder_text"
+   ],
+   "terms": [
+    "npub"
+   ]
+  },
+  {
+   "line": 168,
+   "s": "Follow some people, or paste an npub above to start a conversation.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub"
+   ]
+  }
+ ],
+ "src/gnostr/ui/dm_thread_view.py": [
+  {
+   "line": 2,
+   "s": "DM thread \u2014 chat-style conversation with one peer (spec:\ndocs/specs/nip44-nip17-dms.md, UI + composer contracts from\n@linux-desktop-researcher).\n\nLayout: AdwToolbarView. Top: AdwHeaderBar (peer name + short npub subtitle;\nback is the automatic Adw.NavigationView back button \u2014 exactly one back\ncontrol, and still a header button for the Phosh gesture-exclusion\ncontract). Content: vexpand GtkScrolledWindow -> GtkListBox of bubble rows\n(reverse=false, scroll-on-focus=false per contract). Bottom-bar: composer \u2014\nRichComposeBox (compact: grows to ~3 lines then scrolls; marker bar + media\nattach, editor scope phase 2) + suggested-action Send button (48x48 min). The\nbottom-bar survives the OSK on Phosh: keyboard-resize clamps the bubble\nScrolledWindow, never truncates the composer. No modal compose reuse.\n\nBehavior:\n- Bottom-anchored: auto-scroll to bottom on row insert, suppressed when the\n  user has scrolled up >1 viewport \u2014 an unread pill button appears instead.\n- Optimistic send: a 'sending' bubble at opacity 0.6 keyed by the rumor event\n  id; solid on publish-result ack, error-styled with an inline Retry button\n  on failure (no dialogs). Send is disabled (not hidden) while the entry is\n  blank \u2014 layout shift would break the OSK.\n- Decryption never happens here: rows come from the DM gateway (plaintext is\n  written back by DMService off-thread); live updates ride the client's\n  dm-conversations-updated / dm-decrypted signals.\n- Opening the thread zeroes the conversation's unread_count (mark_read) and\n  refreshes the sidebar badge.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub"
+   ]
+  }
+ ],
+ "src/gnostr/ui/feed_view.py": [
+  {
+   "line": 302,
+   "s": "Ask the relays for history older than the window tail.\n\n        The DB tier is exhausted; the relay tier pages in events that were\n        never seen (older than the live subscription, pruned cache).\n        Events land in the DB via the normal event-received path; the\n        'backfill-done' signal (all relays EOSE'd) re-triggers the page\n        load. One in flight per feed; the client throttles the REQ rate.\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/ui/goals_page.py": [
+  {
+   "line": 1,
+   "s": "GoalsPage \u2014 the opt-in NIP-75 goals section (kind 9041).\n\nCard G of nipw2026-11-zap-goals-v1. The sibling of ArticlesPage\n(articles_page.py) with the same opt-in posture: opening this row IS the\nopt-in \u2014 a dedicated 9041 live REQ opens on map, CLOSEs on unmap, and the\nkind-1 feed subs are never broadened (agentic-flood posture).\n\nRow states (spec \u00a7GoalCard + live-probe posture):\n  * well-formed open goal  -> summary, author, target sats, Zap button\n  * closed goal            -> 'closed' chip, no Zap button\n  * malformed goal (~12% live: missing amount/relays tags) -> 'goal\n    malformed' degraded chip, no Zap button, NEVER a crash \u2014 the parser\n    (goals.parse_goal) never raises on live junk.\n  * multi-beneficiary goal (a 'zap' tag; needs NIP-57 App. G split that\n    gnostr's single-recipient ZapFlow does not implement) -> read-only\n    chip, no Zap button. Recorded in the spec report.\n\nProgress tally: gated behind goals.tally_enabled() (GNOSTR_GOALS_TALLY)\nuntil the live goal-zap E2E settles the receipt query form \u2014 the tally\nitself (goals.tally_goal_progress, closed_at cutoff) is unit-tested\nunconditionally and reads the 9735 receipts already persisted by the\nzap-ingest path (subscribe_zaps' #z filter covers receipts whose zap tag\nnames a followed author \u2014 the goal author IS followed here).\n\nZap-to-goal: the reader-page pattern (start_zap -> ZapFlow) with the\ngoal's relays tag copied VERBATIM via start_zap(goal_relays=...) \u2014 the\n9734 request and its publish fan-out both use that list (zaps/send.py\nrelays_override).\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 359,
+   "s": "Zap-to-goal (spec \u00a7Zap-to-goal): the SAME entry point the feed /\n        article reader use (zaps.ui.start_zap -> ZapFlow). The event pointer\n        carries this goal's id and kind 9041; goal_relays carries the\n        goal's relays tag VERBATIM \u2014 ZapFlow builds the 9734 (never itself\n        published) with it as the relays tag, so the recipient publishes the\n        9735 receipt on the goal's own relays. start_zap owns every toast\n        and dialog (recipient-has-no-lnurl included); this page signs\n        nothing.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 333,
+   "s": "Zap",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/ui/groups_page.py": [
+  {
+   "line": 2,
+   "s": "NIP-29 Communities UI (spec nipw-communities-v1 \u00a75).\n\nGroupsPage: the kind-10009 registry list (cached rows from the gateway,\nrefreshed by a snapshot REQ of the user's 10009) plus an add-group entry\naccepting an naddr or \"wss://relay group-id\".\n\nGroupDetailPage: preview-gated join flow. NIP-11 fetch -> relay-signed\n39000/39001 (verified against the NIP-11 self key BEFORE anything renders)\n-> preview card -> Join (9021) -> OK-ack -> membership probe. Private groups\nhard-abort (v1 has no NIP-42). Activity REQ (kinds 1/6/7/9/11/1111/9734,\n#h tag) runs ONLY on the group relay. Posting is P3-IMPL-B scope; this page\ndisplays activity newest-first under a \"Recent activity\" header.\n\nMobile-first: single column, AdwClamp, pushed onto the shared\nAdw.NavigationView like every other page (back contract on Phosh).\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 38,
+   "s": "Structured one-line diagnostic (device-log contract):\n    [GROUP] step=<name> relay=<url> result=ok|fail [ms=<n>]\n    so a stall on FLX1 pinpoints the exact step without a debugger.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 523,
+   "s": "EOSE with no 39000 is 'empty but fine' from the relay's side, not\n        a dead sub: settle it ONCE. Cached render \u2192 background refresh simply\n        found nothing (no failure shown, never any re-REQ \u2014 snapshot subs are\n        excluded from the CLOSED sweep in handle_sub_closed). No cache \u2192 one\n        explicit retryable failure behind the Retry button.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 719,
+   "s": "First-event arrival for a sub: log step=ok with latency once. The\n        ms figure is REQ-open -> first event, the number that distinguishes\n        'relay is slow' from 'relay is dead' in device logs.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 828,
+   "s": "Post to the group (NIPW-P3-IMPL-B): kind 1 + h tag + best-effort\n        previous tags, group relay ONLY (spec \u00a73 routing contract).\n\n        No optimistic append: the page's live gtl sub hears the relay's echo\n        on the same connection and _append_activity dedupes by id \u2014 what\n        renders is the post the relay actually accepted, not the one we\n        assumed it would.\n        ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 42,
+   "s": " relay=",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 97,
+   "s": "Add group \u2014 naddr\u2026 or wss://relay group-id",
+   "calls": [
+    "set_placeholder_text"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 535,
+   "s": "relay returned no group metadata",
+   "calls": [
+    "on_resolve_failed"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 372,
+   "s": "relay-connected",
+   "calls": [
+    "connect"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 577,
+   "s": "group metadata not found on relay",
+   "calls": [
+    "on_resolve_failed"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 756,
+   "s": "Join not confirmed by relay \u2014 try again",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 823,
+   "s": "Leave not confirmed by relay \u2014 try again",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 977,
+   "s": "Checking relay\u2026",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 140,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 195,
+   "s": "invalid relay hint: ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 215,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 216,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 222,
+   "s": "Not a valid naddr or relay + group id",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 936,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 139,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 885,
+   "s": "relay refused",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 897,
+   "s": "relay refused",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/ui/onboarding.py": [
+  {
+   "line": 1,
+   "s": "Create-account wizard (Gitea #14 / docs/onboarding-key-management.md P1).\n\nFlow: intro (generate) -> gate (un-skippable nsec type-back confirm) ->\nwrap (optional NIP-49 password encryption of the backup) -> done (commit to\nlibsecret + login + bootstrap profile). Closing before 'done' discards the\nkey \u2014 nothing is persisted until the gate is passed and the wrap choice made.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  },
+  {
+   "line": 20,
+   "s": "The gate rule: the user must reproduce the nsec exactly (modulo\n    surrounding whitespace) before the wizard advances.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "nsec"
+   ]
+  },
+  {
+   "line": 148,
+   "s": "Recommended: also encrypt your backup with a password (ncryptsec). The encrypted blob is what you store long-term.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "ncryptsec"
+   ]
+  }
+ ],
+ "src/gnostr/ui/post_widget.py": [
+  {
+   "line": 647,
+   "s": "trust-shield-v1 \u00a73.1: collapsed card for a low-rank author.\n\n    Identity stays visible (avatar + name \u2014 no shadow-banning), content is\n    replaced by the first line only, a 'Low rank' pill explains why, and\n    'Show post' reveals instantly (content is already hydrated). Deliberately\n    NOT a PostWidget: no gestures, no footer, no media \u2014 the point is a\n    visually quieter card. Registers in main_window.event_widgets like\n    PostWidget so feed bookkeeping (dedupe, eviction, time-sorted insert)\n    treats both uniformly; the metrics/zap handlers skip it via hasattr.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 484,
+   "s": "Show/refresh the zap-total chip (bolt + \u03a3 sats of verified\n        receipts). sats<=0 removes the chip \u2014 no 'maybe zap' state.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 513,
+   "s": "Tap the zap chip -> list of zappers + amounts (spec \u00a71.4 v1).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 474,
+   "s": "[scroll-gate] swallowed zap activation",
+   "calls": [
+    "print"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/ui/profile_view.py": [
+  {
+   "line": 376,
+   "s": "Profile zap (no e/k tags \u2014 recipient-only 9734, spec \u00a71.3).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 127,
+   "s": "Copy npub",
+   "calls": [
+    "set_tooltip_text"
+   ],
+   "terms": [
+    "npub"
+   ]
+  },
+  {
+   "line": 372,
+   "s": "Copied npub",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "npub"
+   ]
+  },
+  {
+   "line": 232,
+   "s": "Zap",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/ui/sidebar.py": [
+  {
+   "line": 10,
+   "s": "Sidebar (spec relays-and-settings-v1 \u00a7C, trimmed): navigation menu +\n    signer row + a compact footer status row of three same-size symbolic\n    icons [tor] [network] [logout], horizontally centered (spec update\n    8def2ab: the FLX1 rounded bottom bezel clips a left-aligned cluster).\n\n    The Relay Activity expander, key-health label, Back Up Key button and\n    Logout text button were REMOVED here: relay activity and key backup now\n    live in Settings (RELSET-3), key-health warnings ride an AdwBanner on\n    the main window (tux Q5), and logout is the footer icon + an\n    Adw.AlertDialog confirmation (tux Q3).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 191,
+   "s": "No-op shim (spec \u00a7C): the Relay Activity log moved to the\n        Settings \u2192 Relays page (RELSET-3), which subscribes to\n        `relay-log-updated` directly. main.py keeps routing the signal here\n        so the sidebar class API stays stable for existing callers/tests.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/util/connection_state.py": [
+  {
+   "line": 12,
+   "s": "\n    Represents the canonical connection status of a single endpoint (e.g., one relay).\n    This structured object replaces simple string status reports and is designed\n    to be consumed directly by UI/View services for rendering colored buttons.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/util/tor_state.py": [
+  {
+   "line": 81,
+   "s": "Skip gate (spec A.2.2): an onion relay is inert iff it is an onion\n    host and the proxy is not (enabled AND REACHABLE). Inert relays are never\n    instantiated as NostrRelay \u2014 no connection attempts, no retry storms, no\n    error spam, and they never touch the aggregate status-changed.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/wallet/backend.py": [
+  {
+   "line": 1,
+   "s": "WalletBackend ABC (spec zaps-payments-v1 \u00a72.4) + error taxonomy (\u00a72.2).\n\nDTOs mirror NIP-47 JSON exactly so v2 direct-LND/CLN adapters are drop-in:\ncall sites (zap flow, wallet panel) never branch on backend type. v1 ships\nNWCBackend only.\n\nError codes are UX, not retry fuel (spec \u00a72.2): each wire error code maps to\na distinct exception class so the UI can show the right copy and never\nauto-retry a spend.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 41,
+   "s": "Wallet-service hard cap hit (or the app soft cap blocked the zap).\n    UI copy: 'monthly zap budget reached' \u2014 terminal, never a retry.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/wallet/budget.py": [
+  {
+   "line": 1,
+   "s": "Zap budget ledger + soft cap (spec zaps-payments-v1 \u00a72.5).\n\nTwo enforcement layers: the wallet service hard cap (minted with the\nconnection; QUOTA_EXCEEDED is its signal) and this client soft cap from\nGSettings `monthly-zap-budget-sats` (default 100000). The app tracks\n\u03a3 spent per calendar month from settled pay_invoice results persisted in\nthe append-only zap_ledger table and blocks the confirmation dialog when\nthe next zap would exceed the cap.\n\nbolt11 amount parsing is minimal (bech32 amount prefix only) \u2014 enough for\nthe budget gate; full invoice decoding is the wallet service's job.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 20,
+   "s": "monthly-zap-budget-sats",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 24,
+   "s": "monthly-zap-budget-sats",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 103,
+   "s": "monthly-zap-budget-sats",
+   "calls": [
+    "wallet_get"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 123,
+   "s": "monthly zap budget reached (",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/wallet/nip04.py": [
+  {
+   "line": 1,
+   "s": "NIP-04 legacy encrypted DMs (AES-256-CBC) \u2014 pure stdlib.\n\nUsed only as the NWC legacy fallback: when the wallet's kind-13194 info\nevent lacks nip44_v2 (spec zaps-payments-v1 \u00a72.2). Zero new pip deps\n(btc-backend-v1 \u00a72): `cryptography` is not a project dependency, so AES is\nimplemented here from FIPS-197. NIP-44 (nip44.py) remains the preferred\nencryption everywhere else.\n\nKey derivation follows NIP-04: AES key = sha256(ECDH x-coordinate). decrypt\nadditionally accepts the raw-x-key variant emitted by some older generators\n(our zap test vectors use it) \u2014 tried only after the standard key fails, so\ninterop with spec-conformant wallets is unchanged.\n\nPayload format: \"<base64(ct)>?iv=<base64(iv)>\". decrypt also tolerates the\nall-hex variant (\"<hex(ct)>?iv=<hex(iv)>\") seen in legacy fixtures.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/wallet/nwc.py": [
+  {
+   "line": 1,
+   "s": "NWCBackend \u2014 NIP-47 Nostr Wallet Connect client (spec zaps-payments-v1 \u00a72).\n\nSeparate websocket connection to the URI's relay (NIP-47 mandates requests/\nresponses flow there \u2014 NOT the social relay pool). Requests are kind 23194\nsigned by the connection secret (never the main nsec, \u00a73.1), responses are\nkind 23195 matched by `e` tag, 30 s timeout -> WALLET_TIMEOUT.\n\nEncryption: NIP-44 v2 preferred; NIP-04 legacy only when the wallet's\nkind-13194 info event lacks nip44_v2 (or no info event at all).\n\nThe websocket transport is injectable (`transport_factory`) so tests run a\nfake wallet service without touching the network; the default transport\nreuses the same websocket-client + SOCKS-proxy stack as client.py.\n\nAll public methods are blocking and MUST be called off the main thread\n(executor pattern from renderer.py VideoPlayer); `call_async` wraps that.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay",
+    "nsec"
+   ]
+  },
+  {
+   "line": 58,
+   "s": "Default transport: websocket-client WebSocketApp on a daemon thread,\n    same shape as client.py RelayConnection (incl. SOCKS proxy kwargs so an\n    .onion NWC relay works over the opt-in tor proxy).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 142,
+   "s": "Open the NWC relay connection and block until it is live.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 121,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 151,
+   "s": "NWC relay connect timed out",
+   "calls": [
+    "WalletError"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/wallet/nwc_uri.py": [
+  {
+   "line": 1,
+   "s": "NWC connection-string parsing/validation (spec zaps-payments-v1 \u00a72.1).\n\n`nostr+walletconnect://<wallet-pubkey-hex>?relay=<wss-url>&secret=<hex32>[&lud16=...]`\n\nThe URI is a SPENDING credential (\u00a73.2): parsing is strict \u2014 a missing or\nmalformed component is a hard error, never a silent default. Unknown params\nare tolerated (forward-compat) except `secret`/`relay` duplicates, which\nare rejected as ambiguous.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 23,
+   "s": "-> dict(wallet_pubkey, relay, secret, lud16|None).\n\n    Raises NWCUriError on anything that would make the connection unsafe or\n    ambiguous: wrong scheme, missing/duplicate relay or secret, non-hex keys,\n    non-wss relay (wss only: the NWC relay carries a spending credential).\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 48,
+   "s": "relay",
+   "calls": [
+    "pop"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 79,
+   "s": "relay",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 50,
+   "s": "missing relay param",
+   "calls": [
+    "NWCUriError"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 52,
+   "s": "duplicate relay param",
+   "calls": [
+    "NWCUriError"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 58,
+   "s": "relay must be a wss:// URL",
+   "calls": [
+    "NWCUriError"
+   ],
+   "terms": [
+    "relay"
+   ]
+  }
+ ],
+ "src/gnostr/zaps/__init__.py": [
+  {
+   "line": 1,
+   "s": "Zap send protocol layer (spec zaps-payments-v1 \u00a71.1-1.3, \u00a73.4).\n\nPure-protocol modules (no GTK): target resolution + LNURL-pay gate (lnurl),\nkind-9734 request builder + callback client (request), and the ZapFlow\norchestration (send). The GTK surfaces live in gnostr.zaps.ui.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/zaps/bolt11.py": [
+  {
+   "line": 1,
+   "s": "Minimal BOLT-11 amount + header decoder (spec zaps-payments-v1 \u00a74).\n\nStdlib-only (no new pip deps). Two jobs, both exact-integer:\n\n* decode the hrp amount (digits + multiplier table m/u/n/p) into msat \u2014\n  float math is never used, so the `p` (pico-BTC) multiplier can't drift;\n* read the network prefix, timestamp, payment_hash (t field) and short\n  description so callers can sanity-check an invoice.\n\nSignature verification is deliberately NOT implemented: a 9735 receipt's\namount is bound to the zap request by \u00a71.4 rule 3 and attested by the\nLNURL server's signature over the whole receipt \u2014 a forger can't produce\nthat pairing. Decoding is all the client needs to render sats.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/zaps/lnurl.py": [
+  {
+   "line": 26,
+   "s": "Base for zap-send failures; message is user-facing copy.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 30,
+   "s": "No LNURL target, or the endpoint fails the \u00a71.2 zap gate.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 81,
+   "s": "Resolve a kind-0 profile (JSON string or dict) to a bech32 LNURL.\n\n    Returns the lnurl string, or None when the profile is not zapable (\u00a71.1\n    step 4 \u2014 the UI hides the zap button).\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 158,
+   "s": "Fetch + gate the LUD-06 payRequest metadata (\u00a71.2).\n\n    v1 requires allowsNostr==true AND a 32-byte-hex nostrPubkey \u2014 without\n    both, no zap receipt can be guaranteed. A mandatory payerData field\n    aborts: v1 sends no payer data, and silently leaking name/pubkey is\n    worse than refusing. Returns the fields the flow needs, cached ~1h.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/zaps/receipt.py": [
+  {
+   "line": 1,
+   "s": "Zap receipt (kind 9735) verification + feed aggregates.\n\nSpec zaps-payments-v1 \u00a71.4: a 9735 is only rendered as a real zap after\nall seven rules pass. This module is the whole client-side gate; the\nevent-level id/sig check (rule 7) reuses the NIP-01 verifier from\nrequest.py, and the bolt11 amount (rule 3) uses the local decoder.\n\nPublic surface:\n  verify_9735(receipt, lnurlp_nostr_pubkey=None) -> dict   (raises ZapReceiptError)\n  receipt_dedupe_key(receipt) -> str                        (rule 6 key)\n  aggregate_totals(verified) -> {\"by_event\": {...}, \"by_profile\": {...}}\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 127,
+   "s": "\u00a71.4 gate + persistence in one call (client's 9735 branch entry).\n\n    metadata_lookup(pubkey) -> LNURL server nostrPubkey (hex) or None;\n    when a lookup is provided and comes up empty the receipt is REJECTED \u2014\n    rule 1 is mandatory and an unverified zap must be indistinguishable\n    from an absent one. Returns (info, None) on success, (None, reason)\n    on rejection; never raises for bad input.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 70,
+   "s": "rule 2: description is not a 9734 zap request",
+   "calls": [
+    "ZapReceiptError"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 72,
+   "s": "rule 2: zap request id/sig invalid",
+   "calls": [
+    "ZapReceiptError"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/zaps/request.py": [
+  {
+   "line": 1,
+   "s": "Kind-9734 zap request builder + LNURL callback client (spec \u00a71.3).\n\nThe 9734 is signed with the sender's MAIN key \u2014 the one payment-adjacent\noperation that uses it (\u00a73.1): it signs an attestation, not a payment, and\nis NEVER published to relays. Payment authority stays with the NWC secret.\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 121,
+   "s": "Zap!",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 125,
+   "s": "Assemble (and optionally sign) the kind-9734 zap request per \u00a71.3.\n\n    Tag order is normative: relays, amount, lnurl, p, then e/k for note-zaps.\n    `relays` = the user's configured WRITE relays (same set DMs use) \u2014 where\n    the sender wants the 9735 receipt. `event` = (id, kind) tuple for a\n    note-zap, or None for a profile zap. NEVER publish the result to relays.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 198,
+   "s": "GET the LNURL callback and parse {pr, successAction} (\u00a71.3).\n\n    Returns the parsed dict; raises ZapHTTPError on transport/shape errors.\n    The signed 9734 travels ONLY to this callback \u2014 never a relay.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "relay"
+   ]
+  },
+  {
+   "line": 145,
+   "s": "Zap!",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 220,
+   "s": "LNURL callback rejected the zap",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/zaps/send.py": [
+  {
+   "line": 26,
+   "s": "One zap, start to finish. Construct per zap; call run() off the UI\n    thread (GTK path wraps it in a worker thread + GLib.idle_add).",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 42,
+   "s": "backend: WalletBackend (ZAPS-C). db: Database (budget ledger).\n        write_relays: callable -> list[str] (same set DMs use, \u00a71.3).\n        signer: callable(event) -> signed event (main key; client._sign).\n        event: (event_id, kind) for a note-zap, None for a profile zap.\n        budget_sats: soft-cap override (tests); None reads GSettings.\n        relays_override: NIP-75 zap-to-goal (nipw2026-11-zap-goals-v1): when\n        set, the 9734 relays tag uses this list verbatim \u2014 the goal's own\n        relays, order preserved \u2014 instead of the wallet's write relays. In\n        NIP-57 that tag is where the recipient's LNURL server publishes the\n        9735 receipt (the 9734 is never published), i.e. goal receipts land\n        on the goal's relays. None keeps every non-goal flow byte-identical.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 94,
+   "s": "Could not sign the zap request",
+   "calls": [
+    "ZapError"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 145,
+   "s": "zap cancelled",
+   "calls": [
+    "ZapCancelled"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 90,
+   "s": "Zap!",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ],
+ "src/gnostr/zaps/ui.py": [
+  {
+   "line": 1,
+   "s": "GTK surfaces for zap send (spec zaps-payments-v1 \u00a73.4, \u00a72.1 UI wiring).\n\nZapSheet: amount + comment entry (bounded by the LNURL min/max sendable).\nZapConfirmDialog: the \u00a73.4 contract \u2014 sats (exact msat in tooltip),\nrecipient display name, LNURL domain, fee-free note. Emits one pay or\nnothing; no auto-pay, no remembered amount.\nstart_zap(): the off-main-thread orchestration used by the post-card and\nprofile-header zap buttons (threading + GLib.idle_add, dialogs.py\non_test_nwc pattern).\n",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 27,
+   "s": "Tap-through list for a post's zap chip: who zapped, how much\n    (spec zaps-payments-v1 \u00a71.4 deliverable 3, v1 rendering). Rows come\n    from the verified-only zaps table \u2014 nothing here can be unverified.",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 284,
+   "s": "Entry point from the post-card / profile-header zap button.\n\n    Worker threads do resolve -> metadata gate -> invoice -> pay; dialogs\n    and toasts happen on the main thread via GLib.idle_add. The confirmation\n    dialog is the payment boundary: confirming runs one pay_invoice,\n    cancelling runs nothing (\u00a73.4).\n\n    goal_relays (NIP-75 zap-to-goal, nipw2026-11-zap-goals-v1): when set\n    together with event=(goal_id, 9041), the 9734 carries these relays\n    verbatim (the goal's relays tag) instead of the wallet write relays.\n    ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 143,
+   "s": "monthly zap budget reached",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 152,
+   "s": "Zap failed: ",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 114,
+   "s": "monthly zap budget reached",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 160,
+   "s": "Send a zap",
+   "calls": [
+    "set_title"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 218,
+   "s": "Confirm zap",
+   "calls": [
+    "set_title"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 270,
+   "s": "Send zap",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  },
+  {
+   "line": 50,
+   "s": "No zap receipts",
+   "calls": [
+    "other"
+   ],
+   "terms": [
+    "zap"
+   ]
+  }
+ ]
+}

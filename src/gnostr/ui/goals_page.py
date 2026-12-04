@@ -35,7 +35,7 @@ import json
 
 from gi.repository import Adw, GObject, Gtk
 
-from .. import goals, nostr_utils
+from .. import goals, nostr_utils, vocab
 from ..service.feed_model import FeedModel
 from ..service.feed_pagination import backfill_filter, make_source
 
@@ -335,7 +335,8 @@ class GoalsPage(Gtk.Box):
             chip.add_css_class("dim-label")
             actions.append(chip)
         elif card.zappable:
-            zap = Gtk.Button(label="Zap")
+            zap = Gtk.Button(label=vocab.text("zap_btn_label"))
+            vocab.attach(zap, "zap_btn_label")
             zap.add_css_class("pill")
             zap.connect("clicked", lambda _b, c=card: self._on_zap(c))
             actions.append(zap)
