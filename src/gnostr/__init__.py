@@ -15,6 +15,11 @@ from . import profile_nips
 # ast-extraction test harness (their namespace carries `gnostr` only).
 from . import relay_entries
 
+# NIPW-UA 3.7: the failure-copy engine is stdlib-only (gi-free) and must be a
+# package attribute before client.py's outbox seams run — including under the
+# ast-extraction harness, whose namespace carries `gnostr` only.
+from . import failure_copy
+
 # NIPW1126-P1: relay capability sentinel + NIP-51 pure planner are stdlib-only
 # (gi-free by contract) and follow the same rule: package attributes before
 # client.py's seams execute, including under the ast-extraction harness.

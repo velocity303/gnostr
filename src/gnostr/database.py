@@ -189,6 +189,25 @@ class Database:
                 """
             )
 
+            # NIPW-UA 3.7 DEVICE QUEUE (spec legible-failures-v1 §3). When no
+            # sync server takes a signed event, the event stays HERE — that is
+            # what makes the card sentence "Post saved to this device" a fact
+            # instead of a hope. `event` is the full signed event JSON (it is
+            # re-published verbatim later; re-signing would move created_at
+            # and change the event id, breaking threads and dedupe).
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS outbox (
+                    id TEXT PRIMARY KEY,
+                    label TEXT,
+                    event TEXT NOT NULL,
+                    queued_at INTEGER,
+                    attempts INTEGER DEFAULT 0,
+                    last_error TEXT
+                )
+                """
+            )
+
             # Indexes for feed queries (JOIN on pubkey + ORDER BY created_at).
             # Without these, feed loads full-table-scan on a growing DB.
             cursor.execute(
@@ -1144,3 +1163,118 @@ class Database:
             "mute_state",
             json.dumps({k: sorted(mutes.get(k, ())) for k in ("p", "word", "t", "e")}),
         )
+
+    # --- NIPW-UA 3.7 device queue (spec legible-failures-v1 §3) ---
+    # The persistence half of "Post saved to this device". Everything here is
+    # plain storage: the retry policy (attempt cap, age cap) lives in
+    # client.flush_device_queue(), because the client owns relay behaviour.
+
+    def save_outbox(self, event, label="", error=""):
+        """Queue a SIGNED event no sync server accepted. Idempotent: re-saving
+        the same event id refreshes the error and keeps the attempt count, so
+        a flapping relay cannot inflate attempts or duplicate a post."""
+        if not self.conn or not event or not event.get("id"):
+            return False
+        try:
+            payload = json.dumps(event)
+        except (TypeError, ValueError):
+            return False
+        with self.lock:
+            try:
+                self.conn.execute(
+                    """
+                    INSERT INTO outbox (id, label, event, queued_at, attempts, last_error)
+                    VALUES (?, ?, ?, ?, 0, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        label = excluded.label,
+                        event = excluded.event,
+                        last_error = excluded.last_error
+                    """,
+                    (event["id"], label or "", payload, int(time.time()), error or ""),
+                )
+                self.conn.commit()
+            except sqlite3.Error:
+                print(f"❌ outbox save failed: {event['id'][:8]}")
+                return False
+        return True
+
+    def list_outbox(self, limit=50):
+        """Queued events oldest-first, as dicts
+        {id,label,event(json str),queued_at,attempts,last_error}."""
+        if not self.conn:
+            return []
+        with self.lock:
+            try:
+                cursor = self.conn.execute(
+                    "SELECT id, label, event, queued_at, attempts, last_error "
+                    "FROM outbox ORDER BY queued_at ASC, id ASC LIMIT ?",
+                    (int(limit),),
+                )
+                rows = cursor.fetchall()
+            except sqlite3.Error:
+                return []
+        return [
+            {
+                "id": r[0],
+                "label": r[1] or "",
+                "event": r[2],
+                "queued_at": r[3] or 0,
+                "attempts": r[4] or 0,
+                "last_error": r[5] or "",
+            }
+            for r in rows
+        ]
+
+    def outbox_count(self):
+        if not self.conn:
+            return 0
+        with self.lock:
+            try:
+                return int(self.conn.execute("SELECT COUNT(*) FROM outbox").fetchone()[0])
+            except sqlite3.Error:
+                return 0
+
+    def bump_outbox_attempt(self, event_id, error=""):
+        """Record one send attempt; returns the new attempt count (0 when the
+        row is gone — the caller then stops tracking it)."""
+        if not self.conn or not event_id:
+            return 0
+        with self.lock:
+            try:
+                self.conn.execute(
+                    "UPDATE outbox SET attempts = attempts + 1, last_error = ? "
+                    "WHERE id = ?",
+                    (error or "", event_id),
+                )
+                self.conn.commit()
+                row = self.conn.execute(
+                    "SELECT attempts FROM outbox WHERE id = ?", (event_id,)
+                ).fetchone()
+            except sqlite3.Error:
+                return 0
+        return int(row[0]) if row else 0
+
+    def reset_outbox_attempts(self):
+        """Zero every attempt counter: a manual 'Retry now' opens a NEW round
+        (the auto giveup cap must not count against rounds the user asked
+        for). Returns the number of rows reset."""
+        if not self.conn:
+            return 0
+        with self.lock:
+            try:
+                cursor = self.conn.execute("UPDATE outbox SET attempts = 0")
+                self.conn.commit()
+            except sqlite3.Error:
+                return 0
+        return cursor.rowcount or 0
+
+    def delete_outbox(self, event_id):
+        """Drop a queued event (confirmed posted, or aged/given up on)."""
+        if not self.conn or not event_id:
+            return
+        with self.lock:
+            try:
+                self.conn.execute("DELETE FROM outbox WHERE id = ?", (event_id,))
+                self.conn.commit()
+            except sqlite3.Error:
+                pass

@@ -230,7 +230,14 @@ def relay_send_req_chunks(relay, sub_id, filters, snapshot=False):
 
 class NostrRelay(GObject.Object):
     def __init__(
-        self, url, on_event, on_status, on_ok=None, on_eose=None, on_connect_error=None
+        self,
+        url,
+        on_event,
+        on_status,
+        on_ok=None,
+        on_eose=None,
+        on_connect_error=None,
+        on_sub_closed=None,
     ):
         super().__init__()
         self.url = url
@@ -241,6 +248,11 @@ class NostrRelay(GObject.Object):
         # tor-v1 (spec §A.2.1 item 5): onion relays report connect errors here
         # so the client can count proxy-died evidence and re-probe.
         self.on_connect_error = on_connect_error
+        # NIPW-UA 3.7 (spec legible-failures-v1 §4): called as
+        # on_sub_closed(url, sub_id, reason) when a LIVE sub was refused and
+        # cannot be re-opened — the client turns it into the subscribe-failed
+        # signal. Default no-op keeps every older caller unchanged.
+        self.on_sub_closed = on_sub_closed or (lambda *a: None)
         self.ws = None
         self.is_connected = False
         self.sub_id = None
@@ -598,13 +610,19 @@ class NostrRelay(GObject.Object):
                 self._auth_required = True
                 print(
                     f"[relay] {self.url} demands NIP-42 AUTH: read REQs "
-                    f"skipped for this session"
+                    "skipped for this session"
                 )
+            if dropped_live is not None:
+                self._notify_sub_closed(base, reason, dropped_live)
             return False
         if dropped_live is not None and sub_closed_reopenable(reason):
             n = self._reopen_counts.get(base, 0)
             if n >= 5:
-                return False  # relay keeps sweeping this sub: stop hammering
+                # gave up hammering this relay — the user must be told the
+                # feed is incomplete (NIPW-UA 3.7), silently keeping a dead
+                # timeline is exactly the failure this avenue removes.
+                self._notify_sub_closed(base, reason, dropped_live)
+                return False
             self._reopen_counts[base] = n + 1
             self._enqueue(base, dropped_live)
             if is_group_sub_id(base):
@@ -613,7 +631,21 @@ class NostrRelay(GObject.Object):
                     f"result=ok attempt={n + 1}"
                 )
             return True
+        if dropped_live is not None:
+            # Policy refusal on a live sub (rate-limit / payment / block), or
+            # an un-reopenable reason: no automatic re-REQ (issue #26 rule),
+            # so the ONLY honest remaining move is to surface it.
+            self._notify_sub_closed(base, reason, dropped_live)
         return False
+
+    def _notify_sub_closed(self, base, reason, dropped_live):
+        """Call the client's refused-sub callback if it exists.
+        getattr-guarded: ast-extracted fakes in the older suites (issue #26,
+        group-fix3) predate the NIPW-UA 3.7 callback and must keep running
+        the pre-callback code path unchanged."""
+        notify = getattr(self, "on_sub_closed", None)
+        if callable(notify):
+            notify(self.url, base, reason, dropped_live)
 
     def request_once(self, sub_id, filters):
         # Register the sub_id for EOSE auto-close (spec Phase B2a): the on_msg
@@ -755,6 +787,16 @@ class NostrClient(GObject.Object):
         # table. info_json is the verify_9735 result dict. Unverified
         # receipts never fire this signal (indistinguishable from absent).
         "zap-received": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # subscribe-failed: (sub_id:str, relay_url:str, reason:str) — NIPW-UA
+        # 3.7 (spec legible-failures-v1 §4): a LIVE subscription (feed / DM /
+        # group timeline) that a sync server refused and could not be re-opened.
+        # Emitted ONCE per (sub_id, relay) per session — never per CLOSED
+        # frame, so a flapping relay cannot spam the failure card.
+        "subscribe-failed": (GObject.SignalFlags.RUN_FIRST, None, (str, str, str)),
+        # device-queue-updated: (count:int) — how many signed events the client
+        # is holding on THIS device because no sync server took them yet (the
+        # outbox table). The failure card's device-queue state reads this.
+        "device-queue-updated": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
     }
 
     def __init__(self, db):
@@ -797,6 +839,18 @@ class NostrClient(GObject.Object):
         self.relay_status = {}
         self.relay_last_error = {}
         self.relay_last_publish = {}
+        # NIPW-UA 3.7 (spec legible-failures-v1 §2): per-event fan-out stats —
+        # publish() records how many write relays existed, _track_publish how
+        # many actually received the EVENT — so the failure card can honestly
+        # render "Sent to 2 of 3 sync servers". Guarded with getattr() at every
+        # reader so ast-extracted fakes predating these fields keep working.
+        self.publish_stats = {}
+        self._publish_totals = {}
+        # §4: a refused live sub notifies once per (sub, relay) per session —
+        # no toast loops on a flapping relay — and remembers its filters so the
+        # card's "Retry now" can re-REQ it.
+        self._subscribe_failed_seen = set()
+        self._failed_subs = {}
         # RELSET-3 §B: last-used Settings page id, persisted in config.json
         # (spec AC6; tux change 6 — AdwPreferencesWindow does not do this).
         self.settings_page = None
@@ -1205,6 +1259,9 @@ class NostrClient(GObject.Object):
             self._handle_status,
             on_ok=self._handle_ok,
             on_eose=self._handle_eose,
+            # NIPW-UA 3.7 §4: refused live subs become the subscribe-failed
+            # signal (the client dedupes notification and remembers filters).
+            on_sub_closed=self._handle_sub_closed,
             on_connect_error=(
                 (lambda err, u=url: self._on_relay_connect_error(u, err))
                 if host_is_onion(url)
@@ -1567,6 +1624,11 @@ class NostrClient(GObject.Object):
         # size backstops (a list-guard-sharded plan passes 4 by construction).
         # A relay the sentinel will not take this event from never sees it.
         targets = self._write_relays()
+        # NIPW-UA 3.7 §2: remember the denominator per event so _track_publish
+        # can compute the "n of m" publish state without re-deriving targets.
+        totals = getattr(self, "_publish_totals", None)
+        if totals is not None and event.get("id"):
+            totals[event["id"]] = len(targets)
         sentinel = getattr(gnostr, "relay_sentinel", None)
         sent_urls = set()
         skipped = []
@@ -1624,6 +1686,16 @@ class NostrClient(GObject.Object):
             "rejections": [],
             "candidates": set(candidates) if candidates else None,
         }
+        # NIPW-UA 3.7 §2: what the failure card's state row will show —
+        # relays the EVENT actually went out on vs the write-relay fan-out.
+        stats = getattr(self, "publish_stats", None)
+        if stats is not None:
+            totals = getattr(self, "_publish_totals", {})
+            stats[event["id"]] = {
+                "label": label,
+                "sent": len(tried),
+                "total": max(totals.pop(event["id"], 0), len(tried)),
+            }
 
     def _retry_publish(self, event_id, pending):
         """DM-3: send the tracked event on candidate relays not yet tried
@@ -1696,6 +1768,11 @@ class NostrClient(GObject.Object):
             relay_url = last_url
         else:
             message, relay_url = "no relay acknowledged", ""
+        # NIPW-UA 3.7 §3: the signed event survives this session — queued to
+        # the device outbox ("Saved to your device" + card Retry now). A
+        # duplicate rejection means the post IS on a server: clear the queue
+        # row instead of queueing it (spec §3 anti-duplicate rule).
+        self._queue_failed_publish(event_id, pending, message)
         GLib.idle_add(
             self.emit,
             "publish-result",
@@ -1713,6 +1790,191 @@ class NostrClient(GObject.Object):
         full = f"[{ts}] {line}"
         self.relay_log.append(full)
         GLib.idle_add(self.emit, "relay-log-updated", full)
+
+    # --- NIPW-UA 3.7 device outbox + subscription retry (spec §3/§4) -------
+
+    # Auto-round caps (spec §3 rule 4): policy rejections (rate-limit, payment,
+    # auth, block, not-allowed) NEVER auto-refire — same ban-spiral rule issue
+    # #26 adopted for REQs. Timeout/generic rejections re-fire on the 15s
+    # publish sweep until the giveup cap, which mirrors NostrRelay's
+    # _MAX_REOPEN_ATTEMPTS so publish and subscribe retry agree.
+    AUTO_RETRY_MAX_ATTEMPTS = 3
+    RETRY_GIVEUP_ATTEMPTS = 5
+    AUTO_RETRY_POLICY_BUCKETS = (
+        "rate_limit",
+        "payment",
+        "auth",
+        "blocked",
+        "not_allowed",
+        "duplicate",
+    )
+
+    def _queue_failed_publish(self, event_id, pending, message):
+        """Persist a rejected signed event to the device outbox (spec §3).
+        Idempotent via the DB primary key; a duplicate rejection clears the
+        row instead (the post is already on a server)."""
+        save = getattr(self.db, "save_outbox", None)
+        if not callable(save) or not isinstance(pending, dict):
+            return False
+        event = pending.get("event")
+        if not isinstance(event, dict) or not event.get("id"):
+            return False
+        try:
+            bucket = gnostr.failure_copy.classify_rejection(str(message or ""))
+        except Exception:
+            bucket = "generic"
+        if bucket == "duplicate":
+            self._unqueue_accepted_publish(event_id)
+            return False
+        try:
+            if save(event, pending.get("label") or "Post", str(message or "")):
+                GLib.idle_add(
+                    self.emit, "device-queue-updated", self.device_queue_count()
+                )
+                return True
+        except Exception as e:
+            print(f"❌ device outbox save failed: {e}")
+        return False
+
+    def _unqueue_accepted_publish(self, event_id):
+        """Delete a device-queue row once a relay has proven it accepted the
+        event (spec §3: card count must match what actually happened)."""
+        delete = getattr(self.db, "delete_outbox", None)
+        if not callable(delete) or not event_id:
+            return
+        try:
+            delete(event_id)
+            stats = getattr(self, "publish_stats", None)
+            if isinstance(stats, dict):
+                stats.pop(event_id, None)
+            GLib.idle_add(
+                self.emit, "device-queue-updated", self.device_queue_count()
+            )
+        except Exception as e:
+            print(f"❌ device outbox delete failed: {e}")
+
+    def device_queue_count(self):
+        """How many signed events wait on this device. Defensive getattr so
+        ast-extracted fakes predating the outbox API return 0, not raise."""
+        fn = getattr(self.db, "outbox_count", None)
+        if not callable(fn):
+            return 0
+        try:
+            count = fn()
+        except Exception:
+            return 0
+        return count if isinstance(count, int) else 0
+
+    def flush_device_queue(self, manual=False):
+        """Re-publish queued events (spec §3).
+
+        Auto mode (the 15s publish sweep): only rows rejected as unreachable
+        (timeout/generic) and under the attempt cap re-fire; policy buckets
+        stay parked until the user acts. Manual mode (card "Retry now"): the
+        user asked for this round, so attempts reset and every parked row
+        counts. Returns the number of events re-fired."""
+        list_fn = getattr(self.db, "list_outbox", None)
+        if not callable(list_fn):
+            return 0
+        try:
+            rows = list_fn() or []
+        except Exception:
+            return 0
+        if manual:
+            reset = getattr(self.db, "reset_outbox_attempts", None)
+            if callable(reset):
+                reset()
+        delete = getattr(self.db, "delete_outbox", None)
+        bump = getattr(self.db, "bump_outbox_attempt", None)
+        resent = 0
+        for row in rows:
+            try:
+                event_id = row["id"]
+                attempts = int(row.get("attempts") or 0)
+                event = json.loads(row["event"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not isinstance(event, dict) or not event.get("id"):
+                continue
+            last_error = str(row.get("last_error") or "")
+            try:
+                bucket = gnostr.failure_copy.classify_rejection(last_error)
+            except Exception:
+                bucket = "generic"
+            if bucket == "duplicate":
+                if callable(delete):
+                    delete(event_id)
+                continue
+            if bucket in self.AUTO_RETRY_POLICY_BUCKETS and not manual:
+                continue  # auto never re-fires a policy rejection (spec §3
+                # rule 4); manual "Retry now" is user-requested so it counts
+            if attempts >= self.RETRY_GIVEUP_ATTEMPTS:
+                if not manual:
+                    continue  # parked: card says Retry now, auto stays out
+            elif not manual and attempts >= self.AUTO_RETRY_MAX_ATTEMPTS:
+                continue
+            try:
+                sent = self.publish(event)
+            except Exception:
+                sent = set()
+            if not sent:
+                continue  # EVENT went nowhere — don't burn an attempt on it
+            if callable(bump):
+                try:
+                    attempts = int(bump(event_id, last_error))
+                except Exception:
+                    attempts = 0
+            # A capped row is PARKED, never discarded: the signed event must
+            # survive until an ack or a manual retry (manual resets attempts
+            # and re-opens the round; deleting here would lose the post).
+            self._track_publish(
+                event, row.get("label") or "Post", sent_urls=set(sent)
+            )
+            resent += 1
+        if resent:
+            GLib.idle_add(self.emit, "device-queue-updated", self.device_queue_count())
+        return resent
+
+    def _handle_sub_closed(self, url, sub_id, reason, filters=None):
+        """NostrRelay reports a refused live sub it could not re-open (spec
+        §4). Notify once per (sub, relay) per session — a relay flapping over
+        and over must not re-toast — and remember the filters so the card's
+        Retry now can re-REQ."""
+        if not sub_id:
+            return
+        key = (sub_id, url)
+        seen = getattr(self, "_subscribe_failed_seen", None)
+        if seen is not None and key in seen:
+            return
+        if seen is not None:
+            seen.add(key)
+        failed = getattr(self, "_failed_subs", None)
+        if failed is not None and filters:
+            failed[key] = filters
+        GLib.idle_add(
+            self.emit, "subscribe-failed", str(sub_id), str(url), str(reason or "")
+        )
+
+    def retry_failed_subscriptions(self):
+        """Card Retry now for subscriptions (spec §4): re-REQ the remembered
+        refused filters and clear their seen-notify so a recurring refusal can
+        notify again. Returns how many subs were re-REQ'd."""
+        n = 0
+        for (sub_id, url), filters in list(
+            (getattr(self, "_failed_subs", None) or {}).items()
+        ):
+            if not filters:
+                continue
+            try:
+                self.subscribe(sub_id, filters)
+            except Exception:
+                continue
+            self._failed_subs.pop((sub_id, url), None)
+            seen = getattr(self, "_subscribe_failed_seen", None)
+            if seen is not None:
+                seen.discard((sub_id, url))
+            n += 1
+        return n
 
     def _handle_ok(self, event_id, accepted, message, relay_url):
         """NIP-01 OK ack: [\"OK\", event_id, accepted, message]. Resolves the
@@ -1744,6 +2006,10 @@ class NostrClient(GObject.Object):
         if accepted:
             # First acceptance wins: settle now, ignore later relay acks.
             self.pending_publishes.pop(event_id, None)
+            # NIPW-UA 3.7 §3: an accepted publish is the proof to DELETE this
+            # event's device-queue row — the card count must always match what
+            # actually happened.
+            self._unqueue_accepted_publish(event_id)
         else:
             pending.setdefault("answered", set()).add(relay_url)
             pending.setdefault("rejections", []).append((relay_url, message))
@@ -1790,6 +2056,11 @@ class NostrClient(GObject.Object):
                 self._fail_publish(eid, p)
                 continue
             self._log_relay(f"{p['label']} NOT CONFIRMED (no relay ack in 30s)")
+            # NIPW-UA 3.7 §3: a timeout settle must queue too — the spec
+            # promises the signed event survives BOTH failure shapes (all
+            # rejected and never-answered). Without this the post is lost
+            # and the card has nothing for "Retry now" to re-fire.
+            self._queue_failed_publish(eid, p, "no relay acknowledged within 30s")
             GLib.idle_add(
                 self.emit,
                 "publish-result",
