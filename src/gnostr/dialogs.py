@@ -65,6 +65,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self._build_proxy_group(self.network_page)
         self._build_tor_group(self.network_page)
         self._build_trust_group(self.network_page)
+        self._build_shield_group(self.network_page)
         self.refresh()
         self.client.connect("relay-list-updated", self.refresh)
         self.client.connect("relay-log-updated", self.on_relay_log_line)
@@ -855,6 +856,142 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         btn.connect("clicked", _save)
         save.add_suffix(btn)
         g.add(save)
+
+    def _build_shield_group(self, page):
+        """Community Shield (proposal P1): subscribed mute sets (kind 10026 ->
+        kind 30029) as an overlay on the user's own mute list. The switch
+        writes GSettings (same idiom as the trust group); the set rows read
+        client.db state and mutate through client methods so every change
+        lands in one place."""
+        from . import shield_settings as cs
+
+        g = Adw.PreferencesGroup(
+            title="Community Shield (experimental)",
+            description=(
+                "Mute sets shared by authors you subscribe to hide matching "
+                "posts in your feeds — an overlay on your own mute list. "
+                "Your own list always wins. Off by default."
+            ),
+        )
+        page.add(g)
+        self.shield_group = g
+
+        self.shield_enabled_row = Adw.SwitchRow(
+            title="Enable Community Shield",
+            subtitle="Subscribed mute sets hide matching posts",
+        )
+        self.shield_enabled_row.set_active(cs.shield_get("community-shield"))
+        # notify:: emits (object, GParamSpec) — handler must take both args
+        # or shield_set never runs (FLX1 trust-switch lesson).
+        self.shield_enabled_row.connect(
+            "notify::active",
+            lambda r, _ps: cs.shield_set("community-shield", r.get_active()),
+        )
+        g.add(self.shield_enabled_row)
+
+        self._rebuild_shield_rows()
+
+        self.shield_add_row = Adw.EntryRow(title="Add a shared mute set")
+        self.shield_add_row.set_text("")
+        g.add(self.shield_add_row)
+        add = Adw.ActionRow(
+            title="Paste the set coordinate",
+            subtitle="30029:<npub or hex>:<set name>",
+        )
+        btn_add = Gtk.Button(label="Add")
+
+        def _add(*_g):
+            val = self.shield_add_row.get_text().strip()
+            if not val:
+                return
+            if self.client.add_subscribed_mute_set(val):
+                self.shield_add_row.set_text("")
+                self.shield_add_row.remove_css_class("error")
+                self._rebuild_shield_rows()
+            else:
+                self.shield_add_row.add_css_class("error")
+
+        btn_add.connect("clicked", _add)
+        add.add_suffix(btn_add)
+        g.add(add)
+
+    def _rebuild_shield_rows(self):
+        """Set rows: provenance visible (set name + author), per-set enable
+        toggle, remove button, and the 'N of M applied' status line the cap
+        report depends on."""
+        from gnostr import nip51
+        from gnostr.nostr_utils import hex_to_npub
+
+        g = self.shield_group
+        for row in getattr(self, "_shield_rows", []):
+            try:
+                g.remove(row)
+            except Exception:
+                pass
+        self._shield_rows = []
+
+        coords = self.client.db.get_subscribed_mute_sets()
+        records = self.client.db.get_mute_sets()
+        disabled = set(self.client.db.get_disabled_mute_sets())
+        ordered = [records[c] for c in coords if c in records]
+        active, dropped, _total = nip51.overlay_sets(ordered, disabled)
+        applied = {r["coord"] for r in active}
+
+        status = Adw.ActionRow()
+        status.set_title(
+            f"{len(applied)} of {len(coords)} subscribed sets applied"
+            if coords
+            else "No subscribed mute sets yet"
+        )
+        if dropped:
+            status.set_subtitle(
+                f"{dropped} set(s) not applied: overlay tag limit reached"
+            )
+        g.add(status)
+        self._shield_rows.append(status)
+
+        for coord in coords:
+            rec = records.get(coord)
+            d_tag = coord.split(":")[-1]
+            author = coord.split(":")[1]
+            title = (rec.get("title") if rec else "") or d_tag
+            rules = (
+                sum(len((rec.get("state") or {}).get(k, ())) for k in nip51.MUTE_TAG_ORDER)
+                if rec
+                else 0
+            )
+            if rec is None:
+                sub = f"by {hex_to_npub(author)[:16]}… · resolving…"
+            else:
+                sub = f"by {hex_to_npub(author)[:16]}… · {rules} rules"
+                if coord not in applied:
+                    sub += " · not applied (limit reached)"
+            row = Adw.SwitchRow(title=title, subtitle=sub)
+            row.set_active(coord not in disabled)
+            row.connect(
+                "notify::active",
+                lambda r, _ps, c=coord: self.client.set_shield_set_enabled(
+                    c, r.get_active()
+                ),
+            )
+            btn_rm = Gtk.Button(label="Remove")
+            btn_rm.add_css_class("flat")
+            btn_rm.set_valign(Gtk.Align.CENTER)
+
+            def _remove(_btn, c=coord):
+                self.client.remove_subscribed_mute_set(c)
+                self._rebuild_shield_rows()
+
+            btn_rm.connect("clicked", _remove)
+            row.add_suffix(btn_rm)
+            g.add(row)
+            self._shield_rows.append(row)
+
+        if dropped:
+            print(
+                f"ℹ️ [community-shield] overlay tag cap reached: {dropped} "
+                "set(s) not applied"
+            )
 
     def on_save_proxy_settings(self, _btn):
         from . import proxy_settings as ps

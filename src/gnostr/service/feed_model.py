@@ -35,9 +35,13 @@ class FeedModel:
     unit-testable."""
 
     def __init__(self, owner_pubkey, database, page_size=50, max_window=50,
-                 source=None):
+                 source=None, mute_filter=None):
         self.owner = owner_pubkey
         self._db = database
+        # Community Shield (proposal P1): row -> True hides the row from the
+        # window AND the live buffer. None (default, and always when the
+        # community-shield flag is off) = untouched pre-feature behavior.
+        self._mute_filter = mute_filter
         # FeedSource (service/feed_pagination.py) decides which query
         # pages come from; default keeps the historical following-only
         # behavior so existing callers and tests are untouched.
@@ -179,6 +183,8 @@ class FeedModel:
         known (window or buffer) — the dedup that prevents a live
         double-render of a DB-backfilled event.
         """
+        if self._mute_filter is not None and self._mute_filter(row):
+            return False
         if row["id"] in self._rows:
             return False
         self._rows[row["id"]] = row
@@ -270,6 +276,8 @@ class FeedModel:
         """Append a page row to the window tail (pages arrive sorted
         newest-first and strictly ordered, so a tail append preserves
         order). Dedups. Returns True when the id was new."""
+        if self._mute_filter is not None and self._mute_filter(row):
+            return False
         if row["id"] in self._rows:
             return False
         self._rows[row["id"]] = row
@@ -287,6 +295,8 @@ class FeedModel:
         the re-pull page is ordered, so the live event lands exactly
         where it belongs and leaves the buffer.
         """
+        if self._mute_filter is not None and self._mute_filter(row):
+            return False
         if row["id"] in self._rows:
             if row["id"] in self.new_ids:
                 self.new_ids.remove(row["id"])

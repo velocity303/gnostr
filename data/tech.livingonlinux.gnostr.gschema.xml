@@ -85,6 +85,16 @@
 			<summary>Enable Trust Shield (NIP-85 reputation collapse)</summary>
 			<description>When true, posts from authors a reputation provider ranks below the threshold collapse to a one-line stub in feeds and threads. Off by default.</description>
 		</key>
+		<!-- Community Shield (NIPW-2026-12-03 proposal P1): subscribed mute
+		     sets (kind 10026 -> kind 30029) as an overlay on the user's own
+		     kind-10000 list. community-shield defaults FALSE — flag-off is
+		     byte-for-byte the pre-feature app (every consumer checks this
+		     first). -->
+		<key name="community-shield" type="b">
+			<default>false</default>
+			<summary>Enable Community Shield (subscribed mute sets)</summary>
+			<description>When true, mute sets shared by authors you subscribe to hide matching posts in your feeds, on top of your own mute list. Your own list always wins. Off by default.</description>
+		</key>
 		<key name="trust-shield-provider" type="s">
 			<default>''</default>
 			<summary>Reputation provider pubkey (npub or hex)</summary>

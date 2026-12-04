@@ -77,6 +77,17 @@ class MainWindow(Adw.ApplicationWindow):
         from gnostr import trust_settings as _ts
 
         self._trust_settings = _ts.watch_changes(self.client.on_trust_setting_changed)
+        # Community Shield (proposal P1): community-shield GSettings change
+        # re-runs the flag-gated client pull; feed rebind happens here when the
+        # ACTIVE set membership actually changes (flag-off stays inert).
+        from gnostr import shield_settings as _cs
+
+        self._shield_settings = _cs.watch_changes(self._on_shield_flag_changed)
+        self._shield_state = None  # (own_state, active_records); rebuilt on demand
+        self._shield_signature = None  # active coord tuple (rebind trigger)
+        self._shield_rebind_pending = False
+        self.client.connect("mute-list-updated", self._on_mute_sets_signal)
+        self.client.connect("mute-sets-updated", self._on_mute_sets_signal)
         # Toast dedup flag (A.2.4): one toast per DOWN/DISABLED episode,
         # re-armed only by a transition back to REACHABLE.
         self._tor_toast_shown = False
@@ -883,6 +894,13 @@ class MainWindow(Adw.ApplicationWindow):
             # that only hit the DB locally get corrected here).
             if self.pub_key:
                 GLib.idle_add(self.client.fetch_contacts)
+            # Community Shield (P1): pull own kind-10026 + resolve already-
+            # subscribed sets at first connect. Inert unless the flag is ON —
+            # NostrClient.fetch_subscribed_mute_sets short-circuits on a
+            # community-shield OFF read, so flag-off keeps this path exactly
+            # as it was before the feature.
+            if self.pub_key:
+                GLib.idle_add(self.client.fetch_subscribed_mute_sets)
             # Startup feed-freshness (spec Phase B1): exactly one bounded
             # freshness REQ for the following feed, chained AFTER the
             # switch_feed idle hop (GLib runs idle handlers in add order)
@@ -1205,6 +1223,112 @@ class MainWindow(Adw.ApplicationWindow):
             return
         self.feed_view.end_feed()
         self.feed_view.start_model_feed(feed_type)
+
+    # --- Community Shield (NIPW-2026-12-03 proposal P1: 10026 -> 30029) ---
+    # Flag-gated end to end. community-shield OFF (the gschema default) makes
+    # every method below return before a db read or a REQ, so the app stays
+    # byte-for-byte the pre-feature build (spec: flag-off assertion).
+
+    def _shield_active_sets(self):
+        """Return (own_mute_state, active_set_records) for the current local
+        state, or None when nothing is applied.
+
+        None means "no overlay": the flag is off, or no subscribed set has
+        resolved/enabled yet — graceful degradation, an unresolvable set
+        never hides the feed. Memoised on the applied-membership signature
+        (subscription order, disabled toggles, each set's created_at) so
+        FeedModel's per-row filter does not re-parse JSON state per row.
+        """
+        from gnostr import nip51
+        from gnostr import shield_settings as cs
+
+        if not cs.shield_get("community-shield"):
+            return None
+        coords = self.db.get_subscribed_mute_sets()
+        records = self.db.get_mute_sets()
+        disabled = self.db.get_disabled_mute_sets()
+        signature = (
+            tuple(coords),
+            tuple(sorted(disabled)),
+            tuple(records.get(c, {}).get("created_at", 0) for c in coords),
+        )
+        if signature != self._shield_signature:
+            ordered = [records[c] for c in coords if c in records]
+            active, _dropped, _total = nip51.overlay_sets(ordered, disabled)
+            self._shield_signature = signature
+            self._shield_state = (
+                (self.db.get_mute_state(), active) if active else None
+            )
+        return self._shield_state
+
+    def shield_feed_filter(self):
+        """FeedView hook (ui/feed_view.py `start_model_feed`): return a
+        `row -> True hides the row` callable for FeedModel, or None.
+
+        None is the flag-off / nothing-applied case — FeedModel then behaves
+        exactly as before this feature existed.
+        """
+        from gnostr import nip51
+
+        state = self._shield_active_sets()
+        if state is None:
+            return None
+        own, active = state
+        return lambda row: (
+            nip51.mute_set_match(own, active, nip51.event_from_feed_row(row))
+            is not None
+        )
+
+    def _on_mute_sets_signal(self, _client=None, coord=None):
+        """own 10026 landed / a subscribed set resolved / a local add-remove-
+        toggle happened. Recompute the applied membership and rebind the
+        current feed only when it actually changed (a set landing that is not
+        subscribed, or a content-only edit, does not churn the feed). Flag
+        off: return before any db read — the signal is inert."""
+        from gnostr import shield_settings as cs
+
+        if not cs.shield_get("community-shield"):
+            return
+        before = (
+            tuple(r.get("coord") for r in self._shield_state[1])
+            if self._shield_state
+            else ()
+        )
+        state = self._shield_active_sets()
+        after = tuple(r.get("coord") for r in state[1]) if state else ()
+        if after != before:
+            self._schedule_shield_rebind()
+
+    def _on_shield_flag_changed(self, key=None):
+        """community-shield switch flipped in Settings. ON: pull the own
+        10026 now (client-side, flag-gated inside) and rebind so already
+        loaded rows get filtered. OFF: drop the cached overlay and rebind to
+        the plain feed."""
+        from gnostr import shield_settings as cs
+
+        if key != "community-shield":
+            return
+        self._shield_state = None
+        self._shield_signature = None
+        if cs.shield_get("community-shield"):
+            GLib.idle_add(self.client.on_shield_setting_changed, key)
+        self._schedule_shield_rebind()
+
+    def _schedule_shield_rebind(self):
+        """Coalesce rebinds: one 10026 plus N resolved sets fire N+1
+        mute-sets-updated signals — the feed is rebuilt once, on idle."""
+        if self._shield_rebind_pending:
+            return
+        self._shield_rebind_pending = True
+
+        def _rebind():
+            self._shield_rebind_pending = False
+            feed_type = getattr(self, "active_feed_type", None)
+            if feed_type and getattr(self, "feed_view", None) is not None:
+                self.switch_feed(feed_type)
+            return False
+
+        GLib.idle_add(_rebind)
 
     def make_post_widget(self, event_id):
         """Hydrate a PostWidget for a window id from the DB (the DB is the
