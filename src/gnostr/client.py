@@ -592,6 +592,16 @@ class NostrRelay(GObject.Object):
         self.request_queue = [
             (sid, f) for (sid, f) in self.request_queue if sid not in (sub_id, base)
         ]
+
+        def _notify():
+            # NIPW-UA 3.7 §4: a refused/re-swept-and-given-up LIVE sub is
+            # surfaced to the client (subscribe-failed signal). Inlined
+            # getattr guard per house rule: ast-extracted fakes in the older
+            # suites (issue #26 SimpleNamespace relays, group-fix3) carry only
+            # their pinned attrs and must run the pre-3.7 path untouched.
+            cb = getattr(self, "on_sub_closed", None)
+            if dropped_live is not None and callable(cb):
+                cb(self.url, base, reason, dropped_live)
         if "rate-limited" in reason and not self._closed_notified:
             self._closed_notified = True
             print(f"⚠️ [{self.url}] rate-limited: {reason}")
@@ -613,7 +623,7 @@ class NostrRelay(GObject.Object):
                     "skipped for this session"
                 )
             if dropped_live is not None:
-                self._notify_sub_closed(base, reason, dropped_live)
+                _notify()
             return False
         if dropped_live is not None and sub_closed_reopenable(reason):
             n = self._reopen_counts.get(base, 0)
@@ -621,7 +631,7 @@ class NostrRelay(GObject.Object):
                 # gave up hammering this relay — the user must be told the
                 # feed is incomplete (NIPW-UA 3.7), silently keeping a dead
                 # timeline is exactly the failure this avenue removes.
-                self._notify_sub_closed(base, reason, dropped_live)
+                _notify()
                 return False
             self._reopen_counts[base] = n + 1
             self._enqueue(base, dropped_live)
@@ -631,21 +641,11 @@ class NostrRelay(GObject.Object):
                     f"result=ok attempt={n + 1}"
                 )
             return True
-        if dropped_live is not None:
-            # Policy refusal on a live sub (rate-limit / payment / block), or
-            # an un-reopenable reason: no automatic re-REQ (issue #26 rule),
-            # so the ONLY honest remaining move is to surface it.
-            self._notify_sub_closed(base, reason, dropped_live)
+        # Policy refusal on a live sub (rate-limit / payment / block), or
+        # an un-reopenable reason: no automatic re-REQ (issue #26 rule),
+        # so the ONLY honest remaining move is to surface it.
+        _notify()
         return False
-
-    def _notify_sub_closed(self, base, reason, dropped_live):
-        """Call the client's refused-sub callback if it exists.
-        getattr-guarded: ast-extracted fakes in the older suites (issue #26,
-        group-fix3) predate the NIPW-UA 3.7 callback and must keep running
-        the pre-callback code path unchanged."""
-        notify = getattr(self, "on_sub_closed", None)
-        if callable(notify):
-            notify(self.url, base, reason, dropped_live)
 
     def request_once(self, sub_id, filters):
         # Register the sub_id for EOSE auto-close (spec Phase B2a): the on_msg
@@ -1261,7 +1261,10 @@ class NostrClient(GObject.Object):
             on_eose=self._handle_eose,
             # NIPW-UA 3.7 §4: refused live subs become the subscribe-failed
             # signal (the client dedupes notification and remembers filters).
-            on_sub_closed=self._handle_sub_closed,
+            # getattr-guarded (house rule): ast-extracted FakeClients in the
+            # tor-state / tor-ws-proxy suites predate the hook and pass None
+            # -> the relay's no-op default keeps their assertions intact.
+            on_sub_closed=getattr(self, "_handle_sub_closed", None),
             on_connect_error=(
                 (lambda err, u=url: self._on_relay_connect_error(u, err))
                 if host_is_onion(url)
@@ -1627,7 +1630,11 @@ class NostrClient(GObject.Object):
         # NIPW-UA 3.7 §2: remember the denominator per event so _track_publish
         # can compute the "n of m" publish state without re-deriving targets.
         totals = getattr(self, "_publish_totals", None)
-        if totals is not None and event.get("id"):
+        # isinstance check, not just a None guard: harness fakes answer
+        # getattr with a catch-all lambda (test_nipw1126_p1_client_seams
+        # _FakeClient.__getattr__), and the recording is client-internal —
+        # a fake that does not carry the dict simply does not record.
+        if isinstance(totals, dict) and event.get("id"):
             totals[event["id"]] = len(targets)
         sentinel = getattr(gnostr, "relay_sentinel", None)
         sent_urls = set()

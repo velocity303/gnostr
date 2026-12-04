@@ -613,8 +613,9 @@ def test_client_declares_signals_and_outbox_api():
     assert '"device-queue-updated"' in signals_src
     assert "(str, str, str)" in signals_src and "(int,)" in signals_src
 
-    # Relay construction wires the CLOSED callback into the client handler.
-    assert "on_sub_closed=self._handle_sub_closed" in _client_src
+    # Relay construction wires the CLOSED callback into the client handler
+    # (getattr-guarded so harness fakes without the hook keep passing).
+    assert 'on_sub_closed=getattr(self, "_handle_sub_closed", None)' in _client_src
 
     # The anti-ban-spiral caps exist as class constants (spec §3 rule 4).
     assert "AUTO_RETRY_MAX_ATTEMPTS = 3" in _client_src
