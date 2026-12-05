@@ -129,7 +129,9 @@ def gateway(tmp_path, monkeypatch, client):
     """A real SQLiteDMGateway on an isolated temp DB, scoped to our pubkey."""
     from gi.repository import GLib
 
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
     from gnostr.gateway.dm_gateway import SQLiteDMGateway
 
     gw = SQLiteDMGateway()

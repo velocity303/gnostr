@@ -80,7 +80,9 @@ def _mk(ev_id, pubkey="a" * 64, created_at=100, kind=1):
 
 def _patch_glib_dirs(monkeypatch, tmp_path):
     # Database resolves GLib.get_user_data_dir at construction.
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
 
 
 # --- Database: WAL + save_events ---------------------------------------------

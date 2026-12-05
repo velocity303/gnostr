@@ -100,7 +100,12 @@ def test_prepare_youtube_builds_from_local_file():
     idle_calls = []
     with (
         patch.object(r, "_youtube_download", return_value="file:///tmp/x.webm"),
-        patch.object(r.GLib, "idle_add", side_effect=lambda fn, *a: idle_calls.append((fn, a))),
+        patch.object(
+            r.GLib,
+            "idle_add",
+            side_effect=lambda fn, *a: idle_calls.append((fn, a)),
+            create=True,
+        ),
     ):
         r.VideoPlayer._prepare_youtube(
             "https://youtu.be/abc", Mock(), None, True
@@ -119,7 +124,9 @@ def test_prepare_youtube_failure_reports_none():
     cb = Mock()
     with (
         patch.object(r, "_youtube_download", return_value=None),
-        patch.object(r.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a)),
+        patch.object(
+            r.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a), create=True
+        ),
     ):
         r.VideoPlayer._prepare_youtube("https://youtu.be/abc", cb, None, True)
     cb.assert_called_once_with(None)

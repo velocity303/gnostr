@@ -14,7 +14,9 @@ from gnostr.service.feed_pagination import make_source
 
 
 def _patch_glib_dirs(monkeypatch, tmp_path):
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
 
 
 def _mk(ev_id, pubkey, created_at, kind=1):

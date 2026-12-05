@@ -33,7 +33,9 @@ def _v():
 
 
 def _patch_glib_dirs(monkeypatch, tmp_path):
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
 
 
 # -- rank-event validation (R1-R5) ------------------------------------------
