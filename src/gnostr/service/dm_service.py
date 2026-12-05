@@ -3,8 +3,14 @@
 Sits on top of the data-layer `AbstractDMGateway` (see gateway/dm_gateway.py)
 and adds:
 - NIP-44 v2 conversation-key encryption/decryption, reusing the pure-Python,
-  vector-tested primitives in nip44.py. We intentionally do NOT use legacy
-  per-message AES-CBC (deprecated, metadata-leaking): that is dead per spec §4.
+  vector-tested primitives in nip44.py — the primary path for every DM kind
+  and for ALL publishing. We intentionally do NOT use legacy per-message
+  AES-CBC for sending (deprecated, metadata-leaking): that is dead per spec §4.
+  One read-only exception (DM-NIP04, kanban t_82d1a66b): an inbound kind-4
+  whose content is exactly the NIP-04 shape `<b64>?iv=<b64>` decrypts through
+  the existing wallet/nip04 fallback so DMs sent by legacy-only clients (no
+  NIP-44 — e.g. the 2026-11-30 livingonlinux DM) stop sitting permanently
+  undecryptable in the inbox. Legacy NIP-04 is never used to publish.
 - Off-thread decryption so crypto never blocks the UI/main thread (Librem 5).
 - GObject signals emitted on the main context for decrypted messages/errors so
   the UI can react without touching the decrypting worker thread.
@@ -120,13 +126,44 @@ class DMService(GObject.Object):
             self._conv_cache[peer_pubkey] = conv_key
             return conv_key
 
+    def _looks_like_nip04(self, content):
+        """True only for the exact NIP-04 payload shape `<b64>?iv=<b64>`.
+
+        Equivalent to the regex ^[A-Za-z0-9+/=]+\\?iv=[A-Za-z0-9+/=]+$ — written
+        with str ops (charset kept inline) so the AST-extracted tier-1 harness
+        that binds these methods onto a fake self (tests/test_dm_service.py)
+        never needs a module-level `re` injected into the method namespace.
+        The legacy all-hex variant (`<hex>?iv=<hex>`) is a subset of the base64
+        alphabet and matches too, which is right: wallet/nip04._decode_pair
+        tries hex first. A NIP-44 v2 payload can NEVER match — base64 of the
+        nip44 blob contains no `?` — so this classifier cannot misroute one.
+        """
+        sep = content.find("?iv=")
+        if sep < 1 or sep != content.rfind("?iv="):
+            return False  # no separator, empty ciphertext, or a second separator
+        iv = content[sep + 4 :]
+        if not iv:
+            return False
+        chars = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=")
+        return all(c in chars for c in content[:sep]) and all(c in chars for c in iv)
+
     def decrypt(self, event):
         """Decrypt an inbound DM rumor's content to plaintext.
 
-        Derives the conversation key from (our privkey, sender pubkey) and runs
-        NIP-44 v2 decryption via `nip44.decrypt`. Raises `nip44.NIP44Error` on
-        any protocol violation (unknown version byte, MAC mismatch, bad
-        padding/size).
+        NIP-44 v2 is primary: conversation key from (our privkey, sender
+        pubkey), `nip44.decrypt`. Raises `nip44.NIP44Error` on any protocol
+        violation (unknown version byte, MAC mismatch, bad padding/size).
+
+        Read-only NIP-04 fallback (DM-NIP04, kanban t_82d1a66b): a kind-4
+        event whose content exactly matches `<b64>?iv=<b64>` is provably NOT a
+        NIP-44 v2 payload, so it is classified as a nip04 candidate and
+        decrypted through wallet/nip04 with the same account private key the
+        NIP-44 conversations use — legacy-sent DMs finally land as plaintext
+        via schedule_decrypt's gateway.update_content rewrite, exactly like a
+        nip44-decrypted DM. Everything else (kinds 14/44/1059, kind-4 with a
+        NIP-44 payload) never leaves the nip44 path, and publishing is
+        unchanged (always NIP-44). A nip04 failure (wrong keypair) raises like
+        any decrypt error — the row stays visibly encrypted.
         """
         sender = event.get("pubkey") or ""
         if not sender:
@@ -141,6 +178,17 @@ class DMService(GObject.Object):
         our_pk = getattr(self, "_our_pubkey", "") or ""
         if our_pk and sender == our_pk:
             return payload
+        if event.get("kind") == 4 and self._looks_like_nip04(payload):
+            privkey = getattr(self, "_our_privkey", None)
+            if not privkey:
+                raise ValueError("no local private key loaded")
+            # Local import: wallet/ is the zap-only subpackage today; a
+            # module-level import would couple DMService to it permanently and
+            # would not land in the AST-extracted harness namespace. The real
+            # package import resolves through sys.modules in every context.
+            from gnostr.wallet import nip04  # noqa: WPS433 (local import on purpose)
+
+            return nip04.nip04_decrypt(payload, privkey.hex(), sender)
         conv_key = self._conversation_key(sender)
         return nip44.decrypt(payload, conv_key)
 
