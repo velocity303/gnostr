@@ -19,11 +19,14 @@ Gate criteria exercised here:
    through the DM pipeline) returns plaintext AND lands it in dm_messages via
    the real SQLiteDMGateway (schedule_decrypt's update_content rewrite).
 2. a `?iv=`-shaped kind-4 event is classified as a nip04 candidate and never
-   reaches nip44.decrypt (tripwire).
+   reaches nip44.decrypt (tripwire) — INCLUDING when the event is authored by
+   us: the live fixture 10007333...b16e is self-addressed (author ==
+   recipient == our keypair) and nip04 self-decryption is valid.
 3. NIP-44 stays primary: kind-4 with a NIP-44 payload, other kinds, and the
-   self-echo guard all keep their existing behavior; the classifier is proven
-   equivalent to ^[A-Za-z0-9+/=]+\\?iv=[A-Za-z0-9+/=]+$ by fuzzing against the
-   reference regex.
+   verbatim own-echo guard for NIP-44-shaped payloads keep their existing
+   behavior; the classifier is proven equivalent to
+   ^[A-Za-z0-9+/=]+\\?iv=[A-Za-z0-9+/=]+$ by fuzzing against the reference
+   regex.
 4. a nip04 failure (wrong keypair) raises like any decrypt error — the row
    stays visibly encrypted (dm-decrypt-error contract unchanged).
 
@@ -283,15 +286,43 @@ def test_kind_gate_shape_only_fires_for_kind4(alice, bob):
     tripwire.assert_not_called()
 
 
-def test_self_echo_guard_precedes_nip04_route(alice):
-    """Our own kind-4 echo returns the payload verbatim even if nip04-shaped."""
-    payload = "QUJDREVG?iv=aWlpaWlpaWlpaWlpaWk="  # looks nip04-shaped, authored by us
+def test_self_authored_nip04_echo_decrypts_like_the_live_fixture(alice):
+    """Live-fixture semantics (10007333...b16e): author == recipient == us.
+
+    NIP-04 self-decryption is valid (self-addressed ECDH shared secret), so a
+    nip04-shaped kind-4 we authored decrypts to plaintext — it is NOT handed
+    back verbatim by the NIP-44 own-echo guard (probe finding, E2E against
+    wss://bywinhck…4id.local 2026-12-05). Tripwired: nip44.decrypt never runs.
+    """
+    msg = "nip04-selftest-e2e"
+    payload = nip04.nip04_encrypt(msg, alice["priv"], alice["pub"])
+    evt = _event(payload, sender=alice["pub"], recipient=alice["pub"])
+    svc = _svc(alice)
+    n44_trip = MagicMock(
+        side_effect=AssertionError("self nip04 echo must take the nip04 route")
+    )
+    with patch.object(nip44, "decrypt", n44_trip):
+        assert svc.decrypt(evt) == msg
+    n44_trip.assert_not_called()
+
+
+def test_self_echo_nip44_payload_stays_verbatim(alice):
+    """The own-echo guard still protects NIP-44 self-echoes (the original bug)."""
+    payload = "2" + "A1b2C3d4E5f6" * 22  # nip44-shaped: long base64, no '?iv='
     evt = _event(payload, sender=alice["pub"])
     svc = _svc(alice)
-    tripwire = MagicMock(side_effect=AssertionError("self-echo must not decrypt"))
-    with patch.object(nip04, "nip04_decrypt", tripwire):
+    n04_trip = MagicMock(
+        side_effect=AssertionError("self nip44 echo must not take nip04 route")
+    )
+    n44_trip = MagicMock(
+        side_effect=AssertionError("self nip44 echo must stay verbatim")
+    )
+    with patch.object(nip04, "nip04_decrypt", n04_trip), patch.object(
+        nip44, "decrypt", n44_trip
+    ):
         assert svc.decrypt(evt) == payload
-    tripwire.assert_not_called()
+    n04_trip.assert_not_called()
+    n44_trip.assert_not_called()
 
 
 # --- criterion 4: wrong keypair keeps the encrypted-row behavior --------------

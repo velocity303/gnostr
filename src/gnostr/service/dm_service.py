@@ -162,22 +162,22 @@ class DMService(GObject.Object):
         via schedule_decrypt's gateway.update_content rewrite, exactly like a
         nip44-decrypted DM. Everything else (kinds 14/44/1059, kind-4 with a
         NIP-44 payload) never leaves the nip44 path, and publishing is
-        unchanged (always NIP-44). A nip04 failure (wrong keypair) raises like
-        any decrypt error — the row stays visibly encrypted.
+        unchanged (always NIP-44). The fallback runs BEFORE the own-echo
+        guard because nip04 self-decryption is valid (self-addressed fixture
+        10007333...b16e proved it end-to-end), while the verbatim own-echo
+        guard still protects NIP-44 self-echoes. A nip04 failure (wrong
+        keypair) raises like any decrypt error — the row stays visibly
+        encrypted.
         """
         sender = event.get("pubkey") or ""
         if not sender:
             raise ValueError("event has no sender pubkey")
         payload = event.get("content", "")
-        # Our own outbound self-copy is stored as PLAINTEXT (publish_dm), but
-        # relays echo the signed ciphertext back to our kind-4 subscription.
-        # NIP-44 can't decrypt our own payload (sender == us, not the peer the
-        # conversation key was derived with) — recognize the echo by author and
-        # hand back the payload verbatim instead of raising a decrypt error.
-        # getattr: test subclasses may bypass __init__ and lack the attribute.
-        our_pk = getattr(self, "_our_pubkey", "") or ""
-        if our_pk and sender == our_pk:
-            return payload
+        # nip04 check FIRST: unlike NIP-44, NIP-04 can decrypt a payload we
+        # authored OURSELVES (self-addressed ECDH shared secret is valid — E2E
+        # probe 2026-12-05 against live fixture 10007333...b16e authored+
+        # addressed to one keypair decrypted fine), so a nip04-shaped kind-4
+        # takes the nip04 route even when the author is us.
         if event.get("kind") == 4 and self._looks_like_nip04(payload):
             privkey = getattr(self, "_our_privkey", None)
             if not privkey:
@@ -189,6 +189,16 @@ class DMService(GObject.Object):
             from gnostr.wallet import nip04  # noqa: WPS433 (local import on purpose)
 
             return nip04.nip04_decrypt(payload, privkey.hex(), sender)
+        # Our own outbound self-copy is stored as PLAINTEXT (publish_dm), but
+        # relays echo the signed NIP-44 ciphertext back to our kind-4
+        # subscription. NIP-44 can't decrypt our own payload (sender == us,
+        # not the peer the conversation key was derived with) — recognize the
+        # echo by author and hand back the payload verbatim instead of raising
+        # a decrypt error.
+        # getattr: test subclasses may bypass __init__ and lack the attribute.
+        our_pk = getattr(self, "_our_pubkey", "") or ""
+        if our_pk and sender == our_pk:
+            return payload
         conv_key = self._conversation_key(sender)
         return nip44.decrypt(payload, conv_key)
 
