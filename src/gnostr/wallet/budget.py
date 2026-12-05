@@ -34,6 +34,11 @@ def _settings():
         gi.require_version("Gio", "2.0")
         from gi.repository import Gio
 
+        # Missing-schema probe before Settings.new (fatal GLib abort);
+        # same pattern as util/collapse._settings.
+        source = Gio.SettingsSchemaSource.get_default()
+        if source is None or source.lookup("tech.livingonlinux.gnostr", True) is None:
+            return None
         return Gio.Settings.new("tech.livingonlinux.gnostr")
     except Exception:
         return None

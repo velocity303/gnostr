@@ -114,6 +114,13 @@ def _settings():
         gi.require_version("Gio", "2.0")
         from gi.repository import Gio
 
+        # A MISSING compiled schema (dev run from a worktree, redirected
+        # XDG_DATA_HOME, uninstalled user prefix) makes Gio.Settings.new
+        # itself a FATAL GLib abort ("Settings schema ... is not installed")
+        # — not a catchable Python exception. Probe the source first.
+        source = Gio.SettingsSchemaSource.get_default()
+        if source is None or source.lookup(APP_ID, True) is None:
+            return None
         return Gio.Settings.new(APP_ID)
     except Exception:
         return None
@@ -125,6 +132,12 @@ def collapse_chars():
     if s is None:
         return DEFAULT_COLLAPSE_CHARS
     try:
+        # An OLD compiled schema (a new binary run against a stale install,
+        # e.g. flatpak --run against a pre-FEED-TRUNC build dir) makes
+        # get_int() on the unknown key a FATAL GLib abort — not a catchable
+        # Python exception. Membership must be probed before reading.
+        if "feed-collapse-chars" not in s.list_keys():
+            return DEFAULT_COLLAPSE_CHARS
         return normalize_cap(s.get_int("feed-collapse-chars"))
     except Exception:
         return DEFAULT_COLLAPSE_CHARS
@@ -138,6 +151,8 @@ def set_collapse_chars(value):
     if s is None:
         return False
     try:
+        if "feed-collapse-chars" not in s.list_keys():
+            return False
         s.set_int("feed-collapse-chars", normalize_cap(value))
         return True
     except Exception:

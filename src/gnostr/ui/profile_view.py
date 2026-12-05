@@ -7,6 +7,7 @@ from .post_widget import PostWidget, TrustStubWidget
 from ..renderer import ContentRenderer, ImageLoader, VideoPlayer
 from ..nostr_utils import hex_to_npub
 from .. import profile_nips
+from ..util import collapse as collapse_util
 
 
 class ProfileView(Adw.Bin):
@@ -278,6 +279,9 @@ class ProfileView(Adw.Bin):
                     created_at=ev.get("created_at"),
                 )
             else:
+                # FEED-TRUNC (#81): profile posts are the author's timeline —
+                # same collapse ladder as the feed, so one long spam post
+                # cannot make the whole profile page unscrollable.
                 w = PostWidget(
                     self.main_window,
                     ev["pubkey"],
@@ -285,6 +289,7 @@ class ProfileView(Adw.Bin):
                     ev["id"],
                     ev.get("tags", []),
                     is_hero=False,
+                    collapse_cap=collapse_util.collapse_chars(),
                 )
             self.posts_box.append(w)
 

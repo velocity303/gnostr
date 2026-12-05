@@ -346,6 +346,11 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             from gi.repository import Gio
 
+            # Missing-schema probe before Settings.new: an absent compiled
+            # schema aborts GLib fatally, not catchable (see util/collapse).
+            source = Gio.SettingsSchemaSource.get_default()
+            if source is None or source.lookup("tech.livingonlinux.gnostr", True) is None:
+                return True  # same hard fallback as the except branch
             return Gio.Settings.new("tech.livingonlinux.gnostr").get_boolean(
                 "groups-enabled"
             )

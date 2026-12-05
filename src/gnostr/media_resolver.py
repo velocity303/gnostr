@@ -124,7 +124,18 @@ def _settings_get(key, fallback):
         gi.require_version("Gio", "2.0")
         from gi.repository import Gio
 
-        return bool(Gio.Settings.new("tech.livingonlinux.gnostr").get_boolean(key))
+        # Missing-schema probe before Settings.new: an absent compiled schema
+        # aborts GLib fatally (collapse.py/util does the same).
+        source = Gio.SettingsSchemaSource.get_default()
+        if source is None or source.lookup("tech.livingonlinux.gnostr", True) is None:
+            return fallback
+        settings = Gio.Settings.new("tech.livingonlinux.gnostr")
+        # New binary against an OLD compiled schema: get_boolean() on a key
+        # the schema predates is a fatal GLib abort, not a catchable
+        # exception — probe membership first (collapse.py does the same).
+        if key not in settings.list_keys():
+            return fallback
+        return bool(settings.get_boolean(key))
     except Exception:
         return fallback
 
