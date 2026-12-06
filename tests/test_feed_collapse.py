@@ -24,6 +24,7 @@ GSCHEMA = REPO / "data" / "tech.livingonlinux.gnostr.gschema.xml"
 MAIN = REPO / "src" / "gnostr" / "main.py"
 THREAD_VIEW = REPO / "src" / "gnostr" / "ui" / "thread_view.py"
 POST_WIDGET = REPO / "src" / "gnostr" / "ui" / "post_widget.py"
+PROFILE_VIEW = REPO / "src" / "gnostr" / "ui" / "profile_view.py"
 DIALOGS = REPO / "src" / "gnostr" / "dialogs.py"
 
 from gnostr.util import collapse  # noqa: E402
@@ -99,6 +100,44 @@ def test_settings_hard_fallback_without_gi(monkeypatch):
     assert collapse.set_collapse_chars(800) is False
 
 
+def test_stale_schema_without_key_falls_back(monkeypatch):
+    """#81 hardening: a NEW binary against an OLD compiled schema (the exact
+    flatpak --run-against-old-build-dir situation) must fall back to the
+    default. Reading an unknown key with a real Gio is a fatal GLib abort,
+    not a catchable exception — the code has to probe membership first."""
+
+    class StaleSettings:
+        def list_keys(self):
+            return ["relays", "theme-mode"]
+
+    monkeypatch.setattr(collapse, "_settings", lambda: StaleSettings())
+    assert collapse.collapse_chars() == collapse.DEFAULT_COLLAPSE_CHARS
+    assert collapse.set_collapse_chars(800) is False
+
+
+def test_present_schema_reads_and_writes(monkeypatch):
+    """Counterpart guard: the membership probe must not break the normal
+    path — a schema that HAS the key still reads/writes through."""
+
+    class LiveSettings:
+        value = 900
+
+        def list_keys(self):
+            return ["feed-collapse-chars"]
+
+        def get_int(self, key):
+            return self.value
+
+        def set_int(self, key, v):
+            self.value = v
+
+    live = LiveSettings()
+    monkeypatch.setattr(collapse, "_settings", lambda: live)
+    assert collapse.collapse_chars() == 900
+    assert collapse.set_collapse_chars(1200) is True
+    assert collapse.collapse_chars() == 1200
+
+
 # -- GSettings registration ------------------------------------------------------
 
 
@@ -140,6 +179,19 @@ def test_thread_hero_uses_shared_helper_no_hard_slice():
     assert "_HERO_CAP = collapse_util.DEFAULT_COLLAPSE_CHARS" in src
     # THREAD-TRUNC regression guard: the hardcoded slice must stay gone
     assert '[:500]' not in src
+
+
+def test_profile_view_wires_collapse_cap():
+    """#81: the profile timeline follows the same collapse ladder as the
+    feed — every constructed profile PostWidget must receive the cap. Before
+    the fix the profile site built PostWidgets without collapse_cap, so a
+    long post sat fully expanded on the author's page."""
+    src = PROFILE_VIEW.read_text()
+    assert "from ..util import collapse as collapse_util" in src
+    normal_site = src[src.index("is_hero=False"):]
+    assert "collapse_cap=collapse_util.collapse_chars()" in normal_site, (
+        "profile_view PostWidget site lost the FEED-TRUNC cap"
+    )
 
 
 def test_collapse_module_has_no_top_level_gi_import():

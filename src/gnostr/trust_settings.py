@@ -44,6 +44,11 @@ def _settings():
         gi.require_version("Gio", "2.0")
         from gi.repository import Gio
 
+        # Missing-schema probe before Settings.new (fatal GLib abort);
+        # see util/collapse._settings.
+        source = Gio.SettingsSchemaSource.get_default()
+        if source is None or source.lookup(APP_ID, True) is None:
+            return None
         return Gio.Settings.new(APP_ID)
     except Exception:
         return None
@@ -59,6 +64,9 @@ def trust_get(key, fallback=None):
     if s is None:
         return fallback
     try:
+        # OLD-compiled-schema guard (see proxy_settings.proxy_get).
+        if key not in s.list_keys():
+            return fallback
         kind = _TRUST_KEYS[key]
         if kind == "b":
             return s.get_boolean(key)

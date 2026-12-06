@@ -226,6 +226,9 @@ def test_kwargs_reads_gsettings(monkeypatch):
             "proxy-remote-dns": True,
         }
 
+        def list_keys(self):
+            return list(FakeSettings.values)
+
         def get_boolean(self, k):
             return self.values[k]
 

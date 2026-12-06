@@ -166,9 +166,9 @@ class GroupsPage(Gtk.Box):
         try:
             from gi.repository import Gio
 
-            Gio.Settings.new("tech.livingonlinux.gnostr").set_int(
-                "groups-last-sync", int(ev.get("created_at") or 0)
-            )
+            if (_s := Gio.SettingsSchemaSource.get_default()) and _s.lookup("tech.livingonlinux.gnostr", True):
+                Gio.Settings.new("tech.livingonlinux.gnostr").set_int(
+                    "groups-last-sync", int(ev.get("created_at") or 0))
         except Exception:
             pass
         gw = self._gateway()

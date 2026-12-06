@@ -161,6 +161,14 @@ if xvfb_run.found() and gtk_python.found()
   test('test_group_revisit_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_group_revisit_gtk_real.py'],
     timeout: 120)
+  # Real-GTK long-post collapse harness (issue #81): a >cap post must fold to
+  # cap + ellipsis + 'Show more' in the feed timeline, profile timeline and
+  # thread hero (profile View posts previously skipped the fold entirely),
+  # expand to exactly the full body on toggle, survive rapid toggles, and
+  # honor the feed-collapse-chars GSettings cap (0 = no fold). Self-skips 77.
+  test('test_longpost_collapse_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_longpost_collapse_gtk_real.py'],
+    timeout: 180)
   # Real-GTK Communities contract (NIPW-LFUX-3, brief §2.1–§2.4.4): the
   # GroupDetailPage header card (title-2, dim relay/status/flags), verb
   # semantics (Join suggested / Leave destructive / Post suggested), apply-

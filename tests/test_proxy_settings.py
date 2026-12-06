@@ -18,11 +18,16 @@ _DIALOGS = os.path.join(_REPO, "src", "gnostr", "dialogs.py")
 
 
 class FakeSettings:
-    """Minimal Gio.Settings stand-in: dict-backed get/set per GVariant type."""
+    """Minimal Gio.Settings stand-in: dict-backed get/set per GVariant type.
+    list_keys mirrors the real object: production readers probe membership
+    before get_* (a real Gio g_errors on a key the schema predates)."""
 
     def __init__(self, values=None):
         self.values = dict(values or {})
         self.writes = []
+
+    def list_keys(self):
+        return list(self.values)
 
     def get_boolean(self, key):
         return self.values[key]
