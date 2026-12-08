@@ -58,6 +58,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.client.connect("publish-result", self.on_publish_result)
         self.client.connect("relay-log-updated", self.on_relay_log_updated)
         self.client.connect("dm-unreachable", self.on_dm_unreachable)
+        # NIPW-UA 3.7 (spec legible-failures-v1 §4/§3): the failure card owns
+        # these two channels; publish failures ride the existing
+        # publish-result signal already connected above.
+        self.client.connect("subscribe-failed", self.on_subscribe_failed)
+        self.client.connect("device-queue-updated", self.on_device_queue_updated)
         # NIPW-P1 (NIP-B7/BUD-03): read-side Blossom recovery for dead
         # content-addressed media. The resolver is fed by the client's
         # kind-10063 relay traffic and consulted from the media loaders'
@@ -132,6 +137,16 @@ class MainWindow(Adw.ApplicationWindow):
         self.main_stack = Adw.ViewStack()
         self.main_stack.set_vexpand(True)
         self._root_box.append(self.main_stack)
+        # NIPW-UA 3.7 (spec legible-failures-v1 §1): the plain-language failure
+        # card — docked above the content stack so it is visible on every page,
+        # carries every publish/subscribe failure, and starts hidden. Raw
+        # OK/CLOSED frames move into its Details drawer: same information,
+        # lower prominence (power users lose nothing).
+        from gnostr.ui.failure_card import FailureCard
+
+        self.failure_card = FailureCard(self)
+        self.failure_card.set_retry_handler(self._on_failure_retry)
+        self._root_box.insert_child_above(self.main_stack, self.failure_card)
 
         # FAB Button — place on the split view's content page via its own overlay.
         # "edit-create-symbolic" is NOT in Adwaita/Phosh (verified: absent from
@@ -703,7 +718,14 @@ class MainWindow(Adw.ApplicationWindow):
             if self.client.publish_post(text, extra_tags=media_tags):
                 self.add_toast(Adw.Toast(title="Post Published"))
             else:
-                self.add_toast(Adw.Toast(title="Failed to Publish Post"))
+                # NIPW-UA 3.7 §2: composer failure without a signer is a
+                # key/signer problem, not a network one — the doctrine's
+                # "your key" bucket, rendered as the same card everywhere.
+                card = getattr(self, "failure_card", None)
+                if card is not None:
+                    card.show_signer_failure()
+                else:
+                    self.add_toast(Adw.Toast(title="Failed to Publish Post"))
 
         win = ComposeWindow(self, handle_post)
         win.present()
@@ -1109,14 +1131,106 @@ class MainWindow(Adw.ApplicationWindow):
     def _sweep_publishes(self):
         # Callback for GLib.timeout_add_seconds — returns True to keep repeating.
         self.client.sweep_pending_publishes()
+        # NIPW-UA 3.7 (spec legible-failures-v1 §3): ride the same 15s clock
+        # for the device queue — unreachable-class rejections get a bounded
+        # automatic round; policy rejections never auto-refire (see
+        # flush_device_queue).
+        flush = getattr(self.client, "flush_device_queue", None)
+        if callable(flush):
+            try:
+                flush()
+            except Exception:
+                pass
         return True
 
     def on_publish_result(self, client, event_id, accepted, message, relay_url, label):
         # Feedback for whether likes/follows/reposts/replies reached a relay.
         if accepted:
+            card = getattr(self, "failure_card", None)
+            if card is not None:
+                card.dismiss_for(event_id)
             self.add_toast(Adw.Toast(title=f"{label} ✓"))
-        else:
+            return
+        # NIPW-UA 3.7 (spec legible-failures-v1 §2): the plain-language card
+        # replaces the old "{label} failed: <raw OK message>" toast. Nothing
+        # is lost — the raw frames stay one tap away in the card's Details
+        # drawer (and in the Settings relay log), the doctrine just lowers
+        # their prominence for a first-time user.
+        stats = {}
+        try:
+            stats = (getattr(client, "publish_stats", None) or {}).get(event_id) or {}
+        except Exception:
+            pass
+        queued = 0
+        count_fn = getattr(client, "device_queue_count", None)
+        if callable(count_fn):
+            try:
+                queued = count_fn()
+            except Exception:
+                queued = 0
+        card = getattr(self, "failure_card", None)
+        if card is None:
+            # Duck-typed window fakes in the older suites predate the card —
+            # they keep the original toast path so their assertions hold.
             self.add_toast(Adw.Toast(title=f"{label} failed: {message}"))
+            return
+        frames = []
+        try:
+            frames = list(client.relay_log)[-8:]
+        except Exception:
+            pass
+        card.show_publish_failure(
+            label=label or "Post",
+            message=str(message or ""),
+            relay_url=relay_url or "",
+            sent=int(stats.get("sent") or 0),
+            total=int(stats.get("total") or 0),
+            queued=int(queued),
+            frames=frames,
+            event_id=event_id,
+        )
+
+    # --- NIPW-UA 3.7 failure-card channels (spec legible-failures-v1 §2-§4) ---
+
+    def on_subscribe_failed(self, client, sub_id, relay_url, reason):
+        # A live subscription was refused and could not be re-opened: the feed
+        # may be INCOMPLETE, so the user must know it (spec §4). The CLOSED
+        # line itself stays in Details.
+        card = getattr(self, "failure_card", None)
+        if card is None:
+            return
+        frames = []
+        try:
+            frames = list(client.relay_log)[-8:]
+        except Exception:
+            pass
+        card.show_subscribe_failure(relay_url=relay_url, reason=reason, frames=frames)
+
+    def on_device_queue_updated(self, client, count):
+        # The queue line lives on the failure card; 0 hides it (and the card
+        # if nothing else is pending on it).
+        card = getattr(self, "failure_card", None)
+        if card is not None:
+            card.set_queue_count(count if isinstance(count, int) else 0)
+
+    def _on_failure_retry(self):
+        # The card's "Retry now" (spec §3/§4): re-fire every queued event
+        # (attempt budget reset — the user asked for this round), then re-REQ
+        # subscriptions that were refused.
+        flush = getattr(self.client, "flush_device_queue", None)
+        if callable(flush):
+            try:
+                flush(manual=True)
+            except Exception:
+                pass
+        retry_subs = getattr(self, "client", None)
+        if retry_subs is not None:
+            fn = getattr(retry_subs, "retry_failed_subscriptions", None)
+            if callable(fn):
+                try:
+                    fn()
+                except Exception:
+                    pass
 
     def on_relay_log_updated(self, client, line):
         # The Settings → Relays page owns the log now (§C trim); it

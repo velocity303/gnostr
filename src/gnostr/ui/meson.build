@@ -18,6 +18,7 @@ install_data(
     'icons.py',
     'derive_key.py',
     'compose_box.py',
+    'failure_card.py',
   ],
   install_dir: pkgdatadir / pkg_name / 'ui'
 )
