@@ -322,6 +322,199 @@ def test_tally_behind_flag(monkeypatch):
     assert goals.tally_enabled() is False
 
 
+# --- F1 tally wiring: verified-zaps table is the candidate source ----------
+# Gate finding (t_0c6e7ca1): kind 9735 NEVER reaches the events feed table
+# (NostrClient._handle_event routes every 9735 to the verification queue
+# and returns; the verified receipt persists only in `zaps` via
+# Database.save_zap), so the shipped get_feed_kind(9735) query was
+# provably empty and the flag-gated bar could never show progress.
+
+
+def test_tally_verified_zaps_sums_cutoff_and_skips():
+    card = _canon_card()
+    rows = [
+        {"sender": SENDER_PUB, "msat": 100000, "comment": "", "ts": 1780000001},
+        {"sender": SENDER_PUB, "msat": 50000, "comment": "", "ts": 1780000002},
+        {"sender": SENDER_PUB, "msat": 0, "comment": "", "ts": 1780000003},
+    ]
+    p = goals.tally_verified_zaps(card, rows)
+    assert p is not None
+    assert p.goal_id == CANON_ID
+    assert p.sum_msat == 150000
+    assert p.matched == 2
+    assert p.skipped == 1  # never silently zeroed
+    assert p.progress_pct == min(100, round(150000 * 100 / 210000))
+
+    closed = goals.parse_goal(
+        _goal(
+            id=CANON_ID,
+            tags=[
+                ["relays", "wss://a.relay"],
+                ["amount", "10000"],
+                ["closed_at", "1781000000"],
+            ],
+        ),
+        now=1781000010,
+    )
+    p2 = goals.tally_verified_zaps(
+        closed,
+        [
+            {"msat": 3000, "ts": 1780999999},  # 1s earlier: counts
+            {"msat": 2000, "ts": 1781000000},  # exact closed_at: counts
+            {"msat": 5000, "ts": 1781000001},  # 1s later: excluded
+        ],
+    )
+    assert p2 is not None and p2.sum_msat == 5000 and p2.matched == 2
+    assert goals.tally_verified_zaps(_malformed_card(), rows) is None
+
+
+def _malformed_card():
+    return goals.parse_goal(_goal(tags=[["summary", "x"]]), now=1)
+
+
+def test_verified_zap_row_moves_the_bar_f1(tmp_path, monkeypatch):
+    """DB-level repro of F1 (gi mocked, real SQLite): save_zap lands the
+    verified receipt in `zaps`; get_feed_kind(9735) is provably empty —
+    zaps_for_event must answer and produce a NON-ZERO bar fraction."""
+    from gi.repository import GLib  # noqa: E402 - conftest mock
+
+    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    from gnostr.database import Database
+
+    db = Database()
+    goal = dict(CANON_GOAL, id=CANON_ID)
+    db.save_event(goal)
+
+    def _zapr(rid, msat, ts):
+        return {
+            "event_id": f"{rid}" * 64,
+            "bolt11": f"lnbc{msat}n1zapr{rid}",
+            "request_id": f"q{rid}" * 64,
+            "sender": SENDER_PUB,
+            "recipient": A_PUB,
+            "target_e": CANON_ID,
+            "amount_msat": msat,
+            "comment": "zap",
+            "ts": ts,
+        }
+
+    db.save_zap(_zapr("1", 100000, 1780000001))
+    db.save_zap(_zapr("2", 50000, 1780000002))
+    # relay echo of receipt 1 (same event id): deduped by event_id PK
+    db.save_zap(_zapr("1", 100000, 1780000001))
+
+    # F1 ground truth on the real DB: 9735 never reaches the feed table.
+    assert db.get_feed_kind(goals.KIND_ZAP_RECEIPT, limit=100) == []
+
+    rows = db.zaps_for_event(CANON_ID)
+    assert len(rows) == 2  # echo dedupe holds
+    card = _canon_card()
+    p_old = goals.tally_goal_progress(card, [])  # the shipped source
+    assert p_old is not None and p_old.sum_msat == 0 and p_old.matched == 0
+    p = goals.tally_verified_zaps(card, rows)
+    assert p is not None and p.sum_msat == 150000 and p.matched == 2
+    assert 0.0 < p.progress_pct / 100.0 <= 1.0  # non-zero bar fraction
+
+
+def test_render_card_bar_wired_to_verified_zaps(monkeypatch):
+    """_render_card (ast-bound, fake self + fake widgets) must source the
+    bar from db.zaps_for_event(card.id) and NEVER from the feed table."""
+    import gnostr.ui.goals_page as gp
+
+    monkeypatch.setenv(goals.TALLY_ENV_VAR, "1")
+
+    tree = ast.parse(open(_GOALS_PAGE_PATH, encoding="utf-8").read())
+    cls = next(
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "GoalsPage"
+    )
+    fns = [
+        n
+        for n in cls.body
+        if isinstance(n, ast.FunctionDef) and n.name == "_render_card"
+    ]
+    assert fns, "_render_card not found in GoalsPage"
+    ns = {
+        "__name__": "gnostr.ui.goals_page",
+        "__package__": "gnostr.ui",
+        "goals": goals,
+        "nostr_utils": __import__("gnostr.nostr_utils", fromlist=["x"]),
+        "Gtk": gp.Gtk,
+        "Adw": gp.Adw,
+        "_ago": lambda ts: "",
+        "_short_pk": lambda pk: (pk or "")[:8],
+    }
+    exec(compile(ast.Module(body=fns, type_ignores=[]), _GOALS_PAGE_PATH, "exec"), ns)
+
+    bars = []
+    fake_bar = types.SimpleNamespace(
+        set_fraction=bars.append,
+        set_show_text=lambda *_: None,
+        set_text=lambda *_: None,
+    )
+    monkeypatch.setattr(gp.Gtk, "ProgressBar", lambda: fake_bar)
+    monkeypatch.setattr(
+        gp.Gtk,
+        "Box",
+        lambda **kw: types.SimpleNamespace(
+            append=lambda *_: None,
+            set_margin_top=lambda *_: None,
+            set_margin_bottom=lambda *_: None,
+            set_margin_start=lambda *_: None,
+            set_margin_end=lambda *_: None,
+            add_css_class=lambda *_: None,
+            set_halign=lambda *_: None,
+        ),
+    )
+    monkeypatch.setattr(
+        gp.Gtk,
+        "Label",
+        lambda **kw: types.SimpleNamespace(
+            add_css_class=lambda *_: None,
+            set_wrap=lambda *_: None,
+            set_xalign=lambda *_: None,
+        ),
+    )
+    monkeypatch.setattr(
+        gp.Gtk,
+        "Button",
+        lambda **kw: types.SimpleNamespace(
+            add_css_class=lambda *_: None, connect=lambda *_: None
+        ),
+    )
+    monkeypatch.setattr(
+        gp.Gtk, "ListBoxRow", lambda: types.SimpleNamespace(set_child=lambda *_: None)
+    )
+
+    db = types.SimpleNamespace(
+        get_profile=lambda pk: None,
+        zaps_for_event=lambda goal_id: [
+            {"sender": SENDER_PUB, "msat": 150000, "comment": "", "ts": 1780000001}
+        ],
+    )
+    live_cap = next(
+        ast.literal_eval(st.value)
+        for st in cls.body
+        if isinstance(st, ast.Assign)
+        and isinstance(st.targets[0], ast.Name)
+        and st.targets[0].id == "GOAL_LIVE_CAP"
+    )
+    page = types.SimpleNamespace(
+        db=db,
+        list_box=types.SimpleNamespace(append=lambda *_: None, insert=lambda *_: None),
+        _row_by_id={},
+        _cards={},
+        _rows_pooled=0,
+        GOAL_LIVE_CAP=live_cap,
+    )
+    ns["_render_card"](page, _canon_card())
+    assert bars == [0.71]  # 150000/210000 -> pct 71 -> non-zero bar fraction
+
+    # The F1 regression guard: the feed-table CALL is gone from the method
+    # (AST-based, so explanatory comments never trip it).
+    called = {n.attr for n in ast.walk(fns[0]) if isinstance(n, ast.Attribute)}
+    assert "zaps_for_event" in called and "get_feed_kind" not in called
+
+
 # --- opt-in section wiring (spec filter shape + pagination posture) --------
 
 

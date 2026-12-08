@@ -16,11 +16,14 @@ Row states (spec §GoalCard + live-probe posture):
     chip, no Zap button. Recorded in the spec report.
 
 Progress tally: gated behind goals.tally_enabled() (GNOSTR_GOALS_TALLY)
-until the live goal-zap E2E settles the receipt query form — the tally
-itself (goals.tally_goal_progress, closed_at cutoff) is unit-tested
-unconditionally and reads the 9735 receipts already persisted by the
-zap-ingest path (subscribe_zaps' #z filter covers receipts whose zap tag
-names a followed author — the goal author IS followed here).
+until the live goal-zap E2E settles. Candidate source is the VERIFIED-zap
+table (db.zaps_for_event(card.id)) — gate decision F1: kind 9735 never
+reaches the events feed table (NostrClient._handle_event routes every
+9735 to the verification queue and the verified receipt persists only in
+`zaps`), so the old get_feed_kind(9735) query was provably empty and the
+bar could never move. The tally itself (goals.tally_verified_zaps,
+closed_at cutoff on the stored 9735 created_at) is unit-tested
+unconditionally.
 
 Zap-to-goal: the reader-page pattern (start_zap -> ZapFlow) with the
 goal's relays tag copied VERBATIM via start_zap(goal_relays=...) — the
@@ -280,19 +283,21 @@ class GoalsPage(Gtk.Box):
         box.append(meta)
 
         # Progress tally — behind the spec flag (GNOSTR_GOALS_TALLY) until
-        # the live goal-zap E2E settles the query form (report §3). The
-        # candidate receipts are the 9735s already persisted by the
-        # zap-ingest path; tally/cutoff logic is unit-tested regardless.
+        # the live goal-zap E2E settles (report §3). Gate decision F1: the
+        # candidates are the VERIFIED zap rows of THIS goal from the `zaps`
+        # table (db.zaps_for_event) — kind 9735 never reaches the feed
+        # table (NostrClient._handle_event routes every 9735 to the
+        # verification queue), so a get_feed_kind(9735) query is provably
+        # empty. The zaps rows are already signature-verified, relay-echo
+        # deduped (event_id PK + bolt11), and carry the amount decoded
+        # from the invoice at ingest; ts is the 9735's created_at, so the
+        # closed_at cutoff applies unchanged. tally/cutoff logic is
+        # unit-tested regardless (goals.tally_verified_zaps).
         if goals.tally_enabled() and not card.malformed:
             progress = None
             try:
-                receipts = (
-                    self.db.get_feed_kind(
-                        goals.KIND_ZAP_RECEIPT, limit=self.GOAL_SCAN_LIMIT
-                    )
-                    or []
-                )
-                progress = goals.tally_goal_progress(card, receipts)
+                rows = self.db.zaps_for_event(card.id) if self.db is not None else []
+                progress = goals.tally_verified_zaps(card, rows or [])
             except Exception:
                 progress = None
             if progress is not None:

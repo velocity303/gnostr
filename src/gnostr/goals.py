@@ -352,3 +352,52 @@ def tally_goal_progress(card: GoalCard, receipts) -> GoalProgress | None:
         matched=matched,
         skipped=skipped,
     )
+
+
+def tally_verified_zaps(card: GoalCard, rows) -> GoalProgress | None:
+    """Progress tally from the VERIFIED-zap rows (Database.zaps_for_event
+    -> the `zaps` table). Gate decision F1 (tally wiring card): the feed
+    table can NEVER answer the tally — NostrClient._handle_event routes
+    every 9735 to the verification queue and returns, so kind 9735 never
+    reaches get_feed_kind; the verified receipt persists only in `zaps`
+    (PK event_id, bolt11-deduped, msat decoded from the invoice at
+    ingest). The per-goal candidates are therefore db.zaps_for_event(
+    card.id) rows: already signature-verified and relay-echo deduped.
+
+    `ts` is the 9735's created_at, so the closed_at cutoff semantics are
+    identical (count iff ts <= closed_at). A row whose amount is missing
+    or non-positive is counted in `skipped`, never silently zeroed.
+
+    NOTE for any FUTURE live relay gather via goal_receipts_filter: the
+    same receipt is echoed by 5-6 goal relays (verified live 2026-11-26),
+    so receipts MUST be deduped by event id across relays, and 26% of
+    live receipts (16/61) have an inner-9734 WITHOUT an amount tag — the
+    amount lives only in the bolt11 invoice. tally_goal_progress already
+    skips those; a gather must add the invoice-decoded amount as a
+    fallback (the zaps-table path reads it decoded at ingest, which is
+    why it is the shipped source)."""
+    if card.malformed or not card.amount_msat:
+        return None
+    total = 0
+    matched = 0
+    skipped = 0
+    closed_at = card.closed_at
+    for r in rows or []:
+        try:
+            amt = int(r.get("msat") or 0)
+        except (TypeError, ValueError):
+            amt = 0
+        if amt <= 0:
+            skipped += 1
+            continue
+        if closed_at is not None and int(r.get("ts") or 0) > closed_at:
+            continue  # post-close receipt: never counted
+        total += amt
+        matched += 1
+    return GoalProgress(
+        goal_id=card.id,
+        amount_msat=card.amount_msat,
+        sum_msat=total,
+        matched=matched,
+        skipped=skipped,
+    )
