@@ -67,6 +67,28 @@ def main() -> int:
     wire_touched = sorted(
         {p for p in tracked + untracked if p.startswith(WIRE_PATHS)}
     )
+    # Bucket token hits by scope. The contract is wire-module purity, not
+    # token absence: src/gnostr/vocab.py is the ONLY home of user-facing
+    # strings, and those strings legitimately mention wss:// / NIP-nn
+    # (tooltips keep the technical name reachable); docs/ and tools/ carry
+    # evidence and tooling. Only a hit inside a wire module fails the gate.
+
+    def _bucket(path):
+        if path.startswith(WIRE_PATHS):
+            return "wire"
+        if path == "src/gnostr/vocab.py":
+            return "glossary"
+        if path.startswith(("docs/", "tools/", "tests/")):
+            return "docs/tools/tests"
+        return "other UI"
+
+    added_by_bucket = {}
+    for path, text in added_wire_hits:
+        added_by_bucket.setdefault(_bucket(path), []).append((path, text))
+    removed_by_bucket = {}
+    for path, text in removed_wire_hits:
+        removed_by_bucket.setdefault(_bucket(path), []).append((path, text))
+    wire_hits = added_by_bucket.get("wire", []) + removed_by_bucket.get("wire", [])
     vocab_calls = sum(
         1
         for line in git("diff", "-U0", base).splitlines()
@@ -101,10 +123,22 @@ def main() -> int:
         "",
         f"- Wire-layer files touched: **{len(wire_touched)}** "
         f"{'(clean)' if not wire_touched else wire_touched}",
-        f"- Added diff lines carrying protocol tokens "
-        f"(kinds=, subscribe/REQ frames, EOSE/CLOSED, NIP-nn, kind==n, wss:// URLs): "
-        f"**{len(added_wire_hits)}**",
-        f"- Removed diff lines carrying the same tokens: **{len(removed_wire_hits)}**",
+        "- Added diff lines carrying protocol tokens "
+        "(kinds=, subscribe/REQ frames, EOSE/CLOSED, NIP-nn, kind==n, wss:// URLs), "
+        "bucketed by scope — the contract is wire-module purity, not token "
+        "absence: `src/gnostr/vocab.py` is the only home of user-facing strings "
+        "and its tooltips keep technical names (wss://, NIP-nn) reachable:",
+        f"  - **wire modules: {len(added_by_bucket.get('wire', []))}** (must be 0)",
+        f"  - glossary (`src/gnostr/vocab.py`): "
+        f"{len(added_by_bucket.get('glossary', []))} (user-facing strings by design)",
+        f"  - docs/tools/tests (evidence + tooling): "
+        f"{len(added_by_bucket.get('docs/tools/tests', []))}",
+        f"  - other UI files: {len(added_by_bucket.get('other UI', []))}",
+        f"- Removed diff lines carrying the same tokens: **{len(removed_wire_hits)}** "
+        f"(glossary {len(removed_by_bucket.get('glossary', []))}, "
+        f"docs/tools/tests {len(removed_by_bucket.get('docs/tools/tests', []))}, "
+        f"other UI {len(removed_by_bucket.get('other UI', []))}, "
+        f"wire {len(removed_by_bucket.get('wire', []))})",
         f"- Added lines calling the vocabulary layer (`vocab.text/tip/attach/get/set`): "
         f"**{vocab_calls}**",
         "",
@@ -120,9 +154,10 @@ def main() -> int:
     print(f"wrote {OUT}")
     print(f"wire_touched={len(wire_touched)} "
           f"added_wire_hits={len(added_wire_hits)} "
+          f"(wire-module hits={len(wire_hits)}) "
           f"removed_wire_hits={len(removed_wire_hits)} vocab_calls={vocab_calls}")
-    if wire_touched:
-        print("FAIL: vocabulary pass touched a wire-layer file")
+    if wire_touched or wire_hits:
+        print("FAIL: vocabulary pass touched the wire layer")
         return 1
     return 0
 
