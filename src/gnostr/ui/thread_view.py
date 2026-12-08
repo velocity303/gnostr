@@ -116,8 +116,11 @@ class ThreadView(Adw.Bin):
         replies = self.main_window.db.get_replies(event_id)
         for ev in replies:
             # trust-shield-v1 §3.2: replies collapse per policy; the thread
-            # hero and context-chain ancestors never collapse.
-            if self.main_window.client.trust_shield_decide(ev["pubkey"]) == "collapse":
+            # hero and context-chain ancestors never collapse. The event
+            # rides along for the nipw-bot-guard-v1 reply-timing rung.
+            if self.main_window.client.trust_shield_decide(
+                ev["pubkey"], event=ev
+            ) == "collapse":
                 w = TrustStubWidget(
                     self.main_window,
                     ev["pubkey"],
@@ -316,7 +319,9 @@ class ThreadView(Adw.Bin):
     def _append_replies_dfs(self, parent_id, children, depth):
         for ev in children.get(parent_id, []):
             # trust-shield-v1 §3.2: nested replies collapse per policy.
-            if self.main_window.client.trust_shield_decide(ev["pubkey"]) == "collapse":
+            if self.main_window.client.trust_shield_decide(
+                ev["pubkey"], event=ev
+            ) == "collapse":
                 w = TrustStubWidget(
                     self.main_window,
                     ev["pubkey"],

@@ -805,6 +805,44 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         )
         g.add(self.trust_enabled_row)
 
+        # nipw-bot-guard-v1: reply-timing rung rows. The flag DEFAULTS ON
+        # (James 2026-12-08 override); the rung only bites while Trust
+        # Shield itself is on, so these rows are inert until the master
+        # toggle is set. notify:: handlers take (row, GParamSpec) — the
+        # FLX1 lesson: a one-arg handler silently never runs.
+        self.trust_bot_row = Adw.SwitchRow(
+            title="Bot guard",
+            subtitle="Collapse replies from unfollowed authors that land within the bot window of their parent",
+        )
+        self.trust_bot_row.set_active(bool(ts.trust_get("trust-shield-bot-guard")))
+        self.trust_bot_row.connect(
+            "notify::active",
+            lambda r, _ps: ts.trust_set("trust-shield-bot-guard", r.get_active()),
+        )
+        g.add(self.trust_bot_row)
+
+        self.trust_bot_spin = Gtk.SpinButton()
+        self.trust_bot_spin.set_adjustment(
+            Gtk.Adjustment(
+                value=float(ts.trust_get("trust-shield-bot-window")),
+                lower=0,
+                upper=60,
+                step_increment=1,
+                page_increment=5,
+            )
+        )
+        self.trust_bot_spin.set_numeric(True)
+        bot_window_row = Adw.ActionRow(
+            title="Bot window (s)",
+            subtitle="How close to its parent a reply must land to count as a bot reply (0–60 s)",
+        )
+        bot_window_row.add_suffix(self.trust_bot_spin)
+        self.trust_bot_spin.connect(
+            "notify::value",
+            lambda w, _ps: ts.trust_set("trust-shield-bot-window", int(w.get_value())),
+        )
+        g.add(bot_window_row)
+
         self.trust_provider_row = Adw.EntryRow(title="Reputation provider")
         self.trust_provider_row.set_text(ts.trust_get("trust-shield-provider"))
         self.trust_provider_row.set_title("Reputation provider")

@@ -3995,12 +3995,16 @@ class NostrClient(GObject.Object):
             if provider:
                 self.db.purge_other_trust_ranks(provider)
 
-    def trust_shield_decide(self, author_pk):
+    def trust_shield_decide(self, author_pk, event=None):
         """Feed-pipeline hook (spec §3.1/§3.3): 'normal' | 'collapse'.
         Always 'normal' while the flag is off, unset, or the provider relay
         proved unreachable this session (§1.4). Side effect: a rendered
         author with no fresh rank row joins the pending fetch set (§2 —
-        lazy, rendered authors only, never a bulk pull)."""
+        lazy, rendered authors only, never a bulk pull). `event` (the row
+        being rendered) enables the nipw-bot-guard-v1 reply-timing rung:
+        a fast unfollowed reply to a resolvable parent collapses even with
+        no rank. Without an event (or with the bot-guard flag off) the
+        ladder is byte-for-byte the pre-rung behavior."""
         if self._trust_dead or not self._trust_active():
             return trust_shield.NORMAL
         if author_pk == self.my_pubkey:
@@ -4010,6 +4014,16 @@ class NostrClient(GObject.Object):
             return trust_shield.NORMAL  # E2
         if author_pk in self._trust_revealed:
             return trust_shield.NORMAL  # 'Show post' (session)
+        bot_guarded = False
+        if event is not None and trust_settings.trust_get(
+            "trust-shield-bot-guard"
+        ):
+            bot_guarded = trust_shield.bot_candidate(
+                event,
+                self._trust_parent_created_at(event),
+                trust_settings.trust_get("trust-shield-bot-window"),
+                author_pk in follows,
+            )
         provider = trust_settings.trust_get("trust-shield-provider")
         rank = None
         row = self.db.get_trust_rank(provider, author_pk)
@@ -4027,7 +4041,30 @@ class NostrClient(GObject.Object):
             trust_settings.trust_get("trust-shield-threshold"),
             follows,
             self.my_pubkey,
-        ).decide(author_pk, rank)
+        ).decide(author_pk, rank, bot_guarded)
+
+    def _trust_parent_created_at(self, event):
+        """nipw-bot-guard-v1: resolve a reply's parent timestamp through
+        the e-tag chain (last e-tag = direct parent, house NIP-10
+        convention) -> database.get_event_by_id. Unresolvable -> None, and
+        the reply is NOT gated (cost-safe default, v2 vector case 5).
+        Kinds 4/44 and non-replies resolve to None (never gated)."""
+        try:
+            if event.get("kind") != 1:
+                return None
+        except AttributeError:
+            return None
+        parent_id = trust_shield.parent_event_id(event)
+        if not parent_id:
+            return None
+        try:
+            parent = self.db.get_event_by_id(parent_id)
+        except Exception:
+            return None
+        if not isinstance(parent, dict):
+            return None
+        created_at = parent.get("created_at")
+        return created_at if isinstance(created_at, int) else None
 
     def trust_shield_reveal(self, author_pk):
         """'Show post': reveal this author for the session (not persisted —
