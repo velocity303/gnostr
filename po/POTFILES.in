@@ -3,6 +3,7 @@
 data/tech.livingonlinux.gnostr.desktop.in
 data/tech.livingonlinux.gnostr.metainfo.xml.in
 data/tech.livingonlinux.gnostr.gschema.xml
+src/gnostr/renderer.py
 src/main.py
 src/window.py
 src/window.ui

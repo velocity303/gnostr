@@ -1451,6 +1451,11 @@ class GnostrApp(Adw.Application):
             ".success { color: @success_color; }"
             ".warning { color: @warning_color; }"
             ".error { color: @error_color; }"
+            # VID-DECODE-UX: the label shown over a video area when decodebin3
+            # found no video pad (codec gap or dead/404 media). Brand ink
+            # (@text_color), dimmed so it reads as a note, not an error shout.
+            ".video-unsupported { color: alpha(@text_color, 0.75);"
+            " padding: 8px 12px; font-size: 0.95em; }"
         )
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
