@@ -493,7 +493,12 @@ def mute_set_match(own_state, set_records, ev):
     enabled 30029 set matches it. Returns the ShieldMatch (own wins, then
     sets in subscription order) so the UI can name the set and its author;
     None when nothing matches. `set_records` is an iterable of records from
-    parse_shareable_mute_set (already filtered to enabled + capped)."""
+    parse_shareable_mute_set (already filtered to enabled + capped).
+
+    Mute Carrier Bridge (proposal P3): a record may carry `origin` (e.g.
+    'friend' for a friend kind-10000 list, coord 'friend:<pubkey>'); the
+    match reports that origin so the UI can attribute the hide. Own-list
+    priority and record order are unchanged."""
     hit = mute_state_match(own_state, ev)
     if hit is not None:
         return ShieldMatch("own", hit[0], hit[1])
@@ -501,7 +506,7 @@ def mute_set_match(own_state, set_records, ev):
         hit = mute_state_match(rec.get("state"), ev)
         if hit is not None:
             return ShieldMatch(
-                "set",
+                rec.get("origin") or "set",
                 hit[0],
                 hit[1],
                 rec.get("coord", ""),
@@ -573,6 +578,96 @@ def resolve_sets_req(coords, authors_per_req=50, limit=200):
             }
         )
     return out
+
+
+# ---------------------------------------------------------------------------
+# NIPW Mute Carrier Bridge (proposal P3, spec nipw-mute-carrier-bridge-v1):
+# a followed friend's PUBLIC kind-10000 mute list as a second carrier.
+# kind-10000 is NOT addressable, so a 10026 cannot a-tag it — the bridge is a
+# separate follow-only snapshot REQ per friend, and each friend list becomes
+# an additional list_id 'friend:<pubkey>' handed to the pinned filter ABI
+# (apply_mute_filter / mute_set_match) so house priority order (own list
+# first) and the total-cap guard (overlay_sets) apply unchanged.
+# Pure functions — the client/db own fetch + persistence.
+# ---------------------------------------------------------------------------
+
+FRIEND_LIST_ID_PREFIX = "friend:"
+
+
+def friend_list_id(pubkey):
+    """Bridge list_id for a friend's kind-10000 list: 'friend:<pubkey-hex>'.
+    '' for anything that is not 64-hex (never a silent partial id)."""
+    pk = str(pubkey or "").lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", pk):
+        return ""
+    return FRIEND_LIST_ID_PREFIX + pk
+
+
+def friend_bridge_reqs(follow_hexes, self_pubkey=None):
+    """REQ filters for the bridge: one follow-only snapshot REQ per friend,
+    each exactly the pinned shape {"kinds":[10000],"authors":[<friend>],
+    "limit":1}. One REQ per friend (not one REQ with all authors): 'limit'
+    is global in NIP-01, so a multi-author filter with limit 1 would deliver
+    a single friend's list; kind-10000 is replaceable, so the per-author REQ
+    is the correct latest-list snapshot. Non-hex entries and self are
+    dropped; order preserved, deduped."""
+    seen = set()
+    out = []
+    for pk in follow_hexes or ():
+        pk = str(pk or "").lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", pk):
+            continue
+        if self_pubkey and pk == str(self_pubkey).lower():
+            continue
+        if pk in seen:
+            continue
+        seen.add(pk)
+        out.append({"kinds": [KIND_MUTES], "authors": [pk], "limit": 1})
+    return out
+
+
+def parse_friend_mute_list(ev):
+    """Friend kind-10000 event -> overlay record keyed by list_id
+    'friend:<pubkey>', shaped like parse_shareable_mute_set so it flows
+    through overlay_sets / mute_set_match unchanged. PUBLIC tags only:
+    parse_mute_event reads tags, and a friend's private entries are
+    NIP-44-encrypted in content — unreadable by design, never an error.
+    None for non-10000 events or non-hex authors."""
+    if not ev or ev.get("kind") != KIND_MUTES:
+        return None
+    list_id = friend_list_id(ev.get("pubkey"))
+    if not list_id:
+        return None
+    return {
+        "list_id": list_id,
+        "origin": "friend",
+        "coord": list_id,
+        "author": ev["pubkey"].lower(),
+        "d": "",
+        "title": "",
+        "id": ev.get("id", ""),
+        "created_at": int(ev.get("created_at") or 0),
+        "state": parse_mute_event(ev),
+    }
+
+
+def hidden_reason_label(match, petname=""):
+    """Hidden-reason attribution label (pinned copy, proposal P3):
+    \"hidden by word '...' from @petname's mute list\" for a friend-list
+    match. Own-list matches keep the plain form; subscribed sets name the
+    set. '' when nothing matched. The friend copy says 'mute list' — set
+    terminology is forbidden for the bridge: kind-10000 sharing is outside
+    the NIP-51 subscribed-set machinery and must not be taught as a spec
+    pattern."""
+    if match is None:
+        return ""
+    rule = f"{match.tag_type} '{match.value}'"
+    if match.origin == "friend":
+        who = petname or match.set_author[:8]
+        return f"hidden by {rule} from @{who}'s mute list"
+    if match.origin == "set":
+        return f"hidden by {rule} from set '{match.set_title or match.set_d}'"
+    return f"hidden by {rule}"
 
 
 def mute_list_serialize(mutes):

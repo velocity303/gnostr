@@ -95,6 +95,16 @@
 			<summary>Enable Community Shield (subscribed mute sets)</summary>
 			<description>When true, mute sets shared by authors you subscribe to hide matching posts in your feeds, on top of your own mute list. Your own list always wins. Off by default.</description>
 		</key>
+		<!-- Mute Carrier Bridge (NIPW-2026-12-07 proposal P3): a followed
+		     friend's public kind-10000 mute list as a second carrier, pulled
+		     per-friend via snapshot REQs. friend-mute-bridge defaults FALSE —
+		     flag-off is byte-for-byte the pre-feature app (every consumer
+		     checks this first). -->
+		<key name="friend-mute-bridge" type="b">
+			<default>false</default>
+			<summary>Enable friend lists (mute carrier bridge)</summary>
+			<description>When true, the public mute lists of friends you follow also hide matching posts in your feeds, on top of your own mute list. Your own list always wins. Off by default.</description>
+		</key>
 		<key name="trust-shield-provider" type="s">
 			<default>''</default>
 			<summary>Reputation provider pubkey (npub or hex)</summary>

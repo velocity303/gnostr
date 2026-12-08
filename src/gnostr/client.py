@@ -731,6 +731,10 @@ class NostrClient(GObject.Object):
         # and local add/remove/toggle all announce through this (carries the
         # coord, or own pubkey for list-level changes).
         "mute-sets-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # Mute Carrier Bridge (proposal P3): a followed friend's kind-10000
+        # list landed (carries the friend pubkey). State lives in
+        # db.get_friend_mute_lists() keyed by 'friend:<pubkey>'.
+        "friend-lists-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "status-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         # relay-connected: (url:str) — one relay reached CONNECTED (main
         # thread). NIPW-P3-HARDEN: pages that queued subs for a not-yet-up
@@ -2421,11 +2425,42 @@ class NostrClient(GObject.Object):
         GLib.idle_add(self.emit, "mute-sets-updated", coord)
 
     def on_shield_setting_changed(self, key=None):
-        """community-shield GSettings change (MainWindow holds the watch ref).
-        Flag ON: run the startup pull now. Flag OFF: nothing — the feed is
-        byte-for-byte the pre-feature app."""
+        """community-shield / friend-mute-bridge GSettings change (MainWindow
+        holds the watch ref). Flag ON: run the startup pull now. Flag OFF:
+        nothing — the feed is byte-for-byte the pre-feature app."""
         if key == "community-shield" and self.my_pubkey and self._shield_on():
             GLib.idle_add(self.fetch_subscribed_mute_sets)
+        if key == "friend-mute-bridge" and self.my_pubkey and self._friend_bridge_on():
+            GLib.idle_add(self.fetch_friend_mute_lists, True)
+
+    # --- Mute Carrier Bridge (proposal P3: friend kind-10000 second carrier)
+    # Every entry point is flag-gated: friend-mute-bridge OFF (the gschema
+    # default) makes this section inert — zero REQs, zero emits, zero state.
+
+    def _friend_bridge_on(self):
+        return bool(shield_settings.shield_get("friend-mute-bridge"))
+
+    def fetch_friend_mute_lists(self, force=False):
+        """Bridge pull pass: one follow-only snapshot REQ per followed friend
+        (nip51.friend_bridge_reqs — the pinned {"kinds":[10000],
+        "authors":[<friend>],"limit":1} shape). Snapshot REQs auto-close at
+        EOSE; no live sub on friends' 10000 (relay economy: the follow set
+        is the only author set, refreshed on the existing set-refresh
+        cadence — first connect, flag flip, own contacts-updated).
+
+        Debounced at 60 s (login fires first-connect AND own
+        contacts-updated back to back); force=True bypasses for a flag flip."""
+        if not self.my_pubkey or not self._friend_bridge_on():
+            return
+        now = time.time()
+        if not force and now - getattr(self, "_friend_bridge_ts", 0) < 60:
+            return
+        self._friend_bridge_ts = now
+        follows = self.db.get_following_list(self.my_pubkey) or []
+        for req_seq, filt in enumerate(
+            gnostr.nip51.friend_bridge_reqs(follows, self_pubkey=self.my_pubkey)
+        ):
+            self.request_once(f"friend_list_{req_seq}", filt)
 
     def get_ref_id(self, tags):
         for t in tags:
@@ -2674,6 +2709,21 @@ class NostrClient(GObject.Object):
                     self.db.set_mute_state(state)
                     self.db.set_last_list_ts(ev["created_at"])
                     GLib.idle_add(self.emit, "mute-list-updated", self.my_pubkey)
+
+        elif kind == 10000 and self._friend_bridge_on():
+            # Mute Carrier Bridge (proposal P3): a FOLLOWED friend's kind-10000
+            # as a second carrier (arrives on the per-friend snapshot REQs).
+            # The follow set is the ingest gate — a stranger's 10000 landing
+            # opportunistically is never ingested. PUBLIC tags only: a friend's
+            # private entries are NIP-44-encrypted to the friend, unreadable
+            # by design. Replaceable upsert (newest created_at wins) lives in
+            # db.set_friend_mute_list.
+            follows = self.db.get_following_list(self.my_pubkey or "") or []
+            if pubkey in follows:
+                rec = gnostr.nip51.parse_friend_mute_list(ev)
+                if rec is not None:
+                    self.db.set_friend_mute_list(rec)
+                    GLib.idle_add(self.emit, "friend-lists-updated", pubkey)
 
         elif (
             kind == gnostr.nip51.KIND_SUBSCRIBED_MUTE_LISTS

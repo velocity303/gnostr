@@ -1241,6 +1241,36 @@ class Database:
         if not enabled:
             disabled.add(coord)
         self._kv_set("mute_sets_disabled", json.dumps(sorted(disabled)))
+
+    # --- Mute Carrier Bridge (NIPW-2026-12-07 proposal P3) ------------------
+    # Friend kind-10000 lists keyed by list_id 'friend:<pubkey>' (nip51
+    # parse_friend_mute_list shape). Same replaceable-upsert rule as
+    # set_mute_set: newest created_at wins, a lagging relay's stale copy
+    # never overwrites a fresher list.
+
+    def get_friend_mute_lists(self):
+        try:
+            raw = json.loads(self._kv_get("friend_mute_lists", "{}"))
+        except Exception:
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def set_friend_mute_list(self, record):
+        if not record or not record.get("list_id"):
+            return
+        lists = self.get_friend_mute_lists()
+        old = lists.get(record["list_id"])
+        if old is not None and int(record.get("created_at") or 0) < int(
+            old.get("created_at") or 0
+        ):
+            return
+        stored = dict(record)
+        stored["state"] = {
+            k: sorted((record.get("state") or {}).get(k, ()))
+            for k in ("p", "word", "t", "e")
+        }
+        lists[record["list_id"]] = stored
+        self._kv_set("friend_mute_lists", json.dumps(lists))
     # --- NIPW-UA 3.7 device queue (spec legible-failures-v1 §3) ---
     # The persistence half of "Post saved to this device". Everything here is
     # plain storage: the retry policy (attempt cap, age cap) lives in
