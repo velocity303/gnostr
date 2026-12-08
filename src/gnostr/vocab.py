@@ -62,6 +62,11 @@ def _settings():
         gi.require_version("Gio", "2.0")
         from gi.repository import Gio
 
+        # Missing-schema probe before Settings.new (fatal GLib abort, not a
+        # catchable exception) — house rule from a599b57 / util/collapse.
+        source = Gio.SettingsSchemaSource.get_default()
+        if source is None or source.lookup(APP_ID, True) is None:
+            return None
         return Gio.Settings.new(APP_ID)
     except Exception:
         return None
