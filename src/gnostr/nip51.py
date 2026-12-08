@@ -22,6 +22,8 @@ from typing import NamedTuple
 
 KIND_CONTACTS = 3
 KIND_MUTES = 10000
+KIND_SUBSCRIBED_MUTE_LISTS = 10026  # Community Shield: a-tags -> 30029 sets
+KIND_SHAREABLE_MUTE_SETS = 30029  # addressable mute sets (d tag)
 KIND_FAVORITE_FOLLOW_SETS = 10021
 KIND_FOLLOW_SET = 30000
 
@@ -292,19 +294,285 @@ def mute_list_filter(mutes, ev):
     """Feed-filter semantics: True when `ev` must be hidden (author in p-set,
     root 'e' tag in e-set, any lowercase 't' tag collision, or a muted word
     in lowercase content). Read side is OWN-list-only (authors=[self] filter)
-    per the list-guard contract; this function knows nothing about relays."""
-    if ev.get("pubkey") in mutes.get("p", ()):
-        return True
+    per the list-guard contract; this function knows nothing about relays.
+
+    Semantics live in mute_state_match (shared with the Community Shield
+    overlay so own-list and subscribed-set rules can never drift); this stays
+    the pinned ABI name from nipw1126-p1-list-guard-v1."""
+    return mute_state_match(mutes, ev) is not None
+
+
+# ---------------------------------------------------------------------------
+# NIPW-UA Community Shield (proposal P1, card t_db7541ea): kind-10026
+# subscribed lists resolving kind-30029 shareable mute sets, overlaid on the
+# kind-10000 guard. Pure functions — the client/db own fetch + persistence.
+# ---------------------------------------------------------------------------
+
+
+def mute_set_coord(author_hex, d_tag):
+    """NIP-51 'a'-tag coordinate of a shareable mute set (kind 30029)."""
+    return f"{KIND_SHAREABLE_MUTE_SETS}:{author_hex}:{d_tag}"
+
+
+def parse_mute_set_coord(value):
+    """Parse a '30029:<author-hex>:<d>' coordinate -> (author_hex, d_tag).
+
+    Kind must be exactly 30029, author valid hex64, d non-empty (may contain
+    colons — split maxsplit=2). None for any other shape. The byte-exact
+    probe vector (Amethyst 'Spam and scam') uses a hyphenated-UUID d value:
+    any non-empty d is accepted, the coordinate round-trips verbatim.
+    """
+    parts = str(value or "").split(":", 2)
+    if len(parts) != 3:
+        return None
+    kind_part, author_hex, d_tag = parts
+    if kind_part != str(KIND_SHAREABLE_MUTE_SETS):
+        return None
+    if not is_valid_pubkey_hex(author_hex) or not d_tag:
+        return None
+    return author_hex, d_tag
+
+
+def parse_subscribed_mute_sets(ev):
+    """10026 -> ordered deduped list of 'a'-tag coordinates pointing to kind
+    30029 mute sets. Foreign kinds inside 'a' tags, malformed coordinates and
+    unknown tags are dropped (NIP-51 unknown-tag tolerance contract). A list
+    encrypted in content is unreadable in v1 -> graceful empty list."""
+    out, seen = [], set()
+    for tag in ev.get("tags") or []:
+        if not tag or tag[0] != "a" or len(tag) < 2:
+            continue
+        coord = str(tag[1])
+        if parse_mute_set_coord(coord) is None or coord in seen:
+            continue
+        seen.add(coord)
+        out.append(coord)
+    return out
+
+
+def parse_shareable_mute_set(ev):
+    """kind-30029 event -> set record {coord, author, d, title, description,
+    created_at, state(p/word/t/e)} — same tag semantics as 10000 for the mute
+    state; extra tags (client, title, description) are read for provenance
+    and never disturb it. None when the event is not 30029 or its own
+    coordinate (pubkey + d tag) fails parse_mute_set_coord."""
+    if ev.get("kind") != KIND_SHAREABLE_MUTE_SETS:
+        return None
+    d_tag = next(
+        (t[1] for t in ev.get("tags") or [] if t and t[0] == "d" and len(t) > 1),
+        "",
+    )
+    parsed = parse_mute_set_coord(mute_set_coord(ev.get("pubkey") or "", d_tag))
+    if parsed is None:
+        return None
+
+    def _text(name):
+        return next(
+            (t[1] for t in ev.get("tags") or [] if t and t[0] == name and len(t) > 1),
+            "",
+        )
+
+    return {
+        "coord": mute_set_coord(parsed[0], parsed[1]),
+        "author": parsed[0],
+        "d": parsed[1],
+        "id": str(ev.get("id") or ""),
+        "title": _text("title"),
+        "description": _text("description"),
+        "created_at": int(ev.get("created_at") or 0),
+        "state": parse_mute_event(ev),
+    }
+
+
+def subscribed_sets_build(pubkey, coords, write_caps, created_at):
+    """The user's OWN kind-10026 subscribed-mute-sets list as one replaceable
+    event (plain 'a' tags — NIP-51 public form). Cap-guarded by the shipped
+    list guard: the same strictest-advertised-cap planner the 10000 list uses,
+    so a long subscription list can never produce an event relays reject.
+    Coordinates are deduped and sorted (deterministic payload). Returns
+    (event, cap, truncated)."""
+    cap = cap_for_publish(write_caps)
+    ordered = sorted({c for c in coords or () if parse_mute_set_coord(c)})
+    tags = [["a", c] for c in ordered]
+    truncated = len(tags) > cap
+    if truncated:
+        tags = tags[:cap]
+    ev = {
+        "kind": KIND_SUBSCRIBED_MUTE_LISTS,
+        "pubkey": pubkey,
+        "created_at": created_at,
+        "content": "",
+        "tags": tags,
+    }
+    return ev, cap, truncated
+
+
+def merge_mute_states(states):
+    """Union overlay of dict-of-sets mute states (spec formula:
+    mute_effective = 10000 ∪ ⋃(enabled 30029 sets))."""
+    merged = {k: set() for k in MUTE_TAG_ORDER}
+    for state in states or ():
+        for key in MUTE_TAG_ORDER:
+            merged[key] |= set((state or {}).get(key) or ())
+    return merged
+
+
+def merge_mute_set_record(records, record):
+    """Replaceable-event upsert for 30029 sets, keyed by coordinate: highest
+    created_at wins; an exact created_at tie resolves on the event id so a
+    relay re-delivery of a same-second edit is deterministic. None records
+    (unparseable sets) are ignored."""
+    if not record or not record.get("coord"):
+        return records
+    old = records.get(record["coord"])
+    if old is None:
+        records[record["coord"]] = record
+        return records
+    if (record.get("created_at", 0), record.get("id", "")) >= (
+        old.get("created_at", 0),
+        old.get("id", ""),
+    ):
+        records[record["coord"]] = record
+    return records
+
+
+# --- visibility decisions --------------------------------------------------
+# Word-mute decision (parent open question, t_db7541ea): NIP-51 says only
+# "lowercase string", so gnostr keeps the semantics the shipped 10000 guard
+# already has — the muted word is a lowercased SUBSTRING of event content.
+# Token matching was rejected: it silently misses punctuation-attached spam
+# ("buy!!! now") that substring matching catches, and the shipped guard is
+# substring, so a subscribed set cannot behave differently from the user's
+# own word mutes.
+
+
+class ShieldMatch(NamedTuple):
+    """Which rule hid an event, with provenance. `origin` is 'own' for the
+    user's kind-10000 entry and 'set' for a subscribed kind-30029 set; the
+    set fields (coord/author/d/title) are empty for own-list matches."""
+
+    origin: str
+    tag_type: str
+    value: str
+    coord: str = ""
+    set_author: str = ""
+    set_d: str = ""
+    set_title: str = ""
+
+
+def mute_state_match(state, ev):
+    """(tag_type, value) of the first rule in `state` that hides `ev`, or
+    None. Order is the frozen guard order: p > e(root) > t > word.
+
+    `state` values may be sets (freshly parsed) or sorted lists (a record
+    round-tripped through the db's JSON store) — every branch tolerates both
+    (the `t` intersection re-sets explicitly; a set & list is a TypeError
+    that would kill the feed filter)."""
+    state = state or {}
+    if ev.get("pubkey") in (state.get("p") or ()):
+        return ("p", ev.get("pubkey"))
     root = next((t[1] for t in ev.get("tags") or [] if t and t[0] == "e"), None)
-    if root and root in mutes.get("e", ()):
-        return True
+    if root and root in (state.get("e") or ()):
+        return ("e", root)
     ev_hashtags = {
         t[1].lower() for t in ev.get("tags") or [] if t and t[0] == "t" and len(t) > 1
     }
-    if ev_hashtags & mutes.get("t", set()):
-        return True
+    hit = ev_hashtags & {str(t).lower() for t in (state.get("t") or ())}
+    if hit:
+        return ("t", sorted(hit)[0])
     content = (ev.get("content") or "").lower()
-    return any(w in content for w in mutes.get("word", ()))
+    for word in state.get("word") or ():
+        if word and word in content:
+            return ("word", word)
+    return None
+
+
+def mute_set_match(own_state, set_records, ev):
+    """Community Shield visibility check (proposal P1): an event is hidden
+    when the user's OWN 10000 state matches it, or when ANY subscribed,
+    enabled 30029 set matches it. Returns the ShieldMatch (own wins, then
+    sets in subscription order) so the UI can name the set and its author;
+    None when nothing matches. `set_records` is an iterable of records from
+    parse_shareable_mute_set (already filtered to enabled + capped)."""
+    hit = mute_state_match(own_state, ev)
+    if hit is not None:
+        return ShieldMatch("own", hit[0], hit[1])
+    for rec in set_records or ():
+        hit = mute_state_match(rec.get("state"), ev)
+        if hit is not None:
+            return ShieldMatch(
+                "set",
+                hit[0],
+                hit[1],
+                rec.get("coord", ""),
+                rec.get("author", ""),
+                rec.get("d", ""),
+                rec.get("title", ""),
+            )
+    return None
+
+
+def mute_effective(own_state, set_records):
+    """mute_effective = 10000 ∪ ⋃(enabled 30029 sets) — the union form, for
+    callers that only need yes/no. Prefer mute_set_match for provenance."""
+    return merge_mute_states([own_state] + [r.get("state") for r in set_records or ()])
+
+
+# --- memory bound (Librem 5): a subscribed set is one small replaceable
+# event, but a user can subscribe to many. Total overlay tags are capped;
+# sets past the cap are not applied and the UI reports 'N sets active'.
+MAX_OVERLAY_TAGS = 10000
+
+
+def overlay_sets(set_records, disabled_coords=(), cap=MAX_OVERLAY_TAGS):
+    """Apply per-set enable toggles and the tag cap. Returns
+    (active_records, dropped_count, total_tags). Sets keep subscription
+    order; a set that would cross the cap is dropped whole (never partially
+    applied) so a curator's set is either in effect or not."""
+    active, total, dropped = [], 0, 0
+    disabled = set(disabled_coords or ())
+    for rec in set_records or ():
+        if not rec or rec.get("coord") in disabled:
+            continue
+        size = sum(len(rec.get("state", {}).get(k, ())) for k in MUTE_TAG_ORDER)
+        if total + size > cap:
+            dropped += 1
+            continue
+        total += size
+        active.append(rec)
+    return active, dropped, total
+
+
+def resolve_sets_req(coords, authors_per_req=50, limit=200):
+    """REQ filters that resolve '30029:<author>:<d>' coordinates from the
+    DEFAULT RELAY POOL only (v1 decision: no author outbox/10002 chase —
+    the 11-30 evidence shows outbox fetch adds latency without reach).
+    Chunked by author so no single REQ carries a huge '#d' list; each filter
+    is a plain NIP-01 REQ dict."""
+    parsed = []
+    for coord in coords or ():
+        hit = parse_mute_set_coord(coord)
+        if hit is not None:
+            parsed.append(hit)
+    authors = []
+    for author, _d in parsed:
+        if author not in authors:
+            authors.append(author)
+    step = max(1, authors_per_req)
+    out = []
+    for i in range(0, len(authors), step):
+        chunk = authors[i : i + step]
+        chunk_set = set(chunk)
+        d_tags = sorted({d for author, d in parsed if author in chunk_set})
+        out.append(
+            {
+                "kinds": [KIND_SHAREABLE_MUTE_SETS],
+                "authors": chunk,
+                "#d": d_tags,
+                "limit": limit,
+            }
+        )
+    return out
 
 
 def mute_list_serialize(mutes):
@@ -320,6 +588,42 @@ def mute_list_parse(text):
     except Exception:
         raw = {}
     return {k: set(raw.get(k) or ()) for k in MUTE_TAG_ORDER}
+
+
+def event_from_feed_row(row):
+    """FeedModel row (sqlite row from `SELECT e.*`, tags as JSON TEXT) -> the
+    event dict shape mute_state_match consumes.
+
+    Tolerant by design: a row missing a column or a malformed tags column
+    matches as if it had no tags — the Community Shield filter must never
+    raise inside FeedModel's hidden-set loop.
+    """
+    if row is None:
+        row = {}
+
+    def _get(key, default):
+        try:
+            value = row[key]
+        except Exception:
+            return default
+        return default if value is None else value
+
+    tags = _get("tags", [])
+    if isinstance(tags, (bytes, bytearray)):
+        tags = tags.decode("utf-8", "replace")
+    if isinstance(tags, str):
+        try:
+            tags = json.loads(tags)
+        except Exception:
+            tags = []
+    return {
+        "id": _get("id", ""),
+        "pubkey": _get("pubkey", ""),
+        "kind": _get("kind", 0),
+        "created_at": _get("created_at", 0),
+        "content": _get("content", ""),
+        "tags": [t for t in (tags or []) if isinstance(t, list)],
+    }
 
 
 # ------------------------------------------------------------- generic guards

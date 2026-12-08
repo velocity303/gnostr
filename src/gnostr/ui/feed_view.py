@@ -521,12 +521,17 @@ class FeedView(Adw.NavigationPage):
         from ..service.feed_model import FeedModel
         from ..service.feed_pagination import make_source
 
+        # Community Shield (proposal P1): MainWindow supplies the row->bool
+        # hidden-filter; None when the community-shield flag is off, which
+        # keeps the model byte-for-byte the pre-feature feed.
+        shield_filter = getattr(mw, "shield_feed_filter", None)
         self.feed_model = FeedModel(
             owner_pubkey=mw.pub_key,
             database=mw.db,
             page_size=50,
             max_window=100,
             source=make_source(kind, mw.db, mw.pub_key),
+            mute_filter=shield_filter() if callable(shield_filter) else None,
         )
         self.feed_model.load_first()
         self.sync_window()

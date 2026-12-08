@@ -18,6 +18,7 @@ from . import groups
 from . import longform as gnostr_longform
 from . import goals as gnostr_goals
 from . import trust_settings, trust_shield
+from . import shield_settings
 from .util.connection_state import ConnectionState
 from .util.tor_state import (TorState, host_is_onion, onion_inert,
                              probe_socks5_detail)
@@ -694,6 +695,10 @@ class NostrClient(GObject.Object):
         # NIPW1126-P1 list guard: our own kind-10000 mute list changed
         # (published or synced). State itself lives in db.get_mute_state().
         "mute-list-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # Community Shield (proposal P1): own 10026 landing, set resolve/land,
+        # and local add/remove/toggle all announce through this (carries the
+        # coord, or own pubkey for list-level changes).
+        "mute-sets-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "status-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         # relay-connected: (url:str) — one relay reached CONNECTED (main
         # thread). NIPW-P3-HARDEN: pages that queued subs for a not-yet-up
@@ -2059,6 +2064,91 @@ class NostrClient(GObject.Object):
             {"kinds": [10000], "authors": [self.my_pubkey], "limit": 1},
         )
 
+    # --- Community Shield (proposal P1: 10026 -> 30029 overlay) -----------
+    # Every entry point is flag-gated: community-shield OFF (the default)
+    # makes this entire section inert — zero REQs, zero emits, zero state.
+
+    def _shield_on(self):
+        return bool(shield_settings.shield_get("community-shield"))
+
+    def fetch_subscribed_mute_sets(self):
+        """Community Shield startup pass: own 10026 list REQ + already-known
+        subscribed set resolution (chunked kind-30029 REQs to the DEFAULT
+        relay pool — v1 decision, no author outbox chase) + a live tail on
+        OWN 10026 only (the proposal's shape: pull at login / settings,
+        never a permanent subscription on 30029 content)."""
+        if not self.my_pubkey or not self._shield_on():
+            return
+        self.request_once(
+            f"own_sets_{self.my_pubkey[:8]}",
+            {"kinds": [10026], "authors": [self.my_pubkey], "limit": 1},
+        )
+        for url in list(self._read_relays()):
+            try:
+                # concurrent fan: subscribe_on_relay never touches the
+                # exclusive slot the feed/DM subs live on (issue #26 economy)
+                self.subscribe_on_relay(
+                    url,
+                    "sub_shield_own",
+                    {"kinds": [10026], "authors": [self.my_pubkey], "limit": 1},
+                )
+            except Exception:
+                pass
+        coords = self.db.get_subscribed_mute_sets()
+        if coords:
+            self._resolve_subscribed_sets(coords)
+
+    def _resolve_subscribed_sets(self, coords):
+        """Chunked kind-30029 REQ filters (nip51.resolve_sets_req) as
+        one-shot snapshot subs (auto-close at EOSE, never replayed)."""
+        for req_seq, filt in enumerate(gnostr.nip51.resolve_sets_req(coords or ())):
+            self.request_once(f"shield_resolve_{req_seq}", filt)
+
+    def add_subscribed_mute_set(self, coord):
+        """Local subscribe of a '30029:<author>:<d>' mute set coordinate
+        (npub author form accepted: npub authors resolve to hex). Persists to
+        the local subscription list and resolves the set from the relay pool.
+        Returns False for any coordinate that fails parse_mute_set_coord.
+        (Editing the on-relay 10026 list itself is not P1 scope — the local
+        list is the applied overlay.)"""
+        coord = str(coord or "").strip()
+        parsed = gnostr.nip51.parse_mute_set_coord(coord)
+        if parsed is None:
+            parts = coord.split(":", 2)
+            if len(parts) == 3 and parts[1].startswith("npub"):
+                author = gnostr.nostr_utils.npub_to_hex(parts[1])
+                if author:
+                    coord = gnostr.nip51.mute_set_coord(author, parts[2])
+                    parsed = gnostr.nip51.parse_mute_set_coord(coord)
+        if parsed is None:
+            return False
+        coords = self.db.get_subscribed_mute_sets()
+        if coord not in coords:
+            coords.append(coord)
+            self.db.set_subscribed_mute_sets(coords)
+        self._resolve_subscribed_sets([coord])
+        GLib.idle_add(self.emit, "mute-sets-updated", coord)
+        return True
+
+    def remove_subscribed_mute_set(self, coord):
+        coords = [c for c in self.db.get_subscribed_mute_sets() if c != coord]
+        self.db.set_subscribed_mute_sets(coords)
+        GLib.idle_add(self.emit, "mute-sets-updated", coord)
+        return True
+
+    def set_shield_set_enabled(self, coord, enabled):
+        """Per-set local toggle (UI provenance rows). Applied at the next
+        filter build — the overlay consults get_disabled_mute_sets()."""
+        self.db.set_mute_set_enabled(coord, enabled)
+        GLib.idle_add(self.emit, "mute-sets-updated", coord)
+
+    def on_shield_setting_changed(self, key=None):
+        """community-shield GSettings change (MainWindow holds the watch ref).
+        Flag ON: run the startup pull now. Flag OFF: nothing — the feed is
+        byte-for-byte the pre-feature app."""
+        if key == "community-shield" and self.my_pubkey and self._shield_on():
+            GLib.idle_add(self.fetch_subscribed_mute_sets)
+
     def get_ref_id(self, tags):
         for t in tags:
             if t[0] == "e":
@@ -2306,6 +2396,41 @@ class NostrClient(GObject.Object):
                     self.db.set_mute_state(state)
                     self.db.set_last_list_ts(ev["created_at"])
                     GLib.idle_add(self.emit, "mute-list-updated", self.my_pubkey)
+
+        elif (
+            kind == gnostr.nip51.KIND_SUBSCRIBED_MUTE_LISTS
+            and pubkey == self.my_pubkey
+            and self._shield_on()
+        ):
+            # Community Shield (proposal P1): OWN kind-10026 landing. The
+            # own list is the authority and reconciles wholesale (the
+            # kind-3 shape). OUR subscribed-sets clock is the floor: a
+            # lagging relay's stale copy never wins over a fresher list.
+            # An encrypted content list reads as empty in v1 (graceful
+            # contract) — an unreadable list must not wipe local adds; a
+            # plain EMPTY list is a real "user cleared subscriptions".
+            floor = self.db.get_subscribed_sets_ts()
+            if ev.get("created_at", 0) >= floor:
+                coords = gnostr.nip51.parse_subscribed_mute_sets(ev)
+                if coords or not str(ev.get("content") or "").strip():
+                    self.db.set_subscribed_mute_sets(coords)
+                self.db.set_subscribed_sets_ts(ev.get("created_at", 0))
+                resolved = self.db.get_mute_sets()
+                missing = [c for c in coords if c not in resolved]
+                if missing:
+                    self._resolve_subscribed_sets(missing)
+                GLib.idle_add(self.emit, "mute-sets-updated", self.my_pubkey)
+
+        elif kind == gnostr.nip51.KIND_SHAREABLE_MUTE_SETS and self._shield_on():
+            # Opportunistic capture (impl decision 2): a 30029 that lands
+            # on ANY sub (resolve REQ or quote card) persists iff its
+            # coordinate is in the subscribed list — the overlay never
+            # ingests mute data the user did not subscribe to. Replaceable
+            # upsert (newest created_at wins) lives in db.set_mute_set.
+            rec = gnostr.nip51.parse_shareable_mute_set(ev)
+            if rec is not None and rec["coord"] in self.db.get_subscribed_mute_sets():
+                self.db.set_mute_set(rec)
+                GLib.idle_add(self.emit, "mute-sets-updated", rec["coord"])
 
         elif kind == 10002:
             if pubkey == self.my_pubkey:

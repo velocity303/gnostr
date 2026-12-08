@@ -30,6 +30,8 @@ install_data(
     'profile_nips.py',
     'trust_shield.py',
     'trust_settings.py',
+    # NIPW-2026-12-03 P1: Community Shield settings (gi-free read/write)
+    'shield_settings.py',
     'renderer.py',
     'connection_status.py',
     'window.py',

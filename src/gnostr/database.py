@@ -1144,3 +1144,81 @@ class Database:
             "mute_state",
             json.dumps({k: sorted(mutes.get(k, ())) for k in ("p", "word", "t", "e")}),
         )
+
+    # ------------------------------------------------- community-shield state
+    # NIPW Community Shield (NIP-51 10026 -> 30029 overlay). Local state only:
+    # the subscription list order, per-set enable toggles, and the resolved
+    # set records (provenance + mute state) ride the same client_state table.
+    # Nothing here rewrites `mute_state` — a subscribed set can never mutate
+    # the user's own kind-10000 payload.
+
+    def get_subscribed_mute_sets(self):
+        """Subscription order: list of '30029:<author>:<d>' coordinates the
+        user has subscribed to (own kind-10026 'a' tags, plus local adds)."""
+        try:
+            raw = json.loads(self._kv_get("subscribed_mute_sets", "[]"))
+        except Exception:
+            return []
+        return list(raw) if isinstance(raw, list) else []
+
+    def set_subscribed_mute_sets(self, coords):
+        self._kv_set("subscribed_mute_sets", json.dumps(list(coords or ())))
+
+    def get_subscribed_sets_ts(self):
+        """Our clock for OUR own kind-10026 list (separate from the 10000
+        list clock): the newest accepted 10026 created_at. Replaceable-list
+        floor — a lagging relay's stale copy never overwrites a fresher one."""
+        try:
+            return int(self._kv_get("subscribed_sets_ts", "0") or 0)
+        except Exception:
+            return 0
+
+    def set_subscribed_sets_ts(self, ts):
+        try:
+            self._kv_set("subscribed_sets_ts", str(int(ts)))
+        except Exception:
+            pass
+
+    def get_mute_sets(self):
+        """Resolved kind-30029 set records keyed by coordinate (nip51
+        parse_shareable_mute_set shape; the mute state's sets are stored as
+        sorted lists)."""
+        try:
+            raw = json.loads(self._kv_get("mute_sets", "{}"))
+        except Exception:
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def set_mute_set(self, record):
+        if not record or not record.get("coord"):
+            return
+        sets = self.get_mute_sets()
+        # Replaceable-event upsert (same rule as nip51.merge_mute_set_record):
+        # highest created_at wins; a lagging relay's stale copy of a set never
+        # overwrites a fresher record.
+        old = sets.get(record["coord"])
+        if old is not None and int(record.get("created_at") or 0) < int(
+            old.get("created_at") or 0
+        ):
+            return
+        stored = dict(record)
+        stored["state"] = {
+            k: sorted((record.get("state") or {}).get(k, ()))
+            for k in ("p", "word", "t", "e")
+        }
+        sets[record["coord"]] = stored
+        self._kv_set("mute_sets", json.dumps(sets))
+
+    def get_disabled_mute_sets(self):
+        """Coordinates the user switched OFF locally (default = enabled)."""
+        try:
+            raw = json.loads(self._kv_get("mute_sets_disabled", "[]"))
+        except Exception:
+            return []
+        return list(raw) if isinstance(raw, list) else []
+
+    def set_mute_set_enabled(self, coord, enabled):
+        disabled = {c for c in self.get_disabled_mute_sets() if c != coord}
+        if not enabled:
+            disabled.add(coord)
+        self._kv_set("mute_sets_disabled", json.dumps(sorted(disabled)))
