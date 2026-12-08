@@ -35,6 +35,16 @@ jobs:
         with:
           token: ${{ secrets.TOKEN }}
 
+      - name: Secret scan (merge gate)
+        run: |
+          # Blocks any credential-shaped string from reaching main.
+          # Full history scan: catches leaks committed before local hooks existed.
+          apt-get install -y git >/dev/null 2>&1 || true
+          chmod +x scripts/scan-secrets.sh
+          SECRET_PATTERNS="$PWD/scripts/secret-patterns" \
+          SECRET_PATTERNS_HARD="$PWD/scripts/secret-patterns-hard" \
+          ./scripts/scan-secrets.sh --all-history
+
       - name: Install system dependencies & PyGObject
         run: |
           export DEBIAN_FRONTEND=noninteractive
