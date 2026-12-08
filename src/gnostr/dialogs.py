@@ -777,6 +777,29 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         save.add_suffix(btn)
         g.add(save)
 
+    def _shield_sync_publish(self):
+        """NIPW1207-P1: schedule a debounced shield-settings sync publish
+        after a settings-window write (house pattern: the settings window
+        owns writes). getattr: logged-out or fake clients lack the
+        coordinator — the write still lands, sync is simply off."""
+        ss = getattr(self.client, "_shield_sync", None)
+        pub = getattr(ss, "publish", None)
+        if callable(pub):
+            try:
+                pub()
+            except Exception as e:
+                print(f"⚠️ shield sync publish failed: {e}")
+
+    def _trust_write(self, key, value):
+        """Single write path for trust-shield GSettings (NIPW1207-P1):
+        persist, then schedule the cross-device sync publish."""
+        from . import trust_settings as ts
+
+        ok = ts.trust_set(key, value)
+        if ok:
+            self._shield_sync_publish()
+        return ok
+
     def _build_trust_group(self, page):
         """trust-shield-v1 §7: experimental Trust Shield controls. The switch
         and provider entry write GSettings on change/save (same idiom as the
@@ -801,7 +824,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         # args or trust_set never runs (FLX1 device-test regression).
         self.trust_enabled_row.connect(
             "notify::active",
-            lambda r, _ps: ts.trust_set("trust-shield", r.get_active()),
+            lambda r, _ps: self._trust_write("trust-shield", r.get_active()),
         )
         g.add(self.trust_enabled_row)
 
@@ -851,7 +874,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
                 self.trust_provider_row.add_css_class("error")
                 return
             self.trust_provider_row.remove_css_class("error")
-            ts.trust_set("trust-shield-provider", val)
+            self._trust_write("trust-shield-provider", val)
 
         btn.connect("clicked", _save)
         save.add_suffix(btn)
