@@ -16,6 +16,8 @@ TOO_NEW = {
     "set_monospace": "GTK 4.30 (use add_css_class('monospace'))",
     "get_toasts": "libadwaita 1.7 (use the window's Adw.ToastOverlay host)",
     "set_overflow": "GTK 4.18",
+    "insert_child_above": "GTK 4.16 (iterate to the sibling and use insert_child_after)",
+    "insert_child_below": "GTK 4.16 (iterate to the sibling and use insert_child_after)",
 }
 
 _CALL = re.compile(r"\.(" + "|".join(TOO_NEW) + r")\s*\(")

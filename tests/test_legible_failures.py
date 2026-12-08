@@ -635,8 +635,11 @@ def test_main_routes_every_failure_through_the_card():
     src = open(_MAIN_PY, encoding="utf-8").read()
 
     # Card is docked above the content stack with a retry handler.
+    # (insert_child_after with the sibling before main_stack — the GTK 4.0
+    # portable form; insert_child_above is 4.16 and crashes the phone.)
     assert "from gnostr.ui.failure_card import FailureCard" in src
-    assert "insert_child_above(self.main_stack, self.failure_card)" in src
+    assert "insert_child_after(self.failure_card, _prev)" in src
+    assert "if _child is self.main_stack" in src
     assert "set_retry_handler(self._on_failure_retry)" in src
 
     # Both channels are connected.

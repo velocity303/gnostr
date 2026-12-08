@@ -146,7 +146,15 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.failure_card = FailureCard(self)
         self.failure_card.set_retry_handler(self._on_failure_retry)
-        self._root_box.insert_child_above(self.main_stack, self.failure_card)
+        # insert_child_above() is GTK 4.16 and crashes the phone's older
+        # Platform; iterate to the sibling before main_stack and insert
+        # failure_card there (GTK 4.0 portable).
+        _prev = None
+        for _child in self._root_box:
+            if _child is self.main_stack:
+                break
+            _prev = _child
+        self._root_box.insert_child_after(self.failure_card, _prev)
 
         # FAB Button — place on the split view's content page via its own overlay.
         # "edit-create-symbolic" is NOT in Adwaita/Phosh (verified: absent from
