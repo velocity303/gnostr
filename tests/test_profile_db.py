@@ -9,7 +9,9 @@ from gi.repository import GLib  # noqa: E402 - resolves to the conftest mock
 
 
 def _patch_glib_dirs(monkeypatch, tmp_path):
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
 
 
 def _make_db(tmp_path, monkeypatch):

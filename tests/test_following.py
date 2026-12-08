@@ -18,7 +18,9 @@ from gi.repository import GLib  # noqa: E402 - resolves to the mock in conftest
 
 def _patch_glib_dirs(monkeypatch, tmp_path):
     # Database resolves GLib.get_user_data_dir.
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
 
 
 def test_set_following_and_get_following_list_roundtrip(tmp_path, monkeypatch):

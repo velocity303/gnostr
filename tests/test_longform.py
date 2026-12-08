@@ -111,7 +111,9 @@ def real_db(monkeypatch, tmp_path):
     """Real Database (tier-2, as in test_nostr_types.py): point GLib's
     data dir at tmp_path so no user data is touched."""
     from gi.repository import GLib  # conftest mock
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "d"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "d"), raising=False
+    )
     db = Database()
     return db
 

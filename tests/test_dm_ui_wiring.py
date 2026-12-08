@@ -500,7 +500,9 @@ class FakeClient:
 def client(tmp_path, monkeypatch):
     from gi.repository import GLib
 
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
     return FakeClient()
 
 

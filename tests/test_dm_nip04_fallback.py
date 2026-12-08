@@ -203,7 +203,9 @@ def test_nip04_roundtrip_lands_plaintext_in_dm_messages(
     alice, bob, tmp_path, monkeypatch
 ):
     """End-to-end: raw row is ciphertext -> schedule_decrypt -> dm_messages holds plaintext."""
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
     from gnostr.gateway.dm_gateway import SQLiteDMGateway
 
     gw = SQLiteDMGateway()
@@ -354,7 +356,9 @@ def test_nip04_wrong_key_leaves_gateway_row_encrypted(
     alice, bob, carol, tmp_path, monkeypatch
 ):
     """Failed nip04 decrypt must leave the stored raw payload in dm_messages."""
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
     from gnostr.gateway.dm_gateway import SQLiteDMGateway
 
     gw = SQLiteDMGateway()

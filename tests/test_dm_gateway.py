@@ -18,7 +18,9 @@ from gi.repository import GLib  # noqa: E402 - resolves to the conftest mock
 
 
 def _make_gateway(tmp_path, monkeypatch, our_pubkey: str = "owner"):
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
     from gnostr.gateway.dm_gateway import SQLiteDMGateway
 
     gw = SQLiteDMGateway()
@@ -227,7 +229,9 @@ def test_clear_all_empties_messages_and_conversations(tmp_path, monkeypatch):
 def test_bind_account_wipes_on_switch_keeps_on_same(tmp_path, monkeypatch):
     from gnostr.gateway.dm_gateway import SQLiteDMGateway
 
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
     gw = SQLiteDMGateway()
     gw.bind_account("alice" * 10 + "aa")
     gw.save_event(_event("e1", "peerA", 100, "alice secret"))
@@ -249,7 +253,9 @@ def test_bind_account_survives_reopen(tmp_path, monkeypatch):
     a different account still wipes (the wipe must work across app runs)."""
     from gnostr.gateway.dm_gateway import SQLiteDMGateway
 
-    monkeypatch.setattr(GLib, "get_user_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
     gw1 = SQLiteDMGateway()
     gw1.bind_account("alice" * 10 + "aa")
     gw1.save_event(_event("e1", "peerA", 100, "alice secret"))

@@ -378,7 +378,7 @@ def test_blossom_recovery_no_hit_does_not_rebuild(monkeypatch):
         renderer.VideoPlayer, "_build_and_deliver",
         staticmethod(lambda *a, **k: built.append(a)),
     )
-    monkeypatch.setattr(renderer.GLib, "idle_add", lambda fn, *a: None)
+    monkeypatch.setattr(renderer.GLib, "idle_add", lambda fn, *a: None, raising=False)
     renderer.VideoPlayer._blossom_recovery(
         Mock(), DEAD_URL, lambda v: None, None, False, None, PK
     )
@@ -570,7 +570,7 @@ def test_video_on_ready_double_fire_replaces_not_stacks(monkeypatch):
         def new_from_icon_name(name):
             return _W()
 
-    monkeypatch.setattr(renderer.Gtk, "Image", _Img)
+    monkeypatch.setattr(renderer.Gtk, "Image", _Img, raising=False)
     renderer.VideoPlayer.load_and_play("https://dead.example/clip.mp4", box, spinner)
     on_ready = captured["cb"]
 

@@ -660,7 +660,10 @@ class _RebuildPipeline:
 def _capture_idle(monkeypatch):
     scheduled = []
     monkeypatch.setattr(
-        renderer.GLib, "idle_add", lambda fn, *a: scheduled.append((fn, a))
+        renderer.GLib,
+        "idle_add",
+        lambda fn, *a: scheduled.append((fn, a)),
+        raising=False,
     )
     monkeypatch.setattr(renderer.video_probe, "stop_sampler", lambda p, u: None)
     return scheduled

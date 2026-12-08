@@ -24,6 +24,12 @@ mock_gi.Gst.SeekFlags = Mock(FLUSH=1)
 mock_gi.Gst.MessageType = Mock(EOS=1, ERROR=2)
 mock_gi.Gtk = Mock()
 mock_gi.Adw = Mock()
+# These plain Mock()s are patched by many tests. pytest>=9.2 monkeypatch
+# teardown delattr()s a patched attr off the instance dict, and unittest.mock
+# then stops auto-creating that name — so patches on these mocks must be
+# tolerant of a missing attr (raising=False with monkeypatch; create=True with
+# patch.object — and only where upstream tests may already have removed the
+# attr, since create=True deletes a healthy attr on exit).
 mock_gi.GLib = Mock()
 mock_gi.Gdk = Mock()
 mock_gi.GdkPixbuf = Mock()

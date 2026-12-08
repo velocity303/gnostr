@@ -32,7 +32,9 @@ def health_store(tmp_path, monkeypatch):
     """Point key_health's state file at a temp dir (GLib is mocked in conftest)."""
     from gnostr import key_health
 
-    monkeypatch.setattr(key_health.GLib, "get_user_data_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(
+        key_health.GLib, "get_user_data_dir", lambda: str(tmp_path), raising=False
+    )
     return tmp_path
 
 
