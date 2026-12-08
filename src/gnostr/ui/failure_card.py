@@ -83,7 +83,9 @@ class FailureCard(Gtk.Box):
         self._expander = Gtk.Expander(label=fc.ACTION_DETAILS)
         details_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         self._details_label = Gtk.Label(xalign=0)
-        self._details_label.set_monospace(True)
+        # .monospace CSS class (GTK 4.0 built-in) — Label.set_monospace() is
+        # GTK 4.30 and crashes on the phone's older org.gnome.Platform.
+        self._details_label.add_css_class("monospace")
         self._details_label.set_selectable(True)
         self._details_label.set_wrap(True)
         self._details_label.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
