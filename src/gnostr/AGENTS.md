@@ -14,6 +14,28 @@ Core application layer — GTK4 window, app lifecycle, Nostr client wiring, and 
 - `nip06.py` — NIP-06 seed-phrase key derivation: BIP-39 (validate + PBKDF2 seed, vendored `bip39_wordlist_english.txt`) + BIP-32 CKDpriv + `derive_keypair()` at m/44'/1237'/<account>'/0/0 (SLIP-0044 Nostr entry). Pure functions, stdlib + ecdsa only, no GTK — same testability contract as nip49.py/nip44.py. NIP-06 is `unrecommended` by its own NIP: expose it ONLY as an explicit power-user option with the warning visible
 - `key_health.py` — last-backup-verified timestamp store (`key_health.json` beside gnostr.db). Stores NO key material — only a unix ts written by ExportKeyDialog when a backup artifact is produced; Settings/sidebar renders it via `format_last_backup`
 - `nostr_utils.py` — bech32 encode/decode, key derivation, event signing
+- `longform.py` — NIPW1123-P1 longform data layer (GTK-free, zero UI imports):
+  30023 article parsing (`d` required to be addressable; title/summary/
+  `published_at`→`created_at` fallback; https-only image policy; content→markdown)
+  + NIP-33 `article_address`; kind-1111 comments (canonical `e`/`a`/`k` tags via
+  `build_comment_event`; REQ = #E+#A primary — the spec's `#K` filter is
+  probe-killed, so fallback is client-side K-tag filtering riding an
+  `authors=[article author]` + broad recent-1111 REQ, `fallback_used` surfacing
+  NIP-26-style UPPERCASE binding captions in the UI). NIP-37 31234 draft wraps
+  (self↔self NIP-44; content = the UNSIGNED 30023 template; empty wrap content ==
+  the NIP-37 deleted-draft signal) + legacy 30024 (`legacy=True`, now surfaced;
+  NOTE: `main.py`/`articles_page.py` docstrings say 'NIP-63' for 31234 — NIP-37 is
+  the correct number, docstring fix tracked as a follow-up card). Builders
+  `build_article_from_draft`/`build_draft_deletion` are UNSIGNED — signing is
+  client-side only (`client._sign` once); draft supersede carries NIP-37 `k` + `d`.
+  `articles` is a separate feed source: 30023/1111/31234/30024 are never injected
+  into the kind-1 feed sub (agentic-flood posture; article feed cap 30 =
+  `ARTICLE_FEED_LIMIT`, comment fetch 100/relay + 200 fallback). Client hooks
+  (`open_article_section`/`fetch_article_comments`/`fetch_drafts`/
+  `publish_draft_article` — kind-5 supersede ONLY after the 30023 OK-ack —
+  /`delete_draft`) live in client.py. Canonical event vectors pinned byte-exact in
+  tests. Listed in `src/gnostr/meson.build` install_data. Tests:
+  tests/test_longform.py + test_longform_ui.py + test_longform_gtk_real.py.
 - `profile_nips.py` — profile NIP helpers (NIP-05 verify, NIP-39 identities, NIP-58 badges, LUD-16)
 - `proxy_settings.py` — SOCKS5 proxy GSettings access (spec gnostr-tor-onion-support-v1 §4): `proxy_get(key)` / `proxy_set(key, value)` over `proxy-enabled`(b,false) / `proxy-host`(s,'127.0.0.1') / `proxy-port`(i,9050) / `proxy-remote-dns`(b,true). Same hard-fallback contract as uploader.settings_get: missing schema ⇒ reads return defaults, writes return False. Consumers (tor-v1-ws/tor-v1-http) read through this module; the Settings dialog writes through it. Tests: `tests/test_proxy_settings.py`
 - `proxy_opener.py` — shared SOCKS5 urllib opener (spec gnostr-tor-onion-support-v1 §4 card 4): `proxy_opener(settings=None) -> OpenerDirector`, read through proxy_settings (or a dict override in tests). Disabled (default) ⇒ plain opener. Enabled ⇒ cached-per-endpoint opener whose HTTP(S) connections dial the origin host THROUGH python-socks (`socks5://` + `rdns=True` = socks5h: the hostname goes to the proxy, never a local resolver — mandatory for `.onion`); TLS wraps after the SOCKS connect with server_hostname = origin host, so cert verification stays intact. Proxy enabled + python-socks missing ⇒ RuntimeError (a silent direct fallback would leak the user IP — spec §3 hard-fail rule). Consumers: LNURL/LUD-16 fetches, NIP-11 (when they land), `renderer.ImageLoader._worker_fetch` media. Tests: `tests/test_proxy_opener.py`
