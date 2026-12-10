@@ -86,7 +86,10 @@ jobs:
       - name: Run tests with xvfb
         id: run_tests
         run: |
-          # Use | tee to print to the Gitea UI and save to the file simultaneously
+          set -o pipefail
+          # Use | tee to print to the Gitea UI and save to the file simultaneously.
+          # pipefail makes the step fail when pytest fails — without it, tee's
+          # exit status (always 0) masks the suite result and CI is always green.
           PYTHONPATH=. xvfb-run -a python3 -m pytest tests/ -v --tb=short | tee test_report.log
           
       - name: Create Repair Issue on Failure
