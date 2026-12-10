@@ -87,21 +87,31 @@ import sys, time
 sys.path.insert(1, "/app/share")
 from gi.repository import Gio
 Gio.Resource.load("/app/share/gnostr.gresource")._register()
-from gnostr import nostr_utils
-from gnostr.key_manager import KeyManager
 from gnostr.database import Database
-nsec = KeyManager.load_key()
-if not nsec:
-    print("SEED_FAIL: no key in keyring — Phase A did not create an account")
+# The logged-in pubkey is exactly what H3 records in session-account —
+# reading it from GSettings avoids any keyring decode (stale rig entries
+# made the old KeyManager.load_key() path derive the WRONG pubkey).
+pub = Gio.Settings.new("tech.livingonlinux.gnostr").get_string("session-account")
+if not pub:
+    print("SEED_FAIL: session-account empty — Phase A did not log in")
     sys.exit(1)
-pub = nostr_utils.get_public_key(nostr_utils.nsec_to_hex(nsec))
 db = Database()
 for i in range(5):
     db.set_following(pub, "%064x" % (0xA1 + i), True)
+post_id = pub[:56] + "0" * 8
 db.conn.execute(
     "INSERT OR IGNORE INTO events (id, pubkey, created_at, kind, content, tags, sig)"
     " VALUES (?,?,?,?,?,?,?)",
-    (pub[:56] + "0" * 8, pub, int(time.time()), 1, "hello device", "[]", "00" * 64),
+    (post_id, pub, int(time.time()), 1, "hello device", "[]", "00" * 64),
+)
+# root-tolerant reply (spec Q3): kind-1 by another author e-tagging my post
+db.conn.execute(
+    "INSERT OR IGNORE INTO events (id, pubkey, created_at, kind, content, tags, sig)"
+    " VALUES (?,?,?,?,?,?,?)",
+    (
+        "%064x" % 0xB1, "%064x" % 0xA1, int(time.time()), 1,
+        "nice first post!", '[["e", "%s"]]' % post_id, "00" * 64,
+    ),
 )
 db.conn.commit()
 print("SEEDED pub=" + pub[:12] + "...")

@@ -100,8 +100,10 @@ def walk(root):
 
 
 def find_button(root, label):
+    # Persona chips in W0 are Gtk.CheckButton (radio group); footer buttons are
+    # Gtk.Button. Both expose get_label().
     for w in walk(root):
-        if isinstance(w, Gtk.Button) and (w.get_label() or "") == label:
+        if isinstance(w, (Gtk.Button, Gtk.CheckButton)) and (w.get_label() or "") == label:
             return w
     return None
 
@@ -216,7 +218,11 @@ def step_persona(wz):
     cb = find_button(wz.steps[0], "Family & friends")
     check(cb is not None, "W0 offers the 'Family & friends' persona")
     if cb is not None:
-        cb.emit("clicked")
+        # Gtk.CheckButton has no 'clicked' signal — set_active emits 'toggled'.
+        if isinstance(cb, Gtk.CheckButton):
+            cb.set_active(True)
+        else:
+            cb.emit("clicked")
         check(wz.persona == "family", f"persona recorded (persona={wz.persona})")
     return shot("07-wizard-w1-persona", lambda: step_people(wz))
 
