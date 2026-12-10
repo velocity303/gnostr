@@ -208,7 +208,9 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         # already maxlen=200; the local deque mirrors it).
         g3 = Adw.PreferencesGroup()
         self.relays_page.add(g3)
-        self.activity_expander = Adw.ExpanderRow(title=vocab.text("relay_activity_title"))
+        self.activity_expander = Adw.ExpanderRow(
+            title=vocab.text("relay_activity_title")
+        )
         vocab.attach(self.activity_expander, "relay_activity_title")
         # collapsed by default; the enable-switch stays hidden (Adw default:
         # show-enable-expansion is off, and it doesn't exist on the Librem 5
@@ -304,9 +306,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         widgets = {"switches": {}, "details": {}}
 
         # Park/unpark switch (spec §A enabled flag; the only UI for it).
-        en = Adw.SwitchRow(
-            title="Enabled", subtitle=vocab.text("relay_off_desc")
-        )
+        en = Adw.SwitchRow(title="Enabled", subtitle=vocab.text("relay_off_desc"))
         en.set_active(bool(entry.get("enabled", True)))
         # AdwSwitchRow has no "toggled" (that's GtkSwitch); the house signal
         # for its state is notify::active.
@@ -472,9 +472,11 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             ok = collapse_util.set_collapse_chars(int(row.get_value()))
             self.main_window.add_toast(
                 Adw.Toast(
-                    title="Feed collapse saved"
-                    if ok
-                    else "Could not save (settings unavailable)"
+                    title=(
+                        "Feed collapse saved"
+                        if ok
+                        else "Could not save (settings unavailable)"
+                    )
                 )
             )
 
@@ -519,17 +521,13 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(self.nwc_uri_row)
 
         self.nwc_label_row = Adw.EntryRow(title="Connection label")
-        self.nwc_label_row.set_text(
-            wallet_budget.wallet_get("nwc-connection-label")
-        )
+        self.nwc_label_row.set_text(wallet_budget.wallet_get("nwc-connection-label"))
         g.add(self.nwc_label_row)
 
         self.zap_budget_row = Adw.SpinRow.new_with_range(1000, 10_000_000, 1000)
         self.zap_budget_row.set_title(vocab.text("zap_budget_row"))
         vocab.attach(self.zap_budget_row, "zap_budget_row")
-        self.zap_budget_row.set_value(
-            float(wallet_budget.monthly_budget_sats())
-        )
+        self.zap_budget_row.set_value(float(wallet_budget.monthly_budget_sats()))
         g.add(self.zap_budget_row)
 
         # Connection state dot + monthly spend from the zap ledger (spec §3.2).
@@ -636,9 +634,12 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         ok = wallet_budget.wallet_set(
             "nwc-connection-label", self.nwc_label_row.get_text().strip()
         )
-        ok = wallet_budget.wallet_set(
-            "monthly-zap-budget-sats", int(self.zap_budget_row.get_value())
-        ) and ok
+        ok = (
+            wallet_budget.wallet_set(
+                "monthly-zap-budget-sats", int(self.zap_budget_row.get_value())
+            )
+            and ok
+        )
         self.add_toast(
             Adw.Toast(title="Wallet settings saved")
             if ok
@@ -673,9 +674,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             if not local_uri:
                 GLib.idle_add(
                     lambda: (
-                        self.add_toast(
-                            Adw.Toast(title="No NWC URI configured")
-                        ),
+                        self.add_toast(Adw.Toast(title="No NWC URI configured")),
                         False,
                     )[1]
                 )
@@ -698,8 +697,11 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
             GLib.idle_add(
                 lambda: (
-                    (self.add_toast(Adw.Toast(title=result)),
-                     self._refresh_wallet_status(), False)[2]
+                    (
+                        self.add_toast(Adw.Toast(title=result)),
+                        self._refresh_wallet_status(),
+                        False,
+                    )[2]
                 )
             )
 
@@ -867,9 +869,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
                 if cands:
                     from gnostr.nostr_utils import hex_to_npub
 
-                    self.trust_provider_row.set_text(
-                        hex_to_npub(cands[0]["provider"])
-                    )
+                    self.trust_provider_row.set_text(hex_to_npub(cands[0]["provider"]))
 
             self.client.trust_shield_discover(_fill)
 
@@ -886,7 +886,11 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
         def _save(*_g):
             val = self.trust_provider_row.get_text().strip()
-            if val and not ts.provider_hex_or_none(val) and not ts.relay_hint_or_none(val):
+            if (
+                val
+                and not ts.provider_hex_or_none(val)
+                and not ts.relay_hint_or_none(val)
+            ):
                 self.trust_provider_row.add_css_class("error")
                 return
             self.trust_provider_row.remove_css_class("error")
@@ -995,7 +999,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             author = coord.split(":")[1]
             title = (rec.get("title") if rec else "") or d_tag
             rules = (
-                sum(len((rec.get("state") or {}).get(k, ())) for k in nip51.MUTE_TAG_ORDER)
+                sum(
+                    len((rec.get("state") or {}).get(k, ()))
+                    for k in nip51.MUTE_TAG_ORDER
+                )
                 if rec
                 else 0
             )

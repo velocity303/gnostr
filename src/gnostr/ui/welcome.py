@@ -110,15 +110,16 @@ def reveal_eligible(session_count, follows, posts, replies, reveal_shown):
         return False
     if session_count < 5:
         return False
-    rich = follows >= 2 and posts >= 1 and replies >= 1
-    sparse = follows >= 5 and posts >= 1  # relay delivery is sparse
-    return rich or sparse
+    branch_a = follows >= 2 and posts >= 1 and replies >= 1  # the §3.12 moment
+    branch_b = follows >= 5 and posts >= 1  # graph-dense fallback, no reply
+    return branch_a or branch_b
 
 
-# W4 feature table. `route` is a stable routing id resolved by the wizard
-# against main-window methods / dialog classes (orchestrator Q2: never
-# Settings group titles, which the vocab pass renames). `shipped` gates the
-# row: unshipped features render as info rows, never dead links.
+# W4 feature table (spec §1.3): one line flips per merge. `route` is a stable
+# routing id resolved by the wizard against main-window methods / dialog
+# classes (orchestrator Q2: never Settings group titles, which the vocab pass
+# renames). `shipped` gates the row: unshipped features render as info rows,
+# never dead links.
 FEATURES = {
     "messages": {"label": "Messages", "route": "messages", "shipped": True},
     "follow-list": {"label": "Follow list", "route": "followers", "shipped": True},
@@ -128,8 +129,8 @@ FEATURES = {
         "shipped": True,
     },
     "circles": {"label": "Circles", "route": None, "shipped": False},
-    "auto-delete": {"label": "Auto-delete", "route": None, "shipped": False},
-    "private-route": {"label": "Private routing", "route": None, "shipped": False},
+    "auto-delete": {"label": "Auto-delete posts", "route": None, "shipped": False},
+    "private-route": {"label": "Private route", "route": None, "shipped": False},
 }
 
 # Persona routing table (spec §3.2 W4). Unknown/unselected persona behaves
@@ -141,10 +142,11 @@ PERSONA_FEATURES = {
     "skipped": ["messages", "backup-key"],
 }
 
+# W0 chips (spec §3 W0, verbatim): (persona id, chip label, description).
 PERSONA_OPTIONS = [
-    ("family", "Staying in touch with family"),
-    ("groups", "Groups and communities I'm part of"),
-    ("private", "Private messaging with people I trust"),
+    ("family", "Family & friends", "See what the people I know are up to."),
+    ("groups", "Groups & clubs", "Talk with a team, class, church, or club."),
+    ("private", "Private & careful", "I post and message with privacy in mind."),
 ]
 
 
@@ -178,53 +180,65 @@ def persona_capabilities():
 
 
 # ---------------------------------------------------------------------------
-# Copy (spec §3.1/§3.2, verbatim). V4: no banned jargon token may appear in
-# any string here — tests/test_welcome.py scans this dict + the row labels.
+# Copy (spec §3 W0–W4 / §4 reveal, verbatim). V4: no banned jargon token may
+# appear in any string here — tests/test_welcome.py scans this dict + the row
+# labels + the persona chips.
 # ---------------------------------------------------------------------------
 
 WELCOME_STRINGS = {
+    # W0 — persona picker
     "w0_title": "Who are you here for?",
-    "w0_family": "Staying in touch with family",
-    "w0_groups": "Groups and communities I'm part of",
-    "w0_private": "Private messaging with people I trust",
-    "w1_title": "What gnostr is, in one paragraph",
+    "w0_family": "Family & friends",
+    "w0_family_tip": "See what the people I know are up to.",
+    "w0_groups": "Groups & clubs",
+    "w0_groups_tip": "Talk with a team, class, church, or club.",
+    "w0_private": "Private & careful",
+    "w0_private_tip": "I post and message with privacy in mind.",
+    # W1 — your people
+    "w1_title": "Your people",
     "w1_body": (
-        "gnostr is a messaging app where your account belongs to you — "
-        "not to a company. Messages are scrambled so only you and the "
-        "recipient can read them. There are no ads, and nobody is "
-        "building a profile of you to sell."
+        "Your handle is your address — share it and friends can find you. "
+        "Your follow list is saved automatically as you follow people."
     ),
-    "w2_title": "Your recovery key is yours alone",
+    "w1_circles": (
+        "Circles are small group spaces — family, a club, a class. Coming soon."
+    ),
+    # W2 — private by default
+    "w2_title": "Private by default",
     "w2_body": (
-        "When your account was created, your device generated a recovery "
-        "key. If you ever lose this device, that key is the only way back "
-        "into your account — not a phone call, not an email, not a "
-        "support desk. It takes two minutes to back it up now."
+        "Messages are scrambled so only you and the recipient can read them. "
+        "Your recovery key is yours alone — this app can't reset it, which is "
+        "why the written copy matters."
     ),
-    "w2_backup": "Back it up now",
-    "w2_later": "Remind me later",
-    "w3_title": "A few things you can do",
+    # W3 — calm-feed teaser (copy only; HARD out of scope, spec §3 W3)
+    "w3_title": "A calmer feed is coming",
     "w3_body": (
-        "Messages stay between you and the people you talk to. You "
-        "choose who you follow, and what you share."
+        "Soon you'll be able to quiet posts from people outside your circle — "
+        "a feed you control, with a reason shown for every quieted post. "
+        "Nothing changes today."
     ),
-    "w3_next": "Next",
+    # W4 — recommended for you
     "w4_title": "Recommended for you",
-    "w4_not_shipped": "{label} — not shipped yet",
+    "w4_closing": (
+        "You can change everything later in Settings. These are just starting points."
+    ),
+    "w4_coming_soon": "{label} — coming soon",
+    "w4_go": "Go",
+    # footers (spec: Skip on any step; Continue on W0, Next on W1–W3)
     "footer_skip": "Skip the welcome",
     "footer_continue": "Continue",
+    "footer_next": "Next",
     "footer_start": "Start using gnostr",
+    # reveal (spec §4)
     "reveal_title": "About your account",
     "reveal_body": (
-        "You're using gnostr the way it's meant to work. Your handle and "
-        "your posts live on servers anyone can run. Your contacts list "
-        "is yours — nothing is locked inside gnostr. If this app "
-        "disappeared tomorrow, you could take your key and your contacts "
-        "to another app and keep talking to the same people. That's not "
-        "a demo feature; it's how the whole thing is built."
+        "Your handle and your posts live on servers anyone can run. "
+        "If this app ever closes, your people come with you — "
+        "nothing is locked inside gnostr."
     ),
     "reveal_got_it": "Got it",
     "reveal_learn": "Learn how it works",
+    # Settings rows (spec §2.3 / H5)
     "settings_rerun": "Re-run welcome",
     "settings_reveal": "About your account",
 }
@@ -266,8 +280,9 @@ def _page(title, body=None):
 
 
 class WelcomeWizard(Adw.Window):
-    """5-step skippable wizard (spec §3.1). Presented only via the H2 hook
+    """5-step skippable wizard (spec §3). Presented only via the H2 hook
     (after the profile bootstrap dialog closes) or the Settings re-run row.
+    Non-modal (§2.3: no modal blocking — the feed keeps loading behind it).
     Any close path — Skip, Start, window close, Esc — persists
     welcome-stage = 2 and the persona (unselected counts as skipped)."""
 
@@ -277,25 +292,24 @@ class WelcomeWizard(Adw.Window):
         self.persona = None
         self._closed = False
         self.set_transient_for(main_window)
-        self.set_modal(True)
         self.set_title("Welcome")
-        self.set_default_size(520, 640)
+        self.set_default_size(420, 560)
         self.connect("destroy", self._persist_close)
 
         tb = Adw.ToolbarView()
         self.set_content(tb)
         tb.add_top_bar(Adw.HeaderBar())
         self.carousel = Adw.Carousel()
-        # Advance only through the footer buttons: swipe would let users
-        # skip the persona step without seeing the rows.
-        self.carousel.set_interactive(False)
+        # Spec §3: interactive on desktop, swipe on mobile — same widget,
+        # swipe always allowed; the footer buttons are the guided path.
+        self.carousel.set_interactive(True)
         tb.set_content(self.carousel)
 
         self.steps = [
-            self._step_intro(),
-            self._step_what(),
-            self._step_backup(),
-            self._step_privacy(),
+            self._step_persona(),
+            self._step_people(),
+            self._step_private(),
+            self._step_calm_feed(),
             self._step_actions(),
         ]
         for s in self.steps:
@@ -303,21 +317,24 @@ class WelcomeWizard(Adw.Window):
 
     # -- steps ---------------------------------------------------------------
 
-    def _footer(self, footer, last=False):
+    def _footer(self, footer, label="footer_continue", last=False):
         skip = Gtk.Button(label=WELCOME_STRINGS["footer_skip"])
         skip.connect("clicked", self._on_skip)
         footer.append(skip)
         if not last:
-            nxt = Gtk.Button(label=WELCOME_STRINGS["footer_continue"])
+            nxt = Gtk.Button(label=WELCOME_STRINGS[label])
             nxt.add_css_class("suggested-action")
             nxt.connect("clicked", self._on_next)
             footer.append(nxt)
 
-    def _step_intro(self):
+    def _step_persona(self):
+        """W0 — persona picker. Selection NOT required: Continue works
+        unselected (unselected behaves like 'skipped' in W4)."""
         box, content, footer = _page(WELCOME_STRINGS["w0_title"])
         group = None
-        for key, label in PERSONA_OPTIONS:
+        for key, label, tip in PERSONA_OPTIONS:
             rb = Gtk.CheckButton(label=label)
+            rb.set_tooltip_text(tip)
             if group is None:
                 group = rb
             else:
@@ -327,55 +344,79 @@ class WelcomeWizard(Adw.Window):
         self._footer(footer)
         return box
 
-    def _step_what(self):
-        box, _content, footer = _page(
+    def _step_people(self):
+        """W1 — your people. Circles row: capability circles == False today
+        -> renders as an info card (never a dead link)."""
+        box, content, footer = _page(
             WELCOME_STRINGS["w1_title"], WELCOME_STRINGS["w1_body"]
         )
-        self._footer(footer)
+        if not FEATURES["circles"]["shipped"]:
+            info = Gtk.Label(label=WELCOME_STRINGS["w1_circles"])
+            info.set_wrap(True)
+            info.set_xalign(0.0)
+            info.add_css_class("dim-label")
+            content.append(info)
+        self._footer(footer, "footer_next")
         return box
 
-    def _step_backup(self):
+    def _step_private(self):
+        """W2 — private by default. Rows are capability-filtered: shipped
+        features get a Go row, unshipped ones (auto-delete, private route)
+        stay hidden here (spec §3 W2)."""
         box, content, footer = _page(
             WELCOME_STRINGS["w2_title"], WELCOME_STRINGS["w2_body"]
         )
-        now = Gtk.Button(label=WELCOME_STRINGS["w2_backup"])
-        now.add_css_class("suggested-action")
-        now.connect("clicked", self._on_backup_now)
-        content.append(now)
-        later = Gtk.Button(label=WELCOME_STRINGS["w2_later"])
-        later.connect("clicked", self._on_next)
-        content.append(later)
-        self._footer(footer)
+        for feat in ("backup-key", "auto-delete", "private-route"):
+            if not FEATURES[feat]["shipped"]:
+                continue
+            row = Adw.ActionRow(title=FEATURES[feat]["label"])
+            go = Gtk.Button(label=WELCOME_STRINGS["w4_go"])
+            go.add_css_class("flat")
+            go.connect("clicked", self._on_go, FEATURES[feat]["route"])
+            row.add_suffix(go)
+            row.set_activatable(False)
+            content.append(row)
+        self._footer(footer, "footer_next")
         return box
 
-    def _step_privacy(self):
+    def _step_calm_feed(self):
+        """W3 — calm-feed teaser. Copy only: no toggle, no nav, no GSettings
+        key, no feed-policy code (card mandate, spec §3 W3)."""
         box, _content, footer = _page(
             WELCOME_STRINGS["w3_title"], WELCOME_STRINGS["w3_body"]
         )
-        self._footer(footer)
+        self._footer(footer, "footer_next")
         return box
 
     def _step_actions(self):
+        """W4 — recommended for you: persona rows filtered by capability get
+        a Go button; unshipped persona features render as info rows."""
         box, content, footer = _page(WELCOME_STRINGS["w4_title"])
-        routes = persona_routing(self.persona, persona_capabilities())
+        persona = self.persona or "skipped"
+        routes = persona_routing(persona, persona_capabilities())
         for feat in routes:
             info = FEATURES[feat]
             row = Adw.ActionRow(title=info["label"])
-            go = Gtk.Button(label="Go")
+            go = Gtk.Button(label=WELCOME_STRINGS["w4_go"])
             go.add_css_class("flat")
             go.connect("clicked", self._on_go, info["route"])
             row.add_suffix(go)
             row.set_activatable(False)
             content.append(row)
-        for feat in PERSONA_FEATURES.get(self.persona, PERSONA_FEATURES["skipped"]):
+        for feat in PERSONA_FEATURES.get(persona, PERSONA_FEATURES["skipped"]):
             if feat in routes:
                 continue
-            info = FEATURES[feat]
             row = Adw.ActionRow(
-                title=WELCOME_STRINGS["w4_not_shipped"].format(label=info["label"])
+                title=WELCOME_STRINGS["w4_coming_soon"].format(
+                    label=FEATURES[feat]["label"]
+                )
             )
             row.set_activatable(False)
             content.append(row)
+        closing = Gtk.Label(label=WELCOME_STRINGS["w4_closing"])
+        closing.set_wrap(True)
+        closing.add_css_class("dim-label")
+        content.append(closing)
         skip = Gtk.Button(label=WELCOME_STRINGS["footer_skip"])
         skip.connect("clicked", self._on_skip)
         footer.append(skip)
@@ -402,16 +443,9 @@ class WelcomeWizard(Adw.Window):
         self.persona = "skipped"
         self.close()
 
-    def _on_backup_now(self, *_a):
-        self.close()
-        try:
-            from ..dialogs import ExportKeyDialog
-
-            ExportKeyDialog(self.main_window).present()
-        except Exception:
-            pass
-
     def _on_go(self, _btn, route):
+        """One-tap routing by stable route id (orchestrator Q2): main-window
+        methods / dialog classes, never Settings group titles."""
         mw = self.main_window
         self.close()
         try:
@@ -437,7 +471,7 @@ class WelcomeWizard(Adw.Window):
 
 
 class RevealWindow(Adw.Window):
-    """'About your account' reveal (spec §3.2). Non-modal, once per install:
+    """'About your account' reveal (spec §4). Non-modal, once per install:
     any close path sets reveal-shown = true. 'Learn how it works' opens
     Settings (the window instance, not a group title — orchestrator Q2)."""
 
@@ -448,13 +482,13 @@ class RevealWindow(Adw.Window):
         self._closed = False
         self.set_transient_for(main_window)
         self.set_title(WELCOME_STRINGS["reveal_title"])
-        self.set_default_size(480, 520)
+        self.set_default_size(420, 360)
         self.connect("destroy", self._persist_close)
 
         tb = Adw.ToolbarView()
         self.set_content(tb)
         tb.add_top_bar(Adw.HeaderBar())
-        box, content, footer = _page(
+        box, _content, footer = _page(
             WELCOME_STRINGS["reveal_title"], WELCOME_STRINGS["reveal_body"]
         )
         got = Gtk.Button(label=WELCOME_STRINGS["reveal_got_it"])
@@ -465,7 +499,6 @@ class RevealWindow(Adw.Window):
         learn.connect("clicked", self._on_learn)
         footer.append(learn)
         tb.set_content(box)
-        del content
 
     def _on_learn(self, *_a):
         try:

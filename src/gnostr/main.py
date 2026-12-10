@@ -388,7 +388,10 @@ class MainWindow(Adw.ApplicationWindow):
             # Missing-schema probe before Settings.new: an absent compiled
             # schema aborts GLib fatally, not catchable (see util/collapse).
             source = Gio.SettingsSchemaSource.get_default()
-            if source is None or source.lookup("tech.livingonlinux.gnostr", True) is None:
+            if (
+                source is None
+                or source.lookup("tech.livingonlinux.gnostr", True) is None
+            ):
                 return True  # same hard fallback as the except branch
             return Gio.Settings.new("tech.livingonlinux.gnostr").get_boolean(
                 "groups-enabled"
@@ -481,9 +484,7 @@ class MainWindow(Adw.ApplicationWindow):
         if not self.client.sync_followers():
             self.add_toast(Adw.Toast(title="Follow Sync: not logged in"))
         else:
-            self.add_toast(
-                Adw.Toast(title=vocab.text("follow_sync_toast"))
-            )
+            self.add_toast(Adw.Toast(title=vocab.text("follow_sync_toast")))
 
     def show_follows(self, owner_pubkey):
         """Open the Follows list for any owner (own or foreign profile)."""
@@ -945,7 +946,11 @@ class MainWindow(Adw.ApplicationWindow):
                 w = TrustStubWidget(self, pubkey, content, eid)
             else:
                 w = PostWidget(
-                    self, pubkey, content, eid, tags,
+                    self,
+                    pubkey,
+                    content,
+                    eid,
+                    tags,
                     collapse_cap=collapse_util.collapse_chars(),
                 )
             # Slot into the correct time position (newest-at-top), not a blind
@@ -1364,9 +1369,7 @@ class MainWindow(Adw.ApplicationWindow):
             # Re-arm the skip toast for the next DOWN episode (A.2.4).
             self._tor_toast_shown = False
             if n:
-                self.add_toast(
-                    Adw.Toast(title=vocab.text("tor_toast_conn"), timeout=5)
-                )
+                self.add_toast(Adw.Toast(title=vocab.text("tor_toast_conn"), timeout=5))
         elif state in ("down", "disabled") and n:
             # One-time toast per episode: never per-relay, never per-probe.
             if not self._tor_toast_shown:
@@ -1493,9 +1496,7 @@ class MainWindow(Adw.ApplicationWindow):
             ordered = [records[c] for c in coords if c in records]
             active, _dropped, _total = nip51.overlay_sets(ordered, disabled)
             self._shield_signature = signature
-            self._shield_state = (
-                (self.db.get_mute_state(), active) if active else None
-            )
+            self._shield_state = (self.db.get_mute_state(), active) if active else None
         return self._shield_state
 
     def shield_feed_filter(self):

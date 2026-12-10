@@ -33,11 +33,11 @@ GSCHEMA = os.path.normpath(
 @pytest.mark.parametrize(
     "stage,created_this_launch,enabled,expected",
     [
-        (0, True, True, True),
-        (1, False, True, False),  # crash resume never auto
-        (2, False, True, False),  # dismissed never
-        (0, False, True, False),  # existing key never
-        (0, True, False, False),  # kill switch
+        (0, True, True, True),  # {0,true,true} fresh create
+        (0, False, True, False),  # {0,false,true} existing key never
+        (1, False, True, False),  # {1,false,true} crash resume never auto
+        (0, True, False, False),  # {0,true,false} kill switch
+        (2, True, True, False),  # {2,true,true} already done
     ],
 )
 def test_v1_wizard_should_show(stage, created_this_launch, enabled, expected):
@@ -52,12 +52,12 @@ def test_v1_wizard_should_show(stage, created_this_launch, enabled, expected):
 @pytest.mark.parametrize(
     "session_count,follows,posts,replies,reveal_shown,expected",
     [
-        (4, 10, 5, 5, False, False),
-        (5, 2, 1, 1, False, True),
-        (5, 1, 9, 9, False, False),
+        (5, 2, 1, 1, False, True),  # the §3.12 moment
+        (4, 2, 1, 1, False, False),  # session floor
         (5, 5, 1, 0, False, True),  # sparse-relay fallback
-        (5, 1, 1, 1, True, False),
-        (9, 0, 0, 0, False, False),
+        (5, 2, 1, 0, False, False),  # no reply, thin graph
+        (5, 5, 0, 0, False, False),  # no post
+        (5, 2, 1, 1, True, False),  # once-only
     ],
 )
 def test_v2_reveal_eligible(
@@ -129,7 +129,8 @@ BANNED = [
 def test_v4_no_banned_tokens_in_welcome_copy():
     strings = list(welcome.WELCOME_STRINGS.values())
     strings += [f["label"] for f in welcome.FEATURES.values()]
-    strings += [label for _key, label in welcome.PERSONA_OPTIONS]
+    strings += [label for _key, label, _tip in welcome.PERSONA_OPTIONS]
+    strings += [tip for _key, _label, tip in welcome.PERSONA_OPTIONS]
     offenders = [
         (text, token) for text in strings for token in BANNED if token in text.lower()
     ]
@@ -142,19 +143,65 @@ def test_v4_no_banned_tokens_in_welcome_copy():
 
 
 def test_exact_copy_strings():
+    """Spec §3 W0–W4 / §4 copy, verbatim."""
     s = welcome.WELCOME_STRINGS
     assert s["w0_title"] == "Who are you here for?"
-    assert s["w1_title"] == "What gnostr is, in one paragraph"
-    assert s["w2_title"] == "Your recovery key is yours alone"
-    assert s["w3_title"] == "A few things you can do"
+    assert s["w0_family"] == "Family & friends"
+    assert s["w0_family_tip"] == "See what the people I know are up to."
+    assert s["w0_groups"] == "Groups & clubs"
+    assert s["w0_groups_tip"] == "Talk with a team, class, church, or club."
+    assert s["w0_private"] == "Private & careful"
+    assert s["w0_private_tip"] == "I post and message with privacy in mind."
+    assert s["w1_title"] == "Your people"
+    assert s["w1_body"] == (
+        "Your handle is your address — share it and friends can find you. "
+        "Your follow list is saved automatically as you follow people."
+    )
+    assert s["w1_circles"] == (
+        "Circles are small group spaces — family, a club, a class. Coming soon."
+    )
+    assert s["w2_title"] == "Private by default"
+    assert s["w2_body"] == (
+        "Messages are scrambled so only you and the recipient can read them. "
+        "Your recovery key is yours alone — this app can't reset it, which is "
+        "why the written copy matters."
+    )
+    assert s["w3_title"] == "A calmer feed is coming"
+    assert s["w3_body"] == (
+        "Soon you'll be able to quiet posts from people outside your circle — "
+        "a feed you control, with a reason shown for every quieted post. "
+        "Nothing changes today."
+    )
+    assert s["w4_title"] == "Recommended for you"
+    assert s["w4_closing"] == (
+        "You can change everything later in Settings. These are just starting points."
+    )
     assert s["footer_skip"] == "Skip the welcome"
     assert s["footer_continue"] == "Continue"
+    assert s["footer_next"] == "Next"
     assert s["footer_start"] == "Start using gnostr"
     assert s["reveal_title"] == "About your account"
+    assert s["reveal_body"] == (
+        "Your handle and your posts live on servers anyone can run. "
+        "If this app ever closes, your people come with you — "
+        "nothing is locked inside gnostr."
+    )
     assert s["reveal_got_it"] == "Got it"
     assert s["reveal_learn"] == "Learn how it works"
     assert s["settings_rerun"] == "Re-run welcome"
-    assert "not shipped yet" in s["w4_not_shipped"]
+
+
+def test_wizard_windows_are_non_modal():
+    """§2.3 hard rule: no modal blocking — the feed keeps loading behind the
+    wizard/reveal. Source-level guard: set_modal(True) may not appear."""
+    src = open(
+        os.path.join(
+            os.path.dirname(welcome.__file__) or ".",
+            "welcome.py",
+        ),
+        encoding="utf-8",
+    ).read()
+    assert "set_modal(True)" not in src
 
 
 # ---------------------------------------------------------------------------
