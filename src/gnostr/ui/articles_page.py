@@ -172,7 +172,8 @@ class ArticlesPage(Gtk.Box):
         btn_refresh.set_tooltip_text("Reload articles")
         btn_refresh.connect("clicked", self._on_refresh)
         bar.append(btn_refresh)
-        btn_drafts = Gtk.Button(label="Drafts")
+        btn_drafts = Gtk.Button(label="Drafts",
+                                css_classes=["suggested-action"])
         btn_drafts.connect("clicked", lambda b: main_window.show_drafts())
         bar.append(btn_drafts)
         self.append(bar)
