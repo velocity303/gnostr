@@ -187,6 +187,24 @@ def grep_variants(root):
 
 
 def baseline_commit(cwd):
+    # Lineage pin: when a committed baseline exists and its stamp is an
+    # ancestor of HEAD, keep scanning THAT commit. merge-base(HEAD, main)
+    # drifts on every merge to main, which would make the reproducibility
+    # test fail on every commit after the baseline was generated (the stamp
+    # could never be reproduced from a later checkout). Re-base the baseline
+    # onto a newer commit only by regenerating after the pin no longer holds
+    # (stamp not an ancestor of HEAD) or the file is absent.
+    try:
+        with open(os.path.join(cwd, "docs", "vocab-baseline.json")) as f:
+            sha = json.load(f).get("baseline_commit", "")
+        if sha and subprocess.run(
+            ["git", "merge-base", "--is-ancestor", sha, "HEAD"],
+            cwd=cwd,
+            capture_output=True,
+        ).returncode == 0:
+            return sha
+    except (OSError, ValueError):
+        pass
     for ref in ("origin/main", "main"):
         try:
             return subprocess.run(

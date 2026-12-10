@@ -710,122 +710,121 @@
   "fyp_title": {
    "file": null,
    "technical": "Find your people",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_share_group": {
    "file": null,
    "technical": "Your npub share card",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_handle_row": {
-   "file": null,
-   "technical": "npub",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "file": "src/gnostr/renderer.py",
+   "literal": "npub"
   },
   "fyp_copy_id": {
    "file": null,
    "technical": "Copy full ID",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_fallback_row": {
    "file": null,
    "technical": "Plain-text fallback (nostr:npub\u2026)",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_add_group": {
    "file": null,
    "technical": "Add a friend",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_add_placeholder": {
    "file": null,
    "technical": "npub1\u2026 / nprofile1\u2026 / nostr: link",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_add_bad": {
    "file": null,
    "technical": "Not a valid npub / nprofile / hex identifier",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_add_preview": {
    "file": null,
    "technical": "Follow {name}?",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_added": {
    "file": null,
    "technical": "Added {name}",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_already": {
    "file": null,
    "technical": "Already in your contacts",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_packs_group": {
    "file": null,
    "technical": "Interest packs",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_packs_load": {
    "file": null,
    "technical": "Load packs",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_packs_loading": {
    "file": null,
    "technical": "Loading packs\u2026",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_packs_empty": {
    "file": null,
    "technical": "No 39089 packs found on your relays yet",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_packs_failed": {
    "file": null,
    "technical": "Couldn't load packs \u2014 check your relays and try again",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_pack_curated": {
    "file": null,
    "technical": "Curated by {name}",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_pack_naddr_row": {
    "file": null,
    "technical": "Pack address (naddr)",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_pack_members": {
    "file": null,
    "technical": "{n} accounts",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_pack_apply": {
    "file": null,
    "technical": "Follow this pack",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_pack_remove": {
    "file": null,
    "technical": "Remove pack",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_pack_applied_toast": {
    "file": null,
    "technical": "Following {n} new accounts",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_pack_removed_toast": {
    "file": null,
    "technical": "Pack removed",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   },
   "fyp_pack_size": {
    "file": null,
    "technical": "This pack follows {n} accounts \u2014 a big feed change",
-   "note": "new affordance copy introduced by find-your-people (nipw-find-your-people-v1)"
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   }
  },
  "friendly_token_scan": {
@@ -841,7 +840,7 @@
    "EOSE",
    "CLOSED"
   ],
-  "friendly_forms_scanned": 73,
+  "friendly_forms_scanned": 97,
   "parenthetical_mentions_allowed": [
    {
     "key": "net_status",
