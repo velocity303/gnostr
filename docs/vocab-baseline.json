@@ -1,5 +1,5 @@
 {
- "baseline_commit": "b4fa4e5dcc76e6566d405403be6a76536b72af74",
+ "baseline_commit": "f2832b17fe5c393802334bef94f7ac1a300e76d5",
  "methodology": "user-visible string literals in the BASELINE (pre-pass) UI-layer files, extracted by AST from `git archive <baseline_commit>` (docstrings/icon-names/css-classes/signal-names excluded); counts = case-insensitive term occurrences inside those literals",
  "ui_files_scanned": 22,
  "all_files_scanned": 87,
@@ -259,21 +259,21 @@
   ],
   "src/gnostr/ui/articles_page.py": [
    {
-    "line": 531,
+    "line": 530,
     "s": "Zap receipts",
     "terms": [
      "zap"
     ]
    },
    {
-    "line": 1139,
+    "line": 1138,
     "s": "Could not publish draft (relays unreachable)",
     "terms": [
      "relay"
     ]
    },
    {
-    "line": 544,
+    "line": 543,
     "s": "Zap (1000 sats default)",
     "terms": [
      "zap"
