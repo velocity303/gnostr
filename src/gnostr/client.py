@@ -82,6 +82,16 @@ REQ_DEDUP_WINDOW = 2.0  # s; same sub_id enqueued twice inside this window = 1 R
 # relay entry points, so REQ and CLOSE always carry the same legal id.
 SUB_ID_MAX_LEN = 63  # NIP-01 "<64" bound
 
+# --- NIP-42 AUTH client (spec nipw2026-1210-nip42-auth-v1) ---
+# A gated relay answers a REQ with CLOSED/OK "auth-required: ..." and a
+# NOTICE "Challenge: <kind-22242 JSON>". The client solicits that challenge
+# with one empty-filter REQ (limit 1 so a NON-gated relay answering with
+# real events cannot flood us). Bounded per CONNECTION: the challenge token
+# is single-use, so the counter resets on reconnect with the auth state.
+AUTH_MAX_SOLICITS = 3
+AUTH_EVENT_MEMORY = 64  # recently-sent EVENTs remembered for auth-required OK
+AUTH_SOLICIT_SUB = "nip42" + "_auth"  # snapshot-registered: auto-CLOSEd at its EOSE
+
 
 def nip01_sub_id(sub_id, max_len=63):  # literal == SUB_ID_MAX_LEN: AST-bound
     # house-fake harnesses (tests/test_group_fix3.py) exec this function alone
@@ -239,6 +249,7 @@ class NostrRelay(GObject.Object):
         on_eose=None,
         on_connect_error=None,
         on_sub_closed=None,
+        sign_auth=None,
     ):
         super().__init__()
         self.url = url
@@ -299,6 +310,20 @@ class NostrRelay(GObject.Object):
         # read-role fan-out skips this relay for the session instead of
         # re-failing on every communities visit.
         self._auth_required = False
+        # NIP-42 AUTH client (spec nipw2026-1210-nip42-auth-v1). sign_auth is
+        # the owning client's signing funnel (callable unsigned_event ->
+        # signed event, or None); None = this relay can never AUTH and the
+        # skip-gated-relay fallback above stands. All state below is PER
+        # CONNECTION — the challenge token is single-use, so on_open resets
+        # it and a gated refusal re-triggers the cycle.
+        self._sign_auth = sign_auth
+        self._authenticated = False  # AUTH OK'd on THIS connection
+        self._auth_event_id = None  # id of the AUTH event awaiting OK
+        self._auth_inflight = False  # AUTH sent, ack not yet seen
+        self._auth_pending_events = []  # EVENTs rejected auth-required (§4)
+        self._auth_pending_reqs = {}  # base sub_id -> filters, same (§4)
+        self._auth_solicits = 0  # challenge REQs sent this connection
+        self._recent_events = []  # [(id, event)] recently sent EVENTs
 
     def _refill_tokens(self):
         now = time.monotonic()
@@ -327,8 +352,29 @@ class NostrRelay(GObject.Object):
                 elif d[0] == "OK":
                     # NIP-01: ["OK", <event_id>, <true|false>, <message>]
                     ok = gnostr.nostr_utils.parse_ok_message(d)
-                    if ok:
-                        self.on_ok(ok[0], ok[1], ok[2], self.url)
+                    if not ok:
+                        pass
+                    elif ok[0] == getattr(self, "_auth_event_id", None):
+                        # NIP-42 §4: the OK for our own AUTH event settles
+                        # the auth state machine; it is not publish
+                        # bookkeeping and never reaches on_ok. getattr guard:
+                        # ast-extracted fakes in older suites predate this
+                        # seam (their auth id is always None anyway).
+                        h = getattr(self, "_handle_auth_ok", None)
+                        if callable(h):
+                            h(ok[1], ok[2])
+                    else:
+                        parked = False
+                        if not ok[1] and gnostr.auth42.auth_required_reason(ok[2]):
+                            # NIP-42 §4: an EVENT we just sent was rejected
+                            # auth-required — park it for re-publish after
+                            # AUTH (returns False when auth is impossible,
+                            # and the honest failure surfaces via on_ok).
+                            d2 = getattr(self, "_defer_event_for_auth", None)
+                            if callable(d2):
+                                parked = bool(d2(ok[0]))
+                        if not parked:
+                            self.on_ok(ok[0], ok[1], ok[2], self.url)
                 elif d[0] == "EOSE":
                     sub_id = d[1]
                     if sub_id in self.snapshot_ids:
@@ -357,6 +403,21 @@ class NostrRelay(GObject.Object):
                     self.handle_sub_closed(sub_id, reason)
                 elif d[0] == "NOTICE":
                     print(f"NOTICE [{self.url}]: {d[1]}")
+                    # NIP-42 §1: a NOTICE starting 'Challenge: ' carries the
+                    # kind-22242 challenge event. getattr guard: ast-extracted
+                    # fakes in older suites predate this seam.
+                    h = getattr(self, "_maybe_handle_challenge", None)
+                    if callable(h):
+                        h(d[1] if len(d) > 1 else "")
+                elif d[0] == "AUTH":
+                    # NIP-42: a relay may carry the challenge event in an
+                    # AUTH frame instead of a NOTICE. Non-standard relays
+                    # also send bare tokens here (aggr.nostr.land sends
+                    # ["AUTH", <uuid>]); those fail validation and are
+                    # ignored — we never answer a non-challenge.
+                    h = getattr(self, "_maybe_handle_auth_frame", None)
+                    if callable(h):
+                        h(d[1] if len(d) > 1 else None)
             except Exception:
                 print(f"❌ ERROR [{self.url}] Message Handler Failed:")
                 print(f"   Msg: {m[:100]}...")
@@ -376,6 +437,14 @@ class NostrRelay(GObject.Object):
                 self._enqueue(sid, filters)
             self.process_queue()
             self._flush_publish_queue()
+            # NIP-42: the challenge token is single-use, so auth state is PER
+            # CONNECTION — reset it here. If this relay is known-gated (live
+            # refusal from a previous connection, or cached NIP-11
+            # limits.auth_required), solicit a challenge up front so the
+            # first REQ round does not have to fail first (spec OQ-b).
+            reset = getattr(self, "_reset_auth_state", None)
+            if callable(reset):
+                reset()
 
         def on_err(ws, e):
             self.is_connected = False
@@ -613,17 +682,31 @@ class NostrRelay(GObject.Object):
             )
         if "auth" in (reason or "").lower():
             # NIPW-P3-FIX-3 (Bug B): a CLOSED 'auth-required' (NIP-42) is a
-            # policy refusal gnostr cannot satisfy (v1 never sends AUTH), and
+            # policy refusal. Without a signer gnostr cannot satisfy it and
             # re-REQ'ing just re-bounces forever (FLX1: glist_self failing on
-            # aggr.nostr.land every communities visit). Remember it — the
-            # client's read-role routing skips this relay for the session.
+            # aggr.nostr.land every communities visit) — remember it, the
+            # client's routing skips this relay. WITH a signer
+            # (nipw2026-1210-nip42-auth-v1 §4) the live sub is PARKED and a
+            # challenge solicited; the AUTH OK re-REQs it on this socket.
             if not self._auth_required:
                 self._auth_required = True
-                print(
-                    f"[relay] {self.url} demands NIP-42 AUTH: read REQs "
-                    "skipped for this session"
-                )
+                if callable(getattr(self, "_sign_auth", None)):
+                    print(
+                        f"[relay] {self.url} demands NIP-42 AUTH: soliciting challenge"
+                    )
+                else:
+                    print(
+                        "[relay] " + self.url + " demands NIP-42 AUTH: read REQs "
+                        "skipped for this session"
+                    )
+            parked = False
             if dropped_live is not None:
+                pend = getattr(self, "_auth_pending_reqs", None)
+                sol = getattr(self, "_solicit_challenge", None)
+                if pend is not None and callable(sol) and sol():
+                    pend[base] = dropped_live
+                    parked = True
+            if dropped_live is not None and not parked:
                 _notify()
             return False
         if dropped_live is not None and sub_closed_reopenable(reason):
@@ -647,6 +730,208 @@ class NostrRelay(GObject.Object):
         # so the ONLY honest remaining move is to surface it.
         _notify()
         return False
+
+    # --- NIP-42 AUTH state machine (spec nipw2026-1210-nip42-auth-v1) ---
+    # Challenge parse/build lives in the pure gnostr.auth42 module; these
+    # methods own the per-connection state: solicit -> challenge -> AUTH ->
+    # OK -> replay. Every entry point is getattr-guarded at its call sites so
+    # ast-extracted fakes in older suites run the pre-AUTH path untouched.
+
+    def _nip11_cached_doc(self):
+        """Cached-only NIP-11 doc for this relay (never fetches on the hot
+        path — groups.peek_nip11 is cache-only by contract)."""
+        try:
+            hit = gnostr.groups.peek_nip11(self.url)
+            return hit[0] if hit else None
+        except Exception:
+            return None
+
+    def _nip11_relay_pk(self):
+        """The relay's own pubkey from cached NIP-11, or None. Feeds the
+        auth42 phishing guard: a challenge signed by anyone else is dropped
+        (spec §5)."""
+        try:
+            return gnostr.groups.nip11_self_pk(self._nip11_cached_doc())
+        except Exception:
+            return None
+
+    def _nip11_auth_required(self):
+        """NIP-11 limits.auth_required from cache (spec OQ-b pre-warm input:
+        a known-gated relay gets a challenge solicited before the first
+        real REQ instead of failing once)."""
+        doc = self._nip11_cached_doc()
+        if not isinstance(doc, dict):
+            return False
+        limits = doc.get("limits") or {}
+        return bool(limits.get("auth_required"))
+
+    def _solicit_challenge(self):
+        """Ask a gated relay for its NIP-42 challenge: REQ with an empty
+        filter (a gated relay answers with NOTICE 'Challenge: ...'; a
+        non-gated one answers with <=1 event + EOSE, harmless). Bounded per
+        connection; snapshot-registered so its EOSE auto-CLOSEs it.
+        Returns True when the REQ went out."""
+        if not callable(getattr(self, "_sign_auth", None)):
+            return False
+        if self._authenticated or self._auth_inflight:
+            return False
+        if not getattr(self, "is_connected", False) or not self.ws:
+            return False
+        if getattr(self, "_auth_solicits", 0) >= AUTH_MAX_SOLICITS:
+            return False
+        self._auth_solicits += 1
+        try:
+            self.snapshot_ids.add(AUTH_SOLICIT_SUB)
+            self.ws.send(json.dumps(["REQ", AUTH_SOLICIT_SUB, {"limit": 1}]))
+            return True
+        except Exception:
+            return False
+
+    def _maybe_handle_challenge(self, text):
+        """NOTICE handler: 'Challenge: <kind-22242 JSON>' -> verify (auth42
+        enforces kind/relay-tag/sig/NIP-11-key guards), sign our own
+        kind-22242 through the client funnel, send ["AUTH", event] on THIS
+        connection (spec §2-3)."""
+        if not isinstance(text, str) or not text.startswith(
+            gnostr.auth42.CHALLENGE_PREFIX
+        ):
+            return False
+        try:
+            event = json.loads(text[len(gnostr.auth42.CHALLENGE_PREFIX) :])
+        except (ValueError, TypeError):
+            return False
+        return self._answer_challenge(event)
+
+    def _maybe_handle_auth_frame(self, raw):
+        """AUTH-frame handler (NIP-42: the relay may send the challenge
+        event in an AUTH message). Anything that is not a valid kind-22242
+        challenge for THIS connection — e.g. aggr.nostr.land's non-standard
+        bare-UUID token — is ignored, never answered (spec §5)."""
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (ValueError, TypeError):
+                return False
+        return self._answer_challenge(raw)
+
+    def _answer_challenge(self, challenge_event):
+        """Shared NOTICE/AUTH-frame answer path: verify via auth42, sign,
+        send ["AUTH", signed] on THIS connection (spec §2-3)."""
+        signer = getattr(self, "_sign_auth", None)
+        if not callable(signer):
+            print(f"[relay] {self.url} sent a NIP-42 challenge but no key to sign AUTH")
+            return False
+        challenge = gnostr.auth42.parse_challenge_event(
+            challenge_event, self.url, expected_pk=self._nip11_relay_pk()
+        )
+        if challenge is None:
+            # Invalid or foreign challenge — do not log the payload (it may
+            # carry attacker-controlled text).
+            print(f"[relay] {self.url} REJECTED invalid NIP-42 challenge")
+            return False
+        unsigned = gnostr.auth42.build_auth_event(challenge, self.url)
+        if unsigned is None:
+            return False
+        try:
+            signed = signer(unsigned)
+        except Exception:
+            signed = None
+        if not isinstance(signed, dict) or not signed.get("sig"):
+            print(f"[relay] {self.url} NIP-42 AUTH signing failed")
+            return False
+        try:
+            self.ws.send(json.dumps(["AUTH", signed]))
+        except Exception:
+            return False
+        self._auth_event_id = signed.get("id")
+        self._auth_inflight = True
+        print(f"[relay] {self.url} NIP-42 AUTH sent (waiting for OK)")
+        return True
+
+    def _remember_event(self, event_json):
+        """Bounded (id -> event) memory of EVENTs sent on this connection so
+        an auth-required OK can park the right one for re-publish (§4)."""
+        eid = event_json.get("id") if isinstance(event_json, dict) else None
+        if not eid:
+            return
+        mem = getattr(self, "_recent_events", None)
+        if mem is None:
+            return
+        mem[:] = [(i, e) for (i, e) in mem if i != eid] + [(eid, event_json)]
+        if len(mem) > AUTH_EVENT_MEMORY:
+            mem.pop(0)
+
+    def _defer_event_for_auth(self, event_id):
+        """OK 'auth-required:' for a just-sent EVENT: park it and solicit a
+        challenge (spec §4). Returns True only when the event was actually
+        parked (signer present + remembered) — otherwise the caller surfaces
+        the rejection honestly via on_ok."""
+        if not callable(getattr(self, "_sign_auth", None)):
+            return False
+        pend = getattr(self, "_auth_pending_events", None)
+        if pend is None:
+            return False
+        for i, ev in getattr(self, "_recent_events", None) or []:
+            if i == event_id and ev not in pend:
+                pend.append(ev)
+                self._solicit_challenge()
+                return True
+        return False
+
+    def _handle_auth_ok(self, accepted, message):
+        """OK for our own AUTH event settles the state machine (spec §4):
+        accepted -> replay parked EVENTs and re-REQ parked subs on THIS
+        connection; rejected -> surface the parked subs as subscribe-failed
+        (no silent dead feeds)."""
+        self._auth_inflight = False
+        self._auth_event_id = None
+        if not accepted:
+            print(f"[relay] {self.url} NIP-42 AUTH rejected: {message}")
+            self._fail_auth(message)
+            return
+        self._authenticated = True
+        self._auth_required = False
+        print(f"[relay] {self.url} NIP-42 AUTH accepted")
+        while (
+            getattr(self, "_auth_pending_events", None)
+            and self.is_connected
+            and self.ws
+        ):
+            event = self._auth_pending_events[0]
+            try:
+                self.ws.send(json.dumps(["EVENT", event]))
+                self._auth_pending_events.pop(0)
+            except Exception:
+                break
+        for sid, filters in list(getattr(self, "_auth_pending_reqs", {}).items()):
+            self._auth_pending_reqs.pop(sid, None)
+            # Rejoin live_subs so a later flap still replays the sub, then
+            # go through the rate-limited queue like any other REQ.
+            self.live_subs[sid] = filters
+            self._enqueue(sid, filters)
+
+    def _fail_auth(self, message):
+        """AUTH was rejected: parked subs get the honest subscribe-failed
+        signal (their filters ride along so the Retry card works)."""
+        cb = getattr(self, "on_sub_closed", None)
+        for sid, filters in list(getattr(self, "_auth_pending_reqs", {}).items()):
+            self._auth_pending_reqs.pop(sid, None)
+            if callable(cb):
+                try:
+                    cb(self.url, sid, "auth-required: " + str(message), filters)
+                except Exception:
+                    pass
+
+    def _reset_auth_state(self):
+        """Per-connection reset at on_open (challenge tokens are single-use)
+        + OQ-b pre-warm: a relay already known-gated (live refusal or cached
+        NIP-11 limits.auth_required) gets its challenge solicited up front."""
+        self._authenticated = False
+        self._auth_event_id = None
+        self._auth_inflight = False
+        self._auth_solicits = 0
+        if getattr(self, "_auth_required", False) or self._nip11_auth_required():
+            self._solicit_challenge()
 
     def request_once(self, sub_id, filters):
         # Register the sub_id for EOSE auto-close (spec Phase B2a): the on_msg
@@ -689,6 +974,11 @@ class NostrRelay(GObject.Object):
             return False
         try:
             self.ws.send(json.dumps(["EVENT", event_json]))
+            # NIP-42 §4: remember what we just sent so an auth-required OK
+            # can park the right event for re-publish after AUTH.
+            rem = getattr(self, "_remember_event", None)
+            if callable(rem):
+                rem(event_json)
             return True
         except Exception as e:
             print(f"❌ [{self.url}] publish send failed: {e}")
@@ -1270,6 +1560,12 @@ class NostrClient(GObject.Object):
             # tor-state / tor-ws-proxy suites predate the hook and pass None
             # -> the relay's no-op default keeps their assertions intact.
             on_sub_closed=getattr(self, "_handle_sub_closed", None),
+            # NIP-42 (nipw2026-1210-nip42-auth-v1): hand the relay the
+            # client's signing funnel so it can answer AUTH challenges.
+            # getattr guard (house rule): ast-extracted FakeClients predate
+            # _sign and must keep constructing relays unchanged (None = the
+            # pre-AUTH skip path stands).
+            sign_auth=getattr(self, "_sign", None),
             on_connect_error=(
                 (lambda err, u=url: self._on_relay_connect_error(u, err))
                 if host_is_onion(url)
@@ -1604,6 +1900,13 @@ class NostrClient(GObject.Object):
             sentinel = getattr(gnostr, "relay_sentinel", None)
             keep = {}
             for u, r in out.items():
+                if getattr(r, "_authenticated", False):
+                    # NIP-42 (nipw2026-1210-nip42-auth-v1): AUTH was OK'd on
+                    # THIS connection — the gate is proven passable, so the
+                    # relay reads again (the skip below only stands while
+                    # unauthenticated).
+                    keep[u] = r
+                    continue
                 if getattr(r, "_auth_required", False):
                     continue
                 if sentinel is not None:

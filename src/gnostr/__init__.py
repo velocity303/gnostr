@@ -26,6 +26,12 @@ from . import failure_copy
 from . import nip51
 from . import relay_sentinel
 
+# NIPW1210-P2: the NIP-42 AUTH helper is stdlib-only (gi-free by contract)
+# and must be a package attribute before client.py's relay seams run —
+# including under the ast-extraction harness, whose namespace carries
+# `gnostr` only.
+from . import auth42
+
 # Import submodules to make them available as package attributes
 # This ensures that `from gnostr.gateway import gateway` works
 from . import nostr_utils
