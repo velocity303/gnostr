@@ -68,9 +68,10 @@ class _QRArea(Gtk.DrawingArea):
                 css_classes=["dim-label", "caption"],
             )
         else:
-            self.connect("draw", self._draw)
+            pass  # GTK4: draw is a vfunc, handled in do_draw below
 
-    def _draw(self, _area, cr, width, height):
+    def do_draw(self, cr):
+        width, height = self.get_width(), self.get_height()
         m = self._matrix
         if not m:
             return False
