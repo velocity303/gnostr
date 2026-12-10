@@ -142,5 +142,37 @@
 			<summary>Whether the form-factor vocabulary defaults have been applied</summary>
 			<description>0 until gnostr has applied the first-run vocabulary defaults once per install (desktop ON / mobile OFF); 1 afterwards, so a later form-factor change never silently rewrites the choice.</description>
 		</key>
+		<!-- Welcome Wizard + reveal moment (spec nipw-welcome-wizard-v1 §2.1).
+		     All client-side bookkeeping; nothing here touches the wire. -->
+		<key name="welcome-stage" type="i">
+			<default>0</default>
+			<summary>Welcome wizard stage sentinel</summary>
+			<description>0 = never offered, 1 = shown (crash marker), 2 = completed or dismissed. Reset to 0 when the account is deleted so a fresh create is offered again.</description>
+		</key>
+		<key name="welcome-persona" type="s">
+			<default>''</default>
+			<summary>Welcome wizard persona choice</summary>
+			<description>family, groups, private or skipped — the self-described purpose chosen in the welcome wizard; drives the recommended-actions routing.</description>
+		</key>
+		<key name="welcome-wizard-enabled" type="b">
+			<default>true</default>
+			<summary>Show the welcome wizard after account creation</summary>
+			<description>Master kill switch. When false the wizard never presents (existing installs are untouched regardless).</description>
+		</key>
+		<key name="session-count" type="i">
+			<default>0</default>
+			<summary>Meaningful sessions on the current account</summary>
+			<description>Incremented once per login; reset to 1 when the signed-in account changes. Feeds the reveal-moment eligibility check.</description>
+		</key>
+		<key name="session-account" type="s">
+			<default>''</default>
+			<summary>Pubkey the session counter belongs to</summary>
+			<description>When the signed-in account differs from this value, session-count resets.</description>
+		</key>
+		<key name="reveal-shown" type="b">
+			<default>false</default>
+			<summary>Whether the reveal card has been shown</summary>
+			<description>The 'About your account' reveal appears at most once per install; any close path sets this true.</description>
+		</key>
 	</schema>
 </schemalist>

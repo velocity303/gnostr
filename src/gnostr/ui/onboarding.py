@@ -248,3 +248,4 @@ class CreateAccountWindow(Adw.Window):
         from ..dialogs import EditProfileDialog
 
         EditProfileDialog(self.client, self.main_window).present()
+        getattr(self.main_window, "arm_welcome", lambda: None)()  # spec nipw-welcome-wizard-v1 H1

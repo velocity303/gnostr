@@ -939,6 +939,58 @@ class Database:
             )
             return [row[0] for row in cursor.fetchall()]
 
+    def count_own_posts(self, pubkey):
+        """Reveal-moment counter (spec nipw-welcome-wizard-v1 §3.2 H4):
+        kind-1 events authored by pubkey in the local store. Client-side
+        only — no network."""
+        if not self.conn:
+            return 0
+        with self.lock:
+            cur = self.conn.execute(
+                "SELECT COUNT(*) FROM events WHERE pubkey = ? AND kind = 1",
+                (pubkey,),
+            )
+            return int(cur.fetchone()[0])
+
+    def count_replies_to_mine(self, pubkey, max_posts=500):
+        """Reveal-moment counter (spec §3.2 H4, orchestrator Q3): count of
+        distinct kind-1 events by others whose tags contain ["e", <one of my
+        event ids>] — root-tolerant by design (a generous count is accepted
+        for a once-only non-modal card). LIKE pre-filters candidates, the
+        e-tag pair is verified in Python against the stored tags JSON."""
+        if not self.conn:
+            return 0
+        with self.lock:
+            my_ids = [
+                r[0]
+                for r in self.conn.execute(
+                    "SELECT id FROM events WHERE pubkey = ? AND kind = 1 "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (pubkey, max_posts),
+                )
+            ]
+            if not my_ids:
+                return 0
+            hits = set()
+            for eid in my_ids:
+                rows = self.conn.execute(
+                    "SELECT id, tags FROM events "
+                    "WHERE kind = 1 AND pubkey != ? AND tags LIKE ?",
+                    (pubkey, f'%"{eid}"%'),
+                )
+                for rid, tags in rows:
+                    try:
+                        tags = json.loads(tags or "[]")
+                    except Exception:
+                        continue
+                    if any(
+                        len(t) >= 2 and t[0] == "e" and t[1] == eid
+                        for t in tags
+                        if isinstance(t, list)
+                    ):
+                        hits.add(rid)
+            return len(hits)
+
     def set_following(self, owner_pubkey, pubkey, following):
         """Add or remove a single followed pubkey for an owner (targeted toggle)."""
         if not self.conn:

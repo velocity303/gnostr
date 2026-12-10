@@ -1,0 +1,470 @@
+"""Welcome Wizard + reveal moment (spec nipw-welcome-wizard-v1 §5.2).
+
+Tier-1: pure decision cores (V1–V3), banned-token scan (V4), schema table,
+exact copy strings, and the §5.2 assertion that WelcomeWizard is never
+constructed when wizard_should_show is False (ast-extracted hooks, mock-gi).
+"""
+
+import ast
+import json
+import os
+import types
+import xml.etree.ElementTree as ET
+
+import pytest
+
+from gnostr.ui import welcome
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MAIN_PY = os.path.normpath(os.path.join(HERE, "..", "src", "gnostr", "main.py"))
+ONBOARDING_PY = os.path.normpath(
+    os.path.join(HERE, "..", "src", "gnostr", "ui", "onboarding.py")
+)
+GSCHEMA = os.path.normpath(
+    os.path.join(HERE, "..", "data", "tech.livingonlinux.gnostr.gschema.xml")
+)
+
+
+# ---------------------------------------------------------------------------
+# V1 — wizard_should_show truth table (spec §5.2)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "stage,created_this_launch,enabled,expected",
+    [
+        (0, True, True, True),
+        (1, False, True, False),  # crash resume never auto
+        (2, False, True, False),  # dismissed never
+        (0, False, True, False),  # existing key never
+        (0, True, False, False),  # kill switch
+    ],
+)
+def test_v1_wizard_should_show(stage, created_this_launch, enabled, expected):
+    assert welcome.wizard_should_show(stage, created_this_launch, enabled) is expected
+
+
+# ---------------------------------------------------------------------------
+# V2 — reveal_eligible truth table (spec §5.2)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "session_count,follows,posts,replies,reveal_shown,expected",
+    [
+        (4, 10, 5, 5, False, False),
+        (5, 2, 1, 1, False, True),
+        (5, 1, 9, 9, False, False),
+        (5, 5, 1, 0, False, True),  # sparse-relay fallback
+        (5, 1, 1, 1, True, False),
+        (9, 0, 0, 0, False, False),
+    ],
+)
+def test_v2_reveal_eligible(
+    session_count, follows, posts, replies, reveal_shown, expected
+):
+    assert (
+        welcome.reveal_eligible(session_count, follows, posts, replies, reveal_shown)
+        is expected
+    )
+
+
+# ---------------------------------------------------------------------------
+# V3 — persona_routing filtered lists (spec §5.2)
+# ---------------------------------------------------------------------------
+
+
+def test_v3_persona_routing_private_filtered():
+    caps = {
+        "messages": True,
+        "backup-key": True,
+        "auto-delete": False,
+        "private-route": False,
+    }
+    assert welcome.persona_routing("private", caps) == ["messages", "backup-key"]
+
+
+def test_v3_persona_routing_family_circles_unshipped():
+    caps = {"messages": True, "follow-list": True, "circles": False}
+    assert welcome.persona_routing("family", caps) == ["messages", "follow-list"]
+
+
+def test_v3_unknown_or_unselected_persona_behaves_like_skipped():
+    caps = {"messages": True, "backup-key": True}
+    assert welcome.persona_routing("skipped", caps) == ["messages", "backup-key"]
+    assert welcome.persona_routing("", caps) == ["messages", "backup-key"]
+
+
+def test_v3_groups_persona_full_order_when_available():
+    caps = {
+        "messages": True,
+        "follow-list": True,
+        "circles": True,
+    }
+    assert welcome.persona_routing("groups", caps) == [
+        "circles",
+        "follow-list",
+        "messages",
+    ]
+
+
+# ---------------------------------------------------------------------------
+# V4 — banned-token substring scan over every welcome/reveal string
+# ---------------------------------------------------------------------------
+
+BANNED = [
+    "relay",
+    "npub",
+    "nsec",
+    "ncryptsec",
+    "zap",
+    "sovereignty",
+    "censorship",
+    "decentraliz",
+    "protocol",
+    "bitcoin",
+]
+
+
+def test_v4_no_banned_tokens_in_welcome_copy():
+    strings = list(welcome.WELCOME_STRINGS.values())
+    strings += [f["label"] for f in welcome.FEATURES.values()]
+    strings += [label for _key, label in welcome.PERSONA_OPTIONS]
+    offenders = [
+        (text, token) for text in strings for token in BANNED if token in text.lower()
+    ]
+    assert offenders == []
+
+
+# ---------------------------------------------------------------------------
+# Exact copy (spec §3.1/§3.2 verbatim strings)
+# ---------------------------------------------------------------------------
+
+
+def test_exact_copy_strings():
+    s = welcome.WELCOME_STRINGS
+    assert s["w0_title"] == "Who are you here for?"
+    assert s["w1_title"] == "What gnostr is, in one paragraph"
+    assert s["w2_title"] == "Your recovery key is yours alone"
+    assert s["w3_title"] == "A few things you can do"
+    assert s["footer_skip"] == "Skip the welcome"
+    assert s["footer_continue"] == "Continue"
+    assert s["footer_start"] == "Start using gnostr"
+    assert s["reveal_title"] == "About your account"
+    assert s["reveal_got_it"] == "Got it"
+    assert s["reveal_learn"] == "Learn how it works"
+    assert s["settings_rerun"] == "Re-run welcome"
+    assert "not shipped yet" in s["w4_not_shipped"]
+
+
+# ---------------------------------------------------------------------------
+# GSettings table (spec §2.1) — schema file AND module table agree
+# ---------------------------------------------------------------------------
+
+_EXPECTED_KEYS = {
+    "welcome-stage": ("i", "0"),
+    "welcome-persona": ("s", "''"),
+    "welcome-wizard-enabled": ("b", "true"),
+    "session-count": ("i", "0"),
+    "session-account": ("s", "''"),
+    "reveal-shown": ("b", "false"),
+}
+
+
+def _schema_keys():
+    root = ET.parse(GSCHEMA).getroot()
+    return {
+        k.get("name"): k for schema in root.iter("schema") for k in schema.iter("key")
+    }
+
+
+def test_gschema_has_welcome_keys_with_defaults():
+    keys = _schema_keys()
+    for name, (vtype, default) in _EXPECTED_KEYS.items():
+        assert name in keys, f"missing GSettings key {name}"
+        assert keys[name].get("type") == vtype
+        assert keys[name].find("default").text == default
+
+
+def test_module_key_table_matches_schema():
+    keys = _schema_keys()
+    assert set(welcome._WELCOME_KEYS) == set(_EXPECTED_KEYS)
+    for name, (vtype, _default) in welcome._WELCOME_KEYS.items():
+        assert keys[name].get("type") == vtype
+
+
+def test_missing_schema_treats_wizard_as_disabled(monkeypatch):
+    # §2.3: schema missing -> kill switch reads False (wizard disabled),
+    # never a crash.
+    monkeypatch.setattr(welcome, "_settings", lambda: None)
+    assert welcome.welcome_get("welcome-wizard-enabled") is False
+    assert welcome.welcome_get("welcome-stage") == 0
+    assert welcome.welcome_get("welcome-persona") == ""
+    assert welcome.welcome_set("welcome-stage", 2) is False
+
+
+# ---------------------------------------------------------------------------
+# §5.2 — WelcomeWizard is never constructed when wizard_should_show is False
+# (ast-extract the MainWindow hooks; mock-gi cannot import main.py's class)
+# ---------------------------------------------------------------------------
+
+
+def _bind(method_name, fake):
+    """Bind MainWindow.<method> from real source into a fake instance."""
+    tree = ast.parse(open(MAIN_PY, encoding="utf-8").read())
+    cls = next(
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "MainWindow"
+    )
+    fn = next(
+        n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == method_name
+    )
+    empty_tops = types.SimpleNamespace(get_n_items=lambda: 0)
+    ns = {
+        "__name__": "gnostr.main",
+        "__package__": "gnostr",
+        "Gtk": types.SimpleNamespace(
+            Window=types.SimpleNamespace(list_toplevels=lambda: empty_tops)
+        ),
+    }
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), MAIN_PY, "exec"), ns)
+    return types.MethodType(ns[method_name], fake)
+
+
+def _fake_window():
+    fake = types.SimpleNamespace()
+    for name in ("arm_welcome", "_find_profile_dialog", "_welcome_present"):
+        setattr(fake, name, _bind(name, fake))
+    return fake
+
+
+def _stub_wizard(monkeypatch, log):
+    class Stub:
+        def __init__(self, *a, **k):
+            log.append(self)
+
+        def present(self):
+            pass
+
+    monkeypatch.setattr(welcome, "WelcomeWizard", Stub)
+    return log
+
+
+def test_kill_switch_off_no_wizard_but_stage_bookkeeping_runs(monkeypatch):
+    sets = []
+    monkeypatch.setattr(
+        welcome,
+        "welcome_get",
+        lambda k: {"welcome-stage": 0, "welcome-wizard-enabled": False}[k],
+    )
+    monkeypatch.setattr(
+        welcome, "welcome_set", lambda k, v: sets.append((k, v)) or True
+    )
+    constructed = _stub_wizard(monkeypatch, [])
+    fake = _fake_window()
+    fake.arm_welcome()
+    assert fake.created_this_launch is True
+    assert ("welcome-stage", 1) in sets  # H1 bookkeeping runs (§2.3)
+    assert fake._welcome_pending is False
+    # V1 row 5: kill switch -> nothing constructed
+    fake._welcome_present()
+    assert constructed == []
+
+
+def test_existing_key_never_constructs_wizard(monkeypatch):
+    # created_this_launch is only ever set by H1; the H2 predicate is
+    # evaluated with created=False for every non-create login. The pure
+    # core guarantees False; the wiring must not construct the window.
+    monkeypatch.setattr(
+        welcome,
+        "welcome_get",
+        lambda k: {"welcome-stage": 0, "welcome-wizard-enabled": True}[k],
+    )
+    monkeypatch.setattr(welcome, "welcome_set", lambda k, v: True)
+    constructed = _stub_wizard(monkeypatch, [])
+    fake = _fake_window()
+    fake._welcome_pending = welcome.wizard_should_show(0, False, True)
+    fake._welcome_present()
+    assert constructed == []
+
+
+def test_crash_resume_stage1_never_reconstructs(monkeypatch):
+    monkeypatch.setattr(
+        welcome,
+        "welcome_get",
+        lambda k: {"welcome-stage": 1, "welcome-wizard-enabled": True}[k],
+    )
+    monkeypatch.setattr(welcome, "welcome_set", lambda k, v: True)
+    constructed = _stub_wizard(monkeypatch, [])
+    fake = _fake_window()
+    fake.arm_welcome()
+    assert fake._welcome_pending is False  # V1 row 2: crash resume never auto
+    assert constructed == []
+
+
+def test_fresh_create_constructs_wizard_exactly_once(monkeypatch):
+    monkeypatch.setattr(
+        welcome,
+        "welcome_get",
+        lambda k: {"welcome-stage": 0, "welcome-wizard-enabled": True}[k],
+    )
+    monkeypatch.setattr(welcome, "welcome_set", lambda k, v: True)
+    constructed = _stub_wizard(monkeypatch, [])
+    fake = _fake_window()
+    fake.arm_welcome()
+    assert len(constructed) == 1
+    fake._welcome_present()  # late/duplicate close must not re-open
+    assert len(constructed) == 1
+
+
+# ---------------------------------------------------------------------------
+# H4 — reveal wiring: RevealWindow only when V2-eligible
+# ---------------------------------------------------------------------------
+
+
+def _bind_reveal(fake):
+    tree = ast.parse(open(MAIN_PY, encoding="utf-8").read())
+    cls = next(
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "MainWindow"
+    )
+    fn = next(
+        n
+        for n in cls.body
+        if isinstance(n, ast.FunctionDef) and n.name == "_evaluate_reveal"
+    )
+    ns = {"__name__": "gnostr.main", "__package__": "gnostr"}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), MAIN_PY, "exec"), ns)
+    fake._evaluate_reveal = types.MethodType(ns["_evaluate_reveal"], fake)
+    return fake
+
+
+class _FakeDb:
+    def __init__(self, follows, posts, replies):
+        self._f, self._p, self._r = follows, posts, replies
+
+    def get_following_list(self, _pk):
+        return ["x"] * self._f
+
+    def count_own_posts(self, _pk):
+        return self._p
+
+    def count_replies_to_mine(self, _pk):
+        return self._r
+
+
+def _reveal_stub(monkeypatch, log):
+    class Stub:
+        def __init__(self, *a, **k):
+            log.append(self)
+
+        def present(self):
+            pass
+
+    monkeypatch.setattr(welcome, "RevealWindow", Stub)
+
+
+def test_reveal_not_constructed_when_ineligible(monkeypatch):
+    monkeypatch.setattr(
+        welcome,
+        "welcome_get",
+        lambda k: {"reveal-shown": False, "session-count": 4}[k],
+    )
+    log = []
+    _reveal_stub(monkeypatch, log)
+    fake = types.SimpleNamespace(db=_FakeDb(10, 5, 5), pub_key="me", client=object())
+    _bind_reveal(fake)
+    assert fake._evaluate_reveal() is False
+    assert log == []
+
+
+def test_reveal_not_constructed_when_already_shown(monkeypatch):
+    monkeypatch.setattr(
+        welcome,
+        "welcome_get",
+        lambda k: {"reveal-shown": True, "session-count": 9}[k],
+    )
+    log = []
+    _reveal_stub(monkeypatch, log)
+    fake = types.SimpleNamespace(db=_FakeDb(5, 1, 1), pub_key="me", client=object())
+    _bind_reveal(fake)
+    fake._evaluate_reveal()
+    assert log == []
+
+
+def test_reveal_constructed_when_eligible(monkeypatch):
+    monkeypatch.setattr(
+        welcome,
+        "welcome_get",
+        lambda k: {"reveal-shown": False, "session-count": 5}[k],
+    )
+    log = []
+    _reveal_stub(monkeypatch, log)
+    fake = types.SimpleNamespace(db=_FakeDb(2, 1, 1), pub_key="me", client=object())
+    _bind_reveal(fake)
+    fake._evaluate_reveal()
+    assert len(log) == 1
+
+
+# ---------------------------------------------------------------------------
+# H1 wiring: onboarding.py carries exactly the single appended hook line
+# ---------------------------------------------------------------------------
+
+
+def test_onboarding_single_hook_line():
+    src = open(ONBOARDING_PY, encoding="utf-8").read()
+    assert src.count("arm_welcome") == 1
+    assert 'getattr(self.main_window, "arm_welcome", lambda: None)()' in src
+
+
+# ---------------------------------------------------------------------------
+# DB counters (spec §3.2 H4: client-side, events/following tables)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    from gi.repository import GLib
+
+    monkeypatch.setattr(
+        GLib, "get_user_data_dir", lambda: str(tmp_path / "data"), raising=False
+    )
+    from gnostr.database import Database
+
+    return Database()
+
+
+def _event(db, eid, pubkey, kind, tags):
+    db.conn.execute(
+        "INSERT INTO events (id, pubkey, created_at, kind, content, tags, sig) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (eid, pubkey, 100, kind, "hi", json.dumps(tags), "s" * 64),
+    )
+    db.conn.commit()
+
+
+def test_count_own_posts(db):
+    _event(db, "a" * 64, "me", 1, [])
+    _event(db, "b" * 64, "me", 1, [])
+    _event(db, "c" * 64, "me", 0, [])
+    _event(db, "d" * 64, "other", 1, [])
+    assert db.count_own_posts("me") == 2
+
+
+def test_count_replies_to_mine_root_tolerant(db):
+    mine = "a" * 64
+    _event(db, mine, "me", 1, [])
+    # direct reply (e-tag first)
+    _event(db, "r" * 64, "other", 1, [["e", mine]])
+    # root-tolerant: e-tag anywhere, other tags around it
+    _event(db, "s" * 64, "other", 1, [["p", "x"], ["e", mine]])
+    # not a reply to me
+    _event(db, "t" * 64, "other", 1, [["e", "f" * 64]])
+    # p-tag that merely mentions my id must not count without the e-pair
+    _event(db, "u" * 64, "other", 1, [["p", mine]])
+    # my own reply to my own post does not count (pubkey != me)
+    _event(db, "v" * 64, "me", 1, [["e", mine]])
+    assert db.count_replies_to_mine("me") == 2
+
+
+def test_counters_empty_store(db):
+    assert db.count_own_posts("me") == 0
+    assert db.count_replies_to_mine("me") == 0
