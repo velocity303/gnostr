@@ -1578,6 +1578,15 @@ class GnostrApp(Adw.Application):
             # (@text_color), dimmed so it reads as a note, not an error shout.
             ".video-unsupported { color: alpha(@text_color, 0.75);"
             " padding: 8px 12px; font-size: 0.95em; }"
+            # DRAFTS-ACCENT: libadwaita flattens headerbar buttons
+            # (button.flat), so a bare .suggested-action there renders
+            # white-on-transparent (measured on Librem 5). Re-assert the
+            # accent with the higher-specificity headerbar selector. Named
+            # theme colors only — follows the user accent picker, light/
+            # dark, and high-contrast; a hardcoded hex is off-convention.
+            "headerbar button.suggested-action { background-image: none;"
+            " background-color: @accent_bg_color;"
+            " color: @accent_fg_color; }"
         )
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION

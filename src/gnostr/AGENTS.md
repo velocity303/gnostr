@@ -43,7 +43,7 @@ Core application layer — GTK4 window, app lifecycle, Nostr client wiring, and 
 - `renderer.py` — ContentRenderer, ImageLoader, VideoPlayer, VideoLoader
 
 ## Local Contracts
-- `main.py` owns app startup and window construction. All widget instantiation happens here
+- `main.py` owns app startup and window construction. All widget instantiation happens here. The app CSS provider (`Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION`) holds every app-wide rule; headerbar-scoped accents must re-assert over libadwaita's `button.flat` flattening with named theme colors (`@accent_bg_color`/`@accent_fg_color`), never hex — see DRAFTS-ACCENT.
 - **FAB compose icon:** `main.py` `_resolve_fab_icon()` picks the new-post FAB glyph against the active icon theme (document-edit-symbolic -> document-new-symbolic -> list-add-symbolic, first `has_icon()` hit wins). Do NOT hard-code `edit-create-symbolic` — it does not exist in Adwaita/Phosh and rendered the FAB blank/wrong (same class of bug as the footer `chat-bubble-symbolic` fix in PostWidget; same resolution pattern as `PostWidget._resolve_icon_name`)
 - Window layout: Adw.ToastOverlay → Adw.ViewStack → split_view. FAB floats on content-area Gtk.Overlay, not a global overlay — toast overlay stays constrained to window size
 - **Toast width vs narrow screens**: libadwaita's `.toast` node has a fixed 368 px width (+margins ≈ 384 px min). A 360 logical px window (Librem 5: 720 px panel at scale-factor 2) cannot fit it — AdwToastOverlay warns `exceeds MainWindow width` and clips. Fix lives in the GnostrApp CSS provider (`.toast { min-width: 0; }` + `@media (max-width: 400px)` cap to 320 px); keep toasts window-constrained, do NOT restructure the overlay tree to work around it

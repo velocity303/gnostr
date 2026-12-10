@@ -34,7 +34,10 @@ GTK widget components — all reusable UI elements for displaying Nostr data. Ea
   the wrap id; confirmations on the window's `Adw.ToastOverlay`). Sidebar 'Articles'
   row starts hidden until 30023 evidence (`sidebar.set_articles_visible`, driven
   from `main.py`); 'Drafts' row → `main.show_drafts` (read-only list in P1 — no
-  draft composer). Listed in `src/gnostr/ui/meson.build` install_data. Tests: tier-1
+  draft composer). The Articles headerbar 'Drafts' button carries
+  `.suggested-action`; libadwaita flattens headerbar buttons, so the accent is
+  re-asserted by a `headerbar button.suggested-action` rule in main.py's app CSS
+  (named theme colors only — DRAFTS-ACCENT; guarded in test_longform_ui.py). Listed in `src/gnostr/ui/meson.build` install_data. Tests: tier-1
   tests/test_longform_ui.py + tier-2 real-GTK `tests/test_longform_gtk_real.py` (do
   not add GTK display mocking in tier-1, see §Local Contracts).
 
