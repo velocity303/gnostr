@@ -27,12 +27,23 @@ ck() { # ck DESC CMD...
   if "$@" >/dev/null 2>&1; then echo "PASS $desc"; else echo "FAIL $desc"; FAILS=$((FAILS+1)); fi
 }
 shot() { grim "$OUT/$1.png"; echo "shot $1"; }
-kill_app() { pkill -f "$APP" 2>/dev/null; sleep 2; }
+# NB: pkill -f "$APP" never matches the sandboxed processes (their cmdlines are
+# "bwrap --args .. -- gnostr" / "/usr/bin/python3 /app/bin/gnostr"). A stale
+# primary instance makes the in-app phase A GApplication remote-activate and
+# exit silently (SUMMARY: 0/0). flatpak kill is the proven lever (vocab kit).
+kill_app() { flatpak kill "$APP" 2>/dev/null; pkill -f "/app/bin/gnostr" 2>/dev/null; sleep 2; }
 launch() { setsid flatpak run "$APP" >/dev/null 2>&1 & sleep 22; }
 atspi() { python3 /tmp/welcome_device_atspi.py "$@"; }
 gs() { flatpak run --command=gsettings "$APP" "$@"; }
 
-mkdir -p "$EVID"; rm -f "$EVID"/step-* "$EVID"/shot-*
+mkdir -p "$EVID"; rm -f "$EVID"/step-* "$EVID"/shot-* "$EVID"/*.png
+
+# hard preflight: no stale instance may survive into Phase A
+kill_app
+if flatpak ps 2>/dev/null | grep -q "$APP"; then
+  echo "FATAL: a $APP instance is still running (flatpak ps); refusing to start"
+  exit 1
+fi
 
 # ---- capture loop (host side of shot() in the in-app script) --------------
 CAP=1
@@ -58,8 +69,9 @@ say "A: create-account flow + wizard walk"
 # staged under $LAB (bind-mounted rw) or the sandbox never sees it.
 cp /tmp/welcome_device_evidence.py "$LAB/welcome_device_evidence.py"
 flatpak run --command=python3 --filesystem="$LAB":rw --env=EVID_DIR="$EVID" \
-  "$APP" "$LAB/welcome_device_evidence.py" 2>&1 | grep -E "^(PASS|FAIL|SUMMARY|EVIDENCE_DONE)"
-A_RC=${PIPESTATUS[0]}
+  "$APP" "$LAB/welcome_device_evidence.py" >"$EVID/phaseA.log" 2>&1
+A_RC=$?
+grep -E "^(PASS|FAIL|SUMMARY|EVIDENCE_DONE)" "$EVID/phaseA.log"
 [ "$A_RC" = 0 ] || FAILS=$((FAILS+1))
 
 # ---- Phase B: restart -> wizard must NOT reappear --------------------------
@@ -79,6 +91,9 @@ from gnostr import nostr_utils
 from gnostr.key_manager import KeyManager
 from gnostr.database import Database
 nsec = KeyManager.load_key()
+if not nsec:
+    print("SEED_FAIL: no key in keyring — Phase A did not create an account")
+    sys.exit(1)
 pub = nostr_utils.get_public_key(nostr_utils.nsec_to_hex(nsec))
 db = Database()
 for i in range(5):
@@ -91,6 +106,7 @@ db.conn.execute(
 db.conn.commit()
 print("SEEDED pub=" + pub[:12] + "...")
 PY
+if [ $? -ne 0 ]; then echo "FAIL C seed script"; FAILS=$((FAILS+1)); fi
 gs set "$APP" session-count 2
 kill_app; launch
 sleep 75   # reveal timer is 60 s after login
