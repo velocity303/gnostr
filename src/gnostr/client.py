@@ -18,6 +18,7 @@ from . import groups
 from . import longform as gnostr_longform
 from . import goals as gnostr_goals
 from . import trust_settings, trust_shield
+from . import textnorm
 from . import shield_settings
 from .util.connection_state import ConnectionState
 from .util.tor_state import (TorState, host_is_onion, onion_inert,
@@ -909,6 +910,10 @@ class NostrClient(GObject.Object):
         self._trust_flush_source = None  # 30 s coalescing timer
         self._trust_seq = 0
         self._trust_dead = False  # provider unreachable -> shield inert this session
+        # spam-rungs-v1 rung 2 state: rolling (digest, author) window of
+        # rendered feed events for the cross-account duplicate detector.
+        # In-memory like the rest of the session trust state.
+        self._trust_dup_window = trust_shield.DuplicateWindow()
         self._trust_zero_rounds = 0  # consecutive #d-empty EOSE answers (Q1)
         self._trust_fallback_used = False  # limit:500 fallback fires once
         self._trust_follows = None  # follows cache; contacts-updated invalidates
@@ -3995,12 +4000,16 @@ class NostrClient(GObject.Object):
             if provider:
                 self.db.purge_other_trust_ranks(provider)
 
-    def trust_shield_decide(self, author_pk):
+    def trust_shield_decide(self, author_pk, event=None):
         """Feed-pipeline hook (spec §3.1/§3.3): 'normal' | 'collapse'.
         Always 'normal' while the flag is off, unset, or the provider relay
         proved unreachable this session (§1.4). Side effect: a rendered
         author with no fresh rank row joins the pending fetch set (§2 —
-        lazy, rendered authors only, never a bulk pull)."""
+        lazy, rendered authors only, never a bulk pull). `event` (the row
+        being rendered) arms the spam-rungs-v1 duplicate rung: identical
+        normalized content from >=3 distinct non-followed authors inside
+        the rolling window collapses (DUPLICATE rung, COLLAPSE posture).
+        Without an event the ladder is byte-for-byte the pre-rung code."""
         if self._trust_dead or not self._trust_active():
             return trust_shield.NORMAL
         if author_pk == self.my_pubkey:
@@ -4010,6 +4019,26 @@ class NostrClient(GObject.Object):
             return trust_shield.NORMAL  # E2
         if author_pk in self._trust_revealed:
             return trust_shield.NORMAL  # 'Show post' (session)
+        if event is not None:
+            # spam-rungs-v1 rung 2 (after E1/E2/reveal, before the rank
+            # rungs — a known-good rank does not excuse a blast). Observe
+            # BEFORE the check so the third distinct author's own copy also
+            # collapses; follows never count (E2 returned above).
+            try:
+                content = event.get("content") or ""
+            except AttributeError:
+                content = ""
+            if textnorm.normalize_text(content):
+                # empty/whitespace-only content (kind-6 reposts carry "")
+                # would share one digest across unrelated events — arming
+                # the rung on it is a false-positive class, skip entirely.
+                digest = textnorm.content_digest(content)
+                self._trust_dup_window.observe(digest, author_pk)
+                unfollowed = len(
+                    self._trust_dup_window.distinct_authors(digest) - follows
+                )
+                if trust_shield.duplicate_candidate(unfollowed):
+                    return trust_shield.COLLAPSE  # DUPLICATE rung
         provider = trust_settings.trust_get("trust-shield-provider")
         rank = None
         row = self.db.get_trust_rank(provider, author_pk)

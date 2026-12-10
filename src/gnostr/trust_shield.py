@@ -12,6 +12,7 @@ false) — flag-off must be byte-for-byte the pre-feature behavior.
 """
 
 import re
+from collections import deque
 from urllib.parse import urlsplit
 
 from gnostr.zaps.request import verify_event_sig
@@ -202,3 +203,56 @@ def rank_req_filters(provider, subjects):
     #d = subjects (max 50 per batch — caller chunks). Byte-shape is
     pinned by the golden expected_rank_fetch_req_example."""
     return {"authors": [provider], "kinds": [RANK_KIND], "#d": list(subjects)[:50]}
+
+
+# --- nipw2026-1210-spam-rungs-v1: cross-account duplicate rung -------------
+# Rolling-window duplicate detector: identical normalized content from
+# >= DUPLICATE_AUTHOR_THRESHOLD distinct NON-FOLLOWED authors inside the
+# last DUPLICATE_WINDOW_MAX_EVENTS feed observations collapses every event
+# carrying that digest. Verdict posture: COLLAPSE (not hide) — same as a
+# low rank. Window STATE lives with the caller (the client feeds it
+# rendered feed events); everything here stays pure / GTK-free.
+# Window size is open question (a) of the spec: event-count now, revisit
+# with a time bound after a week of live feed replay.
+
+DUPLICATE = "duplicate"  # rung name (renders as COLLAPSE posture)
+DUPLICATE_WINDOW_MAX_EVENTS = 500
+DUPLICATE_AUTHOR_THRESHOLD = 3
+
+
+class DuplicateWindow:
+    """Bounded rolling window of (digest, author) observations.
+    distinct_authors returns the authors with >= 1 observation still inside
+    the window; entries are reference-counted so re-observing one pair
+    never evicts another author's copy."""
+
+    def __init__(self, max_events=DUPLICATE_WINDOW_MAX_EVENTS):
+        self.max_events = max_events
+        self._events = deque()
+        self._counts = {}  # digest -> {author: in-window count}
+
+    def observe(self, digest, author_pk):
+        self._events.append((digest, author_pk))
+        slot = self._counts.setdefault(digest, {})
+        slot[author_pk] = slot.get(author_pk, 0) + 1
+        while len(self._events) > self.max_events:
+            old_digest, old_author = self._events.popleft()
+            slot = self._counts.get(old_digest)
+            if slot is not None:
+                slot[old_author] -= 1
+                if slot[old_author] <= 0:
+                    del slot[old_author]
+                if not slot:
+                    del self._counts[old_digest]
+
+    def distinct_authors(self, digest):
+        return set(self._counts.get(digest, ()))
+
+
+def duplicate_candidate(unfollowed_authors, threshold=DUPLICATE_AUTHOR_THRESHOLD):
+    """Pure rung predicate: True when >= threshold distinct NON-FOLLOWED
+    authors carry one digest inside the window. Followed authors are
+    excluded by the caller — E2 already returns NORMAL for follows, so a
+    followed author never reaches the rung with their own event and can
+    never count toward collapsing someone else's blast."""
+    return unfollowed_authors >= threshold

@@ -853,7 +853,12 @@ class MainWindow(Adw.ApplicationWindow):
                     return
                 child = child.get_next_sibling()
             # trust-shield-v1 §3.1: live-inserted posts obey the same policy.
-            if self.client.trust_shield_decide(pubkey) == "collapse":
+            if (
+                self.client.trust_shield_decide(
+                    pubkey, event={"pubkey": pubkey, "content": content}
+                )
+                == "collapse"
+            ):
                 w = TrustStubWidget(self, pubkey, content, eid)
             else:
                 w = PostWidget(
@@ -1471,7 +1476,7 @@ class MainWindow(Adw.ApplicationWindow):
             return
         # trust-shield-v1 §3.1: low-rank authors render as a collapsed stub.
         # Flag off (default) => decide() is always 'normal' => untouched path.
-        if self.client.trust_shield_decide(ev["pubkey"]) == "collapse":
+        if self.client.trust_shield_decide(ev["pubkey"], event=ev) == "collapse":
             TrustStubWidget(
                 self,
                 ev["pubkey"],

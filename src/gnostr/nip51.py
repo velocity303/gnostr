@@ -20,6 +20,8 @@ import json
 import re
 from typing import NamedTuple
 
+from .textnorm import normalize_text
+
 KIND_CONTACTS = 3
 KIND_MUTES = 10000
 KIND_SUBSCRIBED_MUTE_LISTS = 10026  # Community Shield: a-tags -> 30029 sets
@@ -484,6 +486,18 @@ def mute_state_match(state, ev):
     for word in state.get("word") or ():
         if word and word in content:
             return ("word", word)
+    # spam-rungs-v1 rung 1: homoglyph-normalized second pass, reached ONLY
+    # when the shipped lowercase substring pass above missed — strictly
+    # additive, the locked substring decision is untouched. Catches "frеe"
+    # (Cyrillic ie U+0435) evading a "free" mute. BOTH sides normalize: a
+    # mute word typed with homoglyphs still catches plain content.
+    words = [w for w in (state.get("word") or ()) if w]
+    if words:
+        norm_content = normalize_text(ev.get("content") or "")
+        for word in words:
+            nword = normalize_text(word)
+            if nword and nword in norm_content:
+                return ("word", word)
     return None
 
 
