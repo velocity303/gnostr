@@ -14,7 +14,9 @@ import gnostr
 
 from . import proxy_settings
 from .proxy_settings import proxy_get, url_allowed
+from . import appdata
 from . import groups
+from . import packs
 from . import longform as gnostr_longform
 from . import goals as gnostr_goals
 from . import trust_settings, trust_shield
@@ -764,6 +766,12 @@ class NostrClient(GObject.Object):
         # (author's Blossom server list) arrived; media_resolver caches it
         # for read-side recovery of dead content-addressed media (NIPW-P1).
         "blossom-servers-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # pack-event-received: (event_json:str, source_relay:str) — a
+        # VERIFIED kind-39089 interest pack (nipw-find-your-people-v1
+        # §5.2/§6.5). Discovery REQs (fetch_interest_packs / fetch_pack_*)
+        # deliver here; events failing the id-recompute + BIP-340 gate are
+        # dropped at the gate and never emitted.
+        "pack-event-received": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
         # dm-conversations-updated: (peer_pk:str) — the DM gateway persisted a
         # rumor (inbound or our outbound self-copy); inbox/thread views refresh.
         "dm-conversations-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
@@ -2531,6 +2539,24 @@ class NostrClient(GObject.Object):
             return
         self.seen_events.add(eid)
 
+        # Interest packs (nipw-find-your-people-v1 §5.2/§6.5): kind-39089
+        # People lists are pack data, not feed content — same posture as
+        # group metadata. The §7 gate (id recompute + BIP-340, house
+        # verifier) runs BEFORE anything renders: a poisoned pack never
+        # reaches a member list. Invalid events are dropped silently here;
+        # the page layer surfaces a legible failure when a fetch yields
+        # nothing valid. Kind literal + local import are deliberate: tier-1
+        # ast-extract harnesses compile this method without module imports
+        # (NIPW-P3-HARDEN inline-constant rule).
+        if kind == 39089:  # packs.PACK_KIND
+            from . import packs as _packs
+
+            if _packs.validate_pack_event(ev):
+                GLib.idle_add(
+                    self.emit, "pack-event-received", json.dumps(ev), relay_url or ""
+                )
+            return
+
         # NIP-29 routing (spec nipw-communities-v1 §3): group traffic is
         # h-tagged or in the 39000-39005 range and belongs to the GROUP page
         # only — it must never leak into the general feed signals or the
@@ -3885,6 +3911,162 @@ class NostrClient(GObject.Object):
     def fetch_contacts(self):
         if self.my_pubkey:
             self.fetch_contacts_for(self.my_pubkey)
+
+    # --- Interest packs (nipw-find-your-people-v1) ---------------------------
+
+    def share_card_relays(self):
+        """§5.6: the share card lists the user's NIP-65 READ relays (enabled,
+        role 'read'), max 4; when no read role is configured the default
+        connection pool backs the line. Order preserved."""
+        out = []
+        for e in getattr(self, "relay_entries", None) or []:
+            url = e.get("url", "")
+            if (
+                e.get("enabled", True)
+                and "read" in e.get("roles", [])
+                and url.startswith("wss://")
+            ):
+                if url not in out:
+                    out.append(url)
+            if len(out) >= packs.SHARE_RELAY_MAX:
+                break
+        if not out:
+            out = [
+                u for u in getattr(self, "relay_urls", []) if u.startswith("wss://")
+            ][: packs.SHARE_RELAY_MAX]
+        return out
+
+    def fetch_interest_packs(self, limit=50):
+        """§5.2 discovery REQ: kind-39089 People lists across active relays,
+        one-shot (request_once auto-closes on EOSE). Results arrive on
+        pack-event-received after the §7 gate."""
+        sub_id = f"packs_{int(time.time() * 1000)}"
+        for r in self.active_relays.values():
+            r.request_once(sub_id, {"kinds": [packs.PACK_KIND], "limit": limit})
+
+    def fetch_pack_by_id(self, event_id):
+        """Resolve a pack coordinate's id component (§6.2 naddr row / paste)."""
+        sub_id = f"packid_{event_id[:12]}"
+        for r in self.active_relays.values():
+            r.request_once(sub_id, {"ids": [event_id], "limit": 1})
+
+    def fetch_pack_by_author_d(self, author, d_tag):
+        sub_id = f"packd_{author[:12]}"
+        for r in self.active_relays.values():
+            r.request_once(
+                sub_id,
+                {
+                    "kinds": [packs.PACK_KIND],
+                    "authors": [author],
+                    "#d": [d_tag],
+                    "limit": 1,
+                },
+            )
+
+    def get_applied_packs(self):
+        """Local applied-packs registry (§5.3 step 4). Keyed by
+        '<author>:<d>' coord; members are snapshotted at apply time so the
+        §5.4 recompute never needs the pack event again."""
+        return packs.registry_load(self._pack_registry_path())
+
+    def _pack_registry_path(self):
+        return os.path.join(GLib.get_user_data_dir(), "gnostr-applied-packs.json")
+
+    def _save_applied_packs(self, registry):
+        packs.registry_save(self._pack_registry_path(), registry)
+        self._mirror_pack_registry(registry)
+
+    def _mirror_pack_registry(self, registry):
+        """§5.3 step 4: mirror the registry through the shipped 30078
+        self-encrypted app-data channel (NIP-44 self-ECDH). Local-key
+        sessions only — a remote signer never hands its key to the mirror,
+        so the local registry stays the source of truth there."""
+        if not (self.my_pubkey and getattr(self, "my_privkey", None)):
+            return
+        try:
+            store = getattr(self, "_pack_appdata", None)
+            if store is None:
+                store = appdata.AppDataStore(
+                    self, self.my_pubkey, self.my_privkey, db=self.db
+                )
+                self._pack_appdata = store
+            store.put_namespace("applied_packs", {"packs": registry})
+        except Exception as e:
+            print(f"⚠️ pack registry mirror skipped: {e}")
+
+    def apply_interest_pack(self, pack_event, source_relay=""):
+        """§5.3: merge the pack's p+k tags into the USER's own kind-3 via the
+        existing contacts publish path (whole-event republish; sharding is
+        the publish_contacts/nip51 layer's job), then persist + mirror the
+        registry. Idempotent: re-applying publishes nothing new and the
+        registry insert is a no-op. Returns the number of NEW follows
+        (-1 = cannot sign)."""
+        if not self.my_pubkey or not self._can_sign():
+            return -1
+        members = packs.pack_members(pack_event)
+        following = self.db.get_following_list(self.my_pubkey)
+        merged = packs.apply_pack(
+            [["p", pk] for pk in following], members, relay_hint=source_relay or ""
+        )
+        new_following = [t[1] for t in merged if len(t) >= 2 and t[0] == "p"]
+        added = len(set(new_following) - set(following))
+        if added:
+            self._publish_contact_list(new_following, label="Interest pack apply")
+        coord = packs.pack_coord(pack_event)
+        if coord:
+            reg = packs.registry_apply(
+                self.get_applied_packs(), pack_event, time.time(), source_relay
+            )
+            self._save_applied_packs(reg)
+        return added
+
+    def remove_interest_pack(self, coord):
+        """§5.4 one-tap whole-pack removal: follows = manual ∪ ⋃(applied \\
+        {P}) — a member followed manually or by a still-applied pack
+        SURVIVES (recompute_follows is the normative algorithm)."""
+        if not self.my_pubkey or not self._can_sign():
+            return False
+        reg = self.get_applied_packs()
+        if coord not in reg:
+            return False
+        following = self.db.get_following_list(self.my_pubkey)
+        new_following = packs.recompute_follows(following, reg, remove_coord=coord)
+        self._publish_contact_list(new_following, label="Interest pack remove")
+        self._save_applied_packs(packs.registry_remove(reg, coord))
+        return True
+
+    def add_friend(self, target_pubkey):
+        """§5.7 friend-add confirm: merge into the user's own kind-3 via the
+        contacts publish path (same post-#66 pattern as follow_user; kept
+        separate so the pack/friend flows stay traceable). Returns
+        'added' | 'already' | 'failed'."""
+        if not self.my_pubkey or not self._can_sign():
+            return "failed"
+        if target_pubkey == self.my_pubkey:
+            return "already"
+        following = self.db.get_following_list(self.my_pubkey)
+        if target_pubkey in following:
+            return "already"
+        self._publish_contact_list(following + [target_pubkey], label="Friend add")
+        return "added"
+
+    def unfriend(self, target_pubkey):
+        """§5.7 unfriend: unfollow PLUS registry hygiene — a member removed
+        by hand is also stripped from every applied pack's member list so a
+        later whole-pack removal stays consistent with the user's intent."""
+        self.unfollow_user(target_pubkey)
+        reg = self.get_applied_packs()
+        changed = False
+        new_reg = {}
+        for coord, entry in reg.items():
+            if target_pubkey in entry.get("members", []):
+                entry = dict(entry)
+                entry["members"] = [m for m in entry["members"] if m != target_pubkey]
+                changed = True
+            new_reg[coord] = entry
+        if changed:
+            self._save_applied_packs(new_reg)
+
 
     def fetch_contacts_for(self, pubkey):
         """Fetch any user's newest kind-3 contact list (kind-3 is

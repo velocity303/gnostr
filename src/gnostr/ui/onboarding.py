@@ -247,4 +247,16 @@ class CreateAccountWindow(Adw.Window):
         # Profile bootstrap: never land a new user on a blank identity.
         from ..dialogs import EditProfileDialog
 
-        EditProfileDialog(self.client, self.main_window).present()
+        dlg = EditProfileDialog(self.client, self.main_window)
+        dlg.present()
+
+        def _surface_share_card(*_):
+            # First launch after key creation: surface the share card once
+            # (spec nipw-find-your-people-v1 §5.6) — right after the profile
+            # dialog closes, so the card shows the fresh name/avatar.
+            try:
+                self.main_window.show_find_people()
+            except Exception:
+                pass
+
+        dlg.connect("destroy", _surface_share_card)
