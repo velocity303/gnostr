@@ -30,7 +30,7 @@ shot() {
 kill_app() { flatpak kill "$APP" 2>/dev/null; sleep 2; }
 launch() {
     say "launch -> $1"
-    setsid nohup flatpak run "$APP" >>"$OUT/$1" 2>&1 &
+    setsid nohup flatpak run --system "$APP" >>"$OUT/$1" 2>&1 &
     sleep 25
 }
 atspi_click() {
@@ -50,7 +50,7 @@ flatpak info "$APP" 2>/dev/null | sed -n '1,4p' | tee -a "$LOG"
 kill_app
 rm -rf ~/.var/app/"$APP"
 dconf reset -f /tech/livingonlinux/gnostr/ 2>/dev/null
-cat "$NSECF" | flatpak run --command=python3 "$APP" -c "
+cat "$NSECF" | flatpak run --system --command=python3 "$APP" -c "
 import sys; sys.path.insert(0, '/app/share')
 from gi.repository import Gio
 Gio.Resource.load('/app/share/gnostr.gresource')._register()
@@ -88,7 +88,7 @@ shot 07-pack-applied.png
 
 # --- technical mode frame ----------------------------------------------------------
 kill_app
-flatpak run --command=gsettings "$APP" set "$APP" show-technical-names true
+flatpak run --system --command=gsettings "$APP" set "$APP" show-technical-names true
 launch technical.log
 atspi_click "Find your people"
 sleep 3
@@ -96,7 +96,7 @@ shot 08-fyp-technical.png
 
 # --- restore the rig ---------------------------------------------------------------
 kill_app
-flatpak run --command=python3 "$APP" -c "
+flatpak run --system --command=python3 "$APP" -c "
 import sys; sys.path.insert(0, '/app/share')
 from gi.repository import Gio
 Gio.Resource.load('/app/share/gnostr.gresource')._register()
