@@ -34,10 +34,12 @@ launch() {
     sleep 25
 }
 atspi_click() {
-    python3 "$HOME/lab/atspi_click.py" "$1" >>"$LOG" 2>&1 && sleep 3
+    python3 "$HOME/lab/atspi_click2.py" "$1" >>"$LOG" 2>&1 && sleep 3
 }
 swipe() {
-    sudo python3 "$HOME/lab/touchinj.py" --xy "$1" "$2" >>"$LOG" 2>&1
+    # touchinj fling X1 Y1 X2 Y2 N DT_MS (run 1 used a bogus --xy form)
+    local x1=${1%,*} y1=${1#*,} x2=${2%,*} y2=${2#*,}
+    sudo python3 "$HOME/lab/touchinj.py" fling "$x1" "$y1" "$x2" "$y2" 10 30 >>"$LOG" 2>&1
     sleep 2
 }
 
