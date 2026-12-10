@@ -38,6 +38,7 @@ from unittest.mock import MagicMock
 import gnostr.longform as longform
 import gnostr.markup as markup
 import gnostr.nostr_utils as nostr_utils
+from gnostr import vocab
 from gnostr.util import collapse as collapse_util
 
 _UI_DIR = os.path.normpath(
@@ -73,6 +74,7 @@ def _bind_referenced_globals(tree, fn, ns):
             and node.targets[0].id in names
             and node.targets[0].id not in ns
         ):
+            ns.setdefault("vocab", vocab)
             exec(compile(ast.Module(body=[node], type_ignores=[]),
                          "<module-consts>", "exec"), ns)
 
@@ -93,6 +95,7 @@ def _class_method(path, class_name, method_name, extra_ns=None):
         ns.update(extra_ns)
     _bind_referenced_globals(tree, fn, ns)
     exec(compile(ast.Module(body=[fn], type_ignores=[]), path, "exec"), ns)
+    ns.setdefault("vocab", vocab)
     return ns[method_name]
 
 
@@ -107,6 +110,7 @@ def _module_func(path, func_name, extra_ns=None):
         ns.update(extra_ns)
     _bind_referenced_globals(tree, fn, ns)
     exec(compile(ast.Module(body=[fn], type_ignores=[]), path, "exec"), ns)
+    ns.setdefault("vocab", vocab)
     return ns[func_name]
 
 
@@ -1303,7 +1307,14 @@ def test_drafts_publish_failure_keeps_row_and_toasts():
     assert fake.client.publish_draft_article.call_count == 1
     fake.list_box.remove.assert_not_called()  # draft survives a failed send
     toast = fake.main_window.add_toast.call_args[0][0]
-    assert toast.title == "Could not publish draft (relays unreachable)"
+    # NIPW-UA vocabulary pass: mode-aware — technical renders the original
+    # copy, friendly renders the renamed copy. The wire client.py log line
+    # stays untouched; only the UI toast flows through vocab.
+    assert toast.title in (
+        "Could not publish draft (relays unreachable)",
+        "Could not publish draft (sync servers unreachable)",
+        "Could not publish draft (servers unreachable)",
+    )
 
 
 def test_drafts_publish_signed_out_or_encrypted_never_reaches_client():

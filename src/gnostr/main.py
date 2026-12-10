@@ -9,12 +9,12 @@ import gi
 
 import gnostr
 
+from . import media_resolver, vocab
 from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
 from .key_manager import KeyManager, load_key_async
 from .renderer import ContentRenderer, ImageLoader
-from . import media_resolver
 from .ui.feed_view import FeedView
 from .ui.post_widget import PostWidget, TrustStubWidget
 from .ui.sidebar import Sidebar
@@ -280,6 +280,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._freshness_pulled = False
 
     def detect_display_metrics(self):
+        is_phone = False
         try:
             display = Gdk.Display.get_default()
             monitors = display.get_monitors()
@@ -288,6 +289,7 @@ class MainWindow(Adw.ApplicationWindow):
                 geo = monitor.get_geometry()
                 scale = monitor.get_scale_factor()
                 if geo.width < 600:
+                    is_phone = True
                     target_width = geo.width * scale
                     ImageLoader.MAX_WIDTH = int(target_width)
                     # Phone form factor (phosh): the 950x700 default gets
@@ -299,6 +301,9 @@ class MainWindow(Adw.ApplicationWindow):
                     ImageLoader.MAX_WIDTH = 800
         except Exception:
             ImageLoader.MAX_WIDTH = 800
+        # NIPW-UA vocabulary pass: first-run form-factor defaults
+        # (desktop ON / mobile OFF), applied exactly once per install.
+        vocab.ensure_defaults(is_phone=is_phone)
 
     def on_settings_clicked(self):
         win = RelayPreferencesWindow(self.client, self)
@@ -477,7 +482,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.add_toast(Adw.Toast(title="Follow Sync: not logged in"))
         else:
             self.add_toast(
-                Adw.Toast(title="Follow Sync published — watch Relay Activity")
+                Adw.Toast(title=vocab.text("follow_sync_toast"))
             )
 
     def show_follows(self, owner_pubkey):
@@ -1272,7 +1277,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._tor_toast_shown = False
             if n:
                 self.add_toast(
-                    Adw.Toast(title="Tor connected — onion relays enabled", timeout=5)
+                    Adw.Toast(title=vocab.text("tor_toast_conn"), timeout=5)
                 )
         elif state in ("down", "disabled") and n:
             # One-time toast per episode: never per-relay, never per-probe.
@@ -1280,10 +1285,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self._tor_toast_shown = True
                 self.add_toast(
                     Adw.Toast(
-                        title=(
-                            f"Tor proxy not reachable — {n} onion relay(s) "
-                            "inactive until Tor connects"
-                        ),
+                        title=vocab.text("tor_toast_down", n=n),
                         timeout=5,
                     )
                 )
@@ -1540,6 +1542,7 @@ class GnostrApp(Adw.Application):
         except Exception as e:
             print(f"GStreamer init failed: {e}")
         from . import debug_resize
+
         # Register CSS BEFORE presenting so the first window layout pass sees
         # the toast rule: narrow phones (e.g. Librem 5: 720 px panel at scale
         # 2 = 360 logical px) cannot fit libadwaita's fixed 368 px toast

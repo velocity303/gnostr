@@ -32,6 +32,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk, Pango
 
+from .. import vocab
 from ..nostr_utils import hex_to_npub, resolve_profile_identifier
 from .icons import resolve_icon
 
@@ -61,7 +62,7 @@ class DmRecipientView(Gtk.Box):
         self.append(back_row)
 
         self.search_entry = Gtk.SearchEntry()
-        self.search_entry.set_placeholder_text("Search follows, or paste npub / hex")
+        self.search_entry.set_placeholder_text(vocab.text("dm_placeholder"))
         self.search_entry.connect("search-changed", self._on_search_changed)
         self.search_entry.connect("activate", self._on_entry_activate)
         self.append(self.search_entry)
@@ -165,7 +166,7 @@ class DmRecipientView(Gtk.Box):
         self.empty_page = Adw.StatusPage(
             icon_name="system-users-symbolic",
             title="No follows yet",
-            description="Follow some people, or paste an npub above to start a conversation.",
+            description=vocab.text("dm_empty_desc"),
         )
         self.scroll.set_child(self.empty_page)
 

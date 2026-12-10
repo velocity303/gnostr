@@ -20,6 +20,8 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
+from gnostr import vocab
+
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _MAIN_PATH = os.path.normpath(os.path.join(_HERE, "..", "src", "gnostr", "main.py"))
 _SIDEBAR_PATH = os.path.normpath(
@@ -54,6 +56,7 @@ def _extract(path, cls_name, *names, extra_ns=None):
         )
         mod = ast.Module(body=[fn], type_ignores=[])
         exec(compile(mod, path, "exec"), ns)
+        ns.setdefault("vocab", vocab)
     return ns
 
 

@@ -129,5 +129,18 @@
 			<summary>Last group registry sync (unix time)</summary>
 			<description>Timestamp of the last successful kind-10009 registry refresh.</description>
 		</key>
+		<!-- NIPW-UA vocabulary pass: single global switch. Default true on
+		     desktop; the mobile first-run default (false) is applied once by
+		     gnostr itself via vocab-defaults-applied. -->
+		<key name="show-technical-names" type="b">
+			<default>true</default>
+			<summary>Show technical protocol names in the UI</summary>
+			<description>ON (default on desktop): the technical Nostr terms (relay, npub, nsec, ncryptsec, zap) are shown everywhere, exactly as before. OFF (default on phones): friendly names (sync server, handle, recovery key, Support) are shown instead, and each renamed surface keeps its technical name reachable in a tooltip. Flipping applies on next launch.</description>
+		</key>
+		<key name="vocab-defaults-applied" type="i">
+			<default>0</default>
+			<summary>Whether the form-factor vocabulary defaults have been applied</summary>
+			<description>0 until gnostr has applied the first-run vocabulary defaults once per install (desktop ON / mobile OFF); 1 afterwards, so a later form-factor change never silently rewrites the choice.</description>
+		</key>
 	</schema>
 </schemalist>

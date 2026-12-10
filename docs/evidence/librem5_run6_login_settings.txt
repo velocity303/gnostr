@@ -1,0 +1,21 @@
+[dev6] === dev6 2026-12-10T08:31:37-05:00 ===
+[dev6] mode=false
+clicked 'Login'
+frame 'Gnostr' visible=True showing=True
+frame 'Login' visible=True showing=True
+[dev6] frame A3-friendly-login.png (72400 bytes)
+clicked 'Login'
+frame 'Gnostr' visible=True showing=True
+frame 'Login' visible=True showing=True
+[dev6] frame B3-technical-login.png (71213 bytes)
+SEEDED
+clicked unnamed button #0
+frame 'Gnostr' visible=True showing=True
+frame 'Settings' visible=True showing=True
+[dev6] frame B4-technical-settings.png (85908 bytes)
+clicked unnamed button #0
+frame 'Gnostr' visible=True showing=True
+frame 'Settings' visible=True showing=True
+[dev6] frame A4-friendly-settings.png (86260 bytes)
+KEY_REMOVED
+[dev6] rig restored; done

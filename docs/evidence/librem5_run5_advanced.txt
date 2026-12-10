@@ -1,0 +1,12 @@
+[dev5] === dev5 2026-12-10T08:25:33-05:00 ===
+SEEDED
+clicked unnamed button #0
+last frame: 'Settings'
+clicked 'Network' in last frame
+[dev5] frame A7-friendly-advanced.png (128336 bytes)
+clicked unnamed button #0
+last frame: 'Settings'
+clicked 'Network' in last frame
+[dev5] frame B7-technical-advanced.png (129363 bytes)
+KEY_REMOVED
+[dev5] rig restored; done
