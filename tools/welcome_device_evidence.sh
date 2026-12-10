@@ -54,8 +54,11 @@ kill_app
 rm -rf "$HOME/.var/app/$APP"
 mkdir -p "$HOME/.var/app/$APP"
 say "A: create-account flow + wizard walk"
+# NB: each flatpak instance gets a PRIVATE /tmp — the in-app script must be
+# staged under $LAB (bind-mounted rw) or the sandbox never sees it.
+cp /tmp/welcome_device_evidence.py "$LAB/welcome_device_evidence.py"
 flatpak run --command=python3 --filesystem="$LAB":rw --env=EVID_DIR="$EVID" \
-  "$APP" /tmp/welcome_device_evidence.py 2>&1 | grep -E "^(PASS|FAIL|SUMMARY)"
+  "$APP" "$LAB/welcome_device_evidence.py" 2>&1 | grep -E "^(PASS|FAIL|SUMMARY|EVIDENCE_DONE)"
 A_RC=${PIPESTATUS[0]}
 [ "$A_RC" = 0 ] || FAILS=$((FAILS+1))
 
