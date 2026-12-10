@@ -265,7 +265,8 @@ def _bind(method_name, fake):
     fn = next(
         n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == method_name
     )
-    empty_tops = types.SimpleNamespace(get_n_items=lambda: 0)
+    # PyGObject's Gtk.Window.list_toplevels() returns a plain Python list
+    empty_tops = []
     ns = {
         "__name__": "gnostr.main",
         "__package__": "gnostr",
@@ -515,3 +516,97 @@ def test_count_replies_to_mine_root_tolerant(db):
 def test_counters_empty_store(db):
     assert db.count_own_posts("me") == 0
     assert db.count_replies_to_mine("me") == 0
+
+
+# ---------------------------------------------------------------------------
+# Close-path persistence (spec §2.1/§4): Adw.Window.close() HIDES the window
+# (no destroy), so a destroy-only persist never runs mid-session — device
+# evidence showed stage stuck at 1 after Go. Both windows must also connect
+# close-request, and _persist_close must write stage=2 + persona idempotently.
+# ---------------------------------------------------------------------------
+
+WELCOME_PY = os.path.normpath(
+    os.path.join(HERE, "..", "src", "gnostr", "ui", "welcome.py")
+)
+
+
+def _class_def(path, cls_name):
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    return next(
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls_name
+    )
+
+
+def test_both_windows_connect_close_request():
+    for cls_name in ("WelcomeWizard", "RevealWindow"):
+        cls = _class_def(WELCOME_PY, cls_name)
+        signals = [
+            c.args[0].value
+            for c in ast.walk(cls)
+            if isinstance(c, ast.Call)
+            and isinstance(c.func, ast.Attribute)
+            and c.func.attr == "connect"
+            and isinstance(c.func.value, ast.Name)
+            and c.func.value.id == "self"
+            and c.args
+            and isinstance(c.args[0], ast.Constant)
+            and isinstance(c.args[0].value, str)
+        ]
+        assert "close-request" in signals, f"{cls_name} must persist on close"
+        assert "destroy" in signals, f"{cls_name} must persist on destroy"
+
+
+def test_find_profile_dialog_iterates_plain_list():
+    # PyGObject list_toplevels() returns a Python list; get_n_items() raised
+    # AttributeError (swallowed by except) so H2 never deferred to the
+    # profile dialog's close. Guard: no get_n_items inside _find_profile_dialog.
+    cls = _class_def(MAIN_PY, "MainWindow")
+    fn = next(
+        n
+        for n in cls.body
+        if isinstance(n, ast.FunctionDef) and n.name == "_find_profile_dialog"
+    )
+    attrs = [
+        n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)
+    ]
+    assert "get_n_items" not in attrs
+    assert "get_item" not in attrs
+
+
+def test_wizard_persist_close_writes_stage_and_persona(monkeypatch):
+    writes = []
+    monkeypatch.setattr(
+        welcome, "welcome_set", lambda k, v: writes.append((k, v)) or True
+    )
+    fn = next(
+        n
+        for n in _class_def(WELCOME_PY, "WelcomeWizard").body
+        if isinstance(n, ast.FunctionDef) and n.name == "_persist_close"
+    )
+    ns = {"welcome_set": welcome.welcome_set}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), WELCOME_PY, "exec"), ns)
+    fake = types.SimpleNamespace(_closed=False, persona=None)
+    ns["_persist_close"](fake)
+    assert ("welcome-stage", 2) in writes
+    assert ("welcome-persona", "skipped") in writes
+    # idempotent: the second close path (destroy after close-request) no-ops
+    writes.clear()
+    ns["_persist_close"](fake)
+    assert writes == []
+
+
+def test_reveal_persist_close_sets_flag(monkeypatch):
+    writes = []
+    monkeypatch.setattr(
+        welcome, "welcome_set", lambda k, v: writes.append((k, v)) or True
+    )
+    fn = next(
+        n
+        for n in _class_def(WELCOME_PY, "RevealWindow").body
+        if isinstance(n, ast.FunctionDef) and n.name == "_persist_close"
+    )
+    ns = {"welcome_set": welcome.welcome_set}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), WELCOME_PY, "exec"), ns)
+    fake = types.SimpleNamespace(_closed=False)
+    ns["_persist_close"](fake)
+    assert ("reveal-shown", True) in writes

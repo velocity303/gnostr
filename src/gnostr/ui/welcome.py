@@ -294,6 +294,10 @@ class WelcomeWizard(Adw.Window):
         self.set_transient_for(main_window)
         self.set_title("Welcome")
         self.set_default_size(420, 560)
+        # Adw.Window.close() hides the window (no destroy), so persist on
+        # close-request too: every close path (Skip/Go/Start/X/Esc) must
+        # write stage=2 per spec §2.1, not only at app teardown.
+        self.connect("close-request", self._persist_close)
         self.connect("destroy", self._persist_close)
 
         tb = Adw.ToolbarView()
@@ -483,6 +487,9 @@ class RevealWindow(Adw.Window):
         self.set_transient_for(main_window)
         self.set_title(WELCOME_STRINGS["reveal_title"])
         self.set_default_size(420, 360)
+        # Same close-request contract as WelcomeWizard: 'Got it'/X persists
+        # reveal-shown immediately, not only at app teardown.
+        self.connect("close-request", self._persist_close)
         self.connect("destroy", self._persist_close)
 
         tb = Adw.ToolbarView()

@@ -723,9 +723,9 @@ class MainWindow(Adw.ApplicationWindow):
         try:
             from .dialogs import EditProfileDialog
 
+            # PyGObject returns a plain Python list here (not a Gio.ListModel)
             tops = Gtk.Window.list_toplevels()
-            for i in range(tops.get_n_items()):
-                w = tops.get_item(i)
+            for w in tops:
                 if isinstance(w, EditProfileDialog) and w.get_transient_for() is self:
                     return w
         except Exception:
