@@ -107,9 +107,8 @@ def find_button(root, label):
 
 
 def toplevel(cls):
-    tops = Gtk.Window.list_toplevels()
-    for i in range(tops.get_n_items()):
-        w = tops.get_item(i)
+    # PyGObject returns a plain Python list here (not a Gio.ListModel)
+    for w in Gtk.Window.list_toplevels():
         if isinstance(w, cls):
             return w
     return None
