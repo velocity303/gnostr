@@ -2,8 +2,10 @@
 """User-visible string inventory + glossary lineage for the NIPW-UA vocabulary pass.
 
 Methodology (documented in docs/glossary.md):
-  - Baseline = the commit this branch forked from (`git merge-base HEAD origin/main`),
-    extracted with `git archive` — so the counts describe the app BEFORE the pass.
+  - Baseline = the fixed pre-pass commit: the `baseline_commit` recorded in
+    the committed docs/vocab-baseline.json (falling back to
+    `git merge-base HEAD origin/main` on first generation), extracted with
+    `git archive` — so the counts describe the app BEFORE the pass.
   - Files: src/gnostr/**/*.py + **/*.ui  (UI layer only; wire modules are
     excluded from the rename scope but listed for reference).
   - A "user-visible string" is a Python string literal (or f-string constant
@@ -187,6 +189,18 @@ def grep_variants(root):
 
 
 def baseline_commit(cwd):
+    # Lineage anchor: the baseline is defined against the fixed pre-pass
+    # commit. merge-base(HEAD, origin/main) was correct while the pass lived
+    # on a branch, but drifts once the pass merges (main == pass head), so
+    # pin the anchor from the committed baseline when one exists.
+    anchor = os.path.join(cwd, "docs", "vocab-baseline.json")
+    try:
+        with open(anchor, encoding="utf-8") as fh:
+            sha = json.load(fh).get("baseline_commit")
+        if sha:
+            return sha
+    except (OSError, ValueError):
+        pass
     for ref in ("origin/main", "main"):
         try:
             return subprocess.run(
