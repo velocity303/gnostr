@@ -146,7 +146,8 @@ class Database:
                 )
             """)
             cursor.execute(
-                "CREATE INDEX IF NOT EXISTS idx_zaps_target " "ON zaps(target_event)"
+                "CREATE INDEX IF NOT EXISTS idx_zaps_target "
+                "ON zaps(target_event)"
             )
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_zaps_recipient "
@@ -155,13 +156,15 @@ class Database:
             # Rule 6 dedupe key: one receipt per bolt11 even if a relay
             # re-echoed it as a differently-signed event.
             cursor.execute(
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_zaps_bolt11 " "ON zaps(bolt11)"
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_zaps_bolt11 "
+                "ON zaps(bolt11)"
             )
 
             # trust-shield-v1 §5.2: NIP-85 kind-30382 provider ranks.
             # rank_updated = the rank event's created_at (provider's clock,
             # R6 selection key); fetched_at = our wall clock (staleness).
-            cursor.execute("""
+            cursor.execute(
+                """
                 CREATE TABLE IF NOT EXISTS trust_ranks (
                     provider TEXT NOT NULL,
                     subject TEXT NOT NULL,
@@ -170,18 +173,21 @@ class Database:
                     fetched_at INTEGER NOT NULL,
                     PRIMARY KEY (provider, subject)
                 )
-                """)
+                """
+            )
 
             # NIPW1126-P1 list-guard state (spec nipw1126-p1-list-guard-v1
             # §database_seam_additions). One tiny key-value table instead of a
             # column per field: list planning state is a handful of small JSON
             # blobs and a new table costs no migration for existing DBs.
-            cursor.execute("""
+            cursor.execute(
+                """
                 CREATE TABLE IF NOT EXISTS client_state (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 )
-                """)
+                """
+            )
 
             # NIPW-UA 3.7 DEVICE QUEUE (spec legible-failures-v1 §3). When no
             # sync server takes a signed event, the event stays HERE — that is
@@ -189,7 +195,8 @@ class Database:
             # instead of a hope. `event` is the full signed event JSON (it is
             # re-published verbatim later; re-signing would move created_at
             # and change the event id, breaking threads and dedupe).
-            cursor.execute("""
+            cursor.execute(
+                """
                 CREATE TABLE IF NOT EXISTS outbox (
                     id TEXT PRIMARY KEY,
                     label TEXT,
@@ -198,7 +205,8 @@ class Database:
                     attempts INTEGER DEFAULT 0,
                     last_error TEXT
                 )
-                """)
+                """
+            )
 
             # Indexes for feed queries (JOIN on pubkey + ORDER BY created_at).
             # Without these, feed loads full-table-scan on a growing DB.
@@ -802,7 +810,8 @@ class Database:
             1, limit=limit, before=before, after=after, pubkey=pubkey
         )
 
-    def get_feed_kind(self, kind, limit=50, before=None, after=None, pubkey=None):
+    def get_feed_kind(self, kind, limit=50, before=None, after=None,
+                      pubkey=None):
         """Events of one kind newest first (NIPW P1 longform: the opt-in
         30023 article section — the main feed's kind-1 subscriptions are
         never broadened, agentic-flood posture).
@@ -862,7 +871,6 @@ class Database:
         if not self.conn:
             return []
         from gnostr import longform as _longform
-
         needles = [n for n in (article_id, address) if n]
         if not needles:
             return []
@@ -880,7 +888,9 @@ class Database:
             )
             events = self._rows_to_events(cursor.fetchall())
         return [
-            ev for ev in events if _longform.comment_matches(ev, article_id, address)
+            ev
+            for ev in events
+            if _longform.comment_matches(ev, article_id, address)
         ]
 
     def get_self_drafts(self, pubkey, limit=100):
@@ -1283,7 +1293,6 @@ class Database:
         if not enabled:
             disabled.add(coord)
         self._kv_set("mute_sets_disabled", json.dumps(sorted(disabled)))
-
     # --- NIPW-UA 3.7 device queue (spec legible-failures-v1 §3) ---
     # The persistence half of "Post saved to this device". Everything here is
     # plain storage: the retry policy (attempt cap, age cap) lives in
@@ -1350,9 +1359,7 @@ class Database:
             return 0
         with self.lock:
             try:
-                return int(
-                    self.conn.execute("SELECT COUNT(*) FROM outbox").fetchone()[0]
-                )
+                return int(self.conn.execute("SELECT COUNT(*) FROM outbox").fetchone()[0])
             except sqlite3.Error:
                 return 0
 

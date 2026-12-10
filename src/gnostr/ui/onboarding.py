@@ -220,7 +220,9 @@ class CreateAccountWindow(Adw.Window):
         if display:
             # Gdk.Clipboard has no set_text() in GTK4 — see dialogs.py
             # ExportKeyDialog.on_copy (issue #33).
-            display.get_clipboard().set_content(Gdk.ContentProvider.new_for_value(text))
+            display.get_clipboard().set_content(
+                Gdk.ContentProvider.new_for_value(text)
+            )
 
     # ---- finish: commit to keyring + login + bootstrap -------------------
     def _finish(self):
@@ -246,5 +248,7 @@ class CreateAccountWindow(Adw.Window):
         from ..dialogs import EditProfileDialog
 
         EditProfileDialog(self.client, self.main_window).present()
-        # spec nipw-welcome-wizard-v1 H1
+
+        # H1 (spec nipw-welcome-wizard-v1 §3.2): arm the welcome wizard —
+        # MainWindow presents it when the profile dialog above closes.
         getattr(self.main_window, "arm_welcome", lambda: None)()
