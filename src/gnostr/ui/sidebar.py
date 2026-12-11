@@ -43,6 +43,9 @@ class Sidebar(Gtk.Box):
             ("following", "My Feed", "system-users"),
             ("global", "Global Feed", "network-server"),
             ("profile", "Profile", "avatar-default"),
+            # Find your people (nipw-find-your-people-v1): share card +
+            # friend-add + opt-in interest packs.
+            ("find_people", "Find your people", "contact-new"),
             ("search", "Search User", "system-search"),
             ("followers", "Follows", "network-transmit-receive"),
             ("messages", "Messages", "mail-unread"),

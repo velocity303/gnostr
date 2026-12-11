@@ -490,6 +490,131 @@ GLOSSARY = {
         "tip": "relay · npub · nsec · ncryptsec · zap — the protocol's own words",
         "surface": "label",
     },
+    # ---- Find your people (nipw-find-your-people-v1) ------------------------
+    "fyp_title": {
+        "technical": "Find your people",
+        "desktop": "Find your people",
+        "surface": "label",
+    },
+    "fyp_share_group": {
+        "technical": "Your npub share card",
+        "desktop": "Your handle card",
+        "tip": "npub — your public handle others scan or paste to add you",
+        "surface": "label",
+    },
+    "fyp_handle_row": {
+        "technical": "npub",
+        "desktop": "handle",
+        "surface": "label",
+    },
+    "fyp_copy_id": {
+        "technical": "Copy full ID",
+        "desktop": "Copy full ID",
+        "surface": "label",
+    },
+    "fyp_fallback_row": {
+        "technical": "Plain-text fallback (nostr:npub…)",
+        "desktop": "Plain-text fallback",
+        "tip": "nostr:npub… — for anyone without a camera: paste it to add you",
+        "surface": "label",
+    },
+    "fyp_add_group": {
+        "technical": "Add a friend",
+        "desktop": "Add a friend",
+        "surface": "label",
+    },
+    "fyp_add_placeholder": {
+        "technical": "npub1… / nprofile1… / nostr: link",
+        "desktop": "paste a handle",
+        "tip": "npub1… / nprofile1… / nostr: link — or a scanned code",
+        "surface": "placeholder",
+    },
+    "fyp_add_bad": {
+        "technical": "Not a valid npub / nprofile / hex identifier",
+        "desktop": "That doesn't look like a handle",
+        "surface": "status",
+    },
+    "fyp_add_preview": {
+        "technical": "Follow {name}?",
+        "desktop": "Follow {name}?",
+        "surface": "label",
+    },
+    "fyp_added": {
+        "technical": "Added {name}",
+        "desktop": "Added {name}",
+        "surface": "toast",
+    },
+    "fyp_already": {
+        "technical": "Already in your contacts",
+        "desktop": "Already a friend",
+        "surface": "toast",
+    },
+    "fyp_packs_group": {
+        "technical": "Interest packs",
+        "desktop": "Interest packs",
+        "surface": "label",
+    },
+    "fyp_packs_load": {
+        "technical": "Load packs",
+        "desktop": "Load packs",
+        "surface": "label",
+    },
+    "fyp_packs_loading": {
+        "technical": "Loading packs…",
+        "desktop": "Loading packs…",
+        "surface": "status",
+    },
+    "fyp_packs_empty": {
+        "technical": "No 39089 packs found on your relays yet",
+        "desktop": "No packs found on your servers yet",
+        "surface": "status",
+    },
+    "fyp_packs_failed": {
+        "technical": "Couldn't load packs — check your relays and try again",
+        "desktop": "Couldn't load packs — check your servers and try again",
+        "surface": "status",
+    },
+    "fyp_pack_curated": {
+        "technical": "Curated by {name}",
+        "desktop": "Curated by {name}",
+        "surface": "label",
+    },
+    "fyp_pack_naddr_row": {
+        "technical": "Pack address (naddr)",
+        "desktop": "Pack address",
+        "tip": "naddr — the pack's shareable coordinate (kind:author:d-tag)",
+        "surface": "label",
+    },
+    "fyp_pack_members": {
+        "technical": "{n} accounts",
+        "desktop": "{n} accounts",
+        "surface": "label",
+    },
+    "fyp_pack_apply": {
+        "technical": "Follow this pack",
+        "desktop": "Follow this pack",
+        "surface": "label",
+    },
+    "fyp_pack_remove": {
+        "technical": "Remove pack",
+        "desktop": "Remove pack",
+        "surface": "label",
+    },
+    "fyp_pack_applied_toast": {
+        "technical": "Following {n} new accounts",
+        "desktop": "Following {n} new accounts",
+        "surface": "toast",
+    },
+    "fyp_pack_removed_toast": {
+        "technical": "Pack removed",
+        "desktop": "Pack removed",
+        "surface": "toast",
+    },
+    "fyp_pack_size": {
+        "technical": "This pack follows {n} accounts — a big feed change",
+        "desktop": "This pack follows {n} accounts — a big feed change",
+        "surface": "description",
+    },
 }
 
 
@@ -503,6 +628,13 @@ def text(key, **fmt):
     else:
         s = e.get(_FORM_FACTOR) or e["desktop"]
     return s.format(**fmt) if fmt else s
+
+
+def subtitle_markup(key):
+    """Markup-escaped subtitle copy. Adw.ActionRow subtitles are parsed as
+    Pango markup, so any glossary string containing <...> (e.g. the shield
+    coordinate placeholders) must be escaped before it reaches one."""
+    return text(key).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def tip(key):

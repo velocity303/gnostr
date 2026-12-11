@@ -904,7 +904,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(self.shield_add_row)
         add = Adw.ActionRow(
             title="Paste the set coordinate",
-            subtitle=vocab.text("shield_coord_subtitle"),
+            subtitle=vocab.subtitle_markup("shield_coord_subtitle"),
         )
         btn_add = Gtk.Button(label="Add")
 
@@ -1038,7 +1038,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(self.vocab_switch_row)
 
     def _on_vocab_toggled(self, row, _ps):
-        vocab.set("show-technical-names", bool(row.get_active()))
+        vocab.vocab_set("show-technical-names", bool(row.get_active()))
         self.add_toast(Adw.Toast(title=vocab.text("vocab_apply_toast"), timeout=4))
 
     def on_import(self, b):
