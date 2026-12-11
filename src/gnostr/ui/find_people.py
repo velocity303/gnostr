@@ -509,8 +509,6 @@ class PackProvenanceView(Gtk.Box):
             na_row = Adw.ActionRow(
                 title=vocab.text("fyp_pack_naddr_row"), subtitle=naddr
             )
-            na_row.subtitle_label.set_selectable(True)
-            na_row.subtitle_label.set_wrap(True)
             copy_btn = Gtk.Button.new_from_icon_name("edit-copy-symbolic")
             copy_btn.set_valign(Gtk.Align.CENTER)
             copy_btn.connect("clicked", lambda *_: self._copy(naddr))
