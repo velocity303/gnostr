@@ -95,6 +95,19 @@ Test suite for gnostr — pytest-based with xvfb for GTK rendering. Covers servi
 - `test_proxy_opener.py` — shared SOCKS5 urllib opener (tor-v1-http): disabled ⇒ plain opener; enabled ⇒ end-to-end GET against a real local HTTP server through a FakeProxy (connect() records origin host:port), env http_proxy cannot leak (no ProxyHandler in the chain), opener cached per endpoint, HTTPS connect order = SOCKS first then wrap_socket(server_hostname=origin), socks5h semantics asserted at Proxy.from_url(rdns=True) (importorskip — flatpak-only dep), hard RuntimeError without python-socks, LUD-16 onion ⇒ http:// (V5, incl. case-insensitive + lookalike-domain guard), and an AST guard that renderer `_worker_fetch` uses the shared opener and no longer calls urlopen directly
 - `test_startup_keyring_async.py` — startup-hang fix (no sync libsecret lookup on the GTK main thread): AST guard that `MainWindow.__init__` touches no `Secret.*_sync`/`load_key`/`load_session` and schedules `load_key_async`, that `_try_restore_bunker_session`'s `load_session()` lives inside its worker; behaviour tests (ast-extracted methods + FakeWindow, real `key_manager` module) for worker-thread dispatch, GLib.idle_add hand-back, the `_on_startup_key` login/fallback/double-activation-guard paths, and the bunker-restore worker read
 - `test_simple.py` — basic import/smoke tests
+- `test_goals.py` — NIP-75 goal core: parse (amount_msat, closed_at, malformed
+  handling), `goal_receipt_matches` (9735 receipt with goal id in the top-level
+  e tag), tally arithmetic over verified receipts
+- `test_article_goals.py` — Fund this article (nipw2026-1210-article-goals-v1):
+  byte-exact spec vector (event id + signature rebuilt from `sk=11…11`, tag
+  order amount/relays/closed_at/a), `a`-tag semantics (30023 binding; goals
+  whose `a` names another kind prefix never offered), REQ shape + in-flight
+  join per article, client-side leak guard (goal `a` re-matched against the
+  article address), publish fan-out (write ∪ goal relays), kind-5 deletion
+  wire form incl. the `created_at` signing regression, progress-card tally
+  (signature-verified bolt11-deduped receipts only; 0-sat receipts not counted
+  as supporters), composer validation, static guard: `articles_page.py`
+  contains no signing call, and the `GNOSTR_GOALS_TALLY` kill switch
 
 ## Local Contracts
 - `conftest.py` MUST mock `gi.repository` modules (Gtk, Adw, GLib, Gdk, Gst, Gio) before any test imports real modules
