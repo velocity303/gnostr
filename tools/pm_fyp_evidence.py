@@ -212,21 +212,22 @@ def scroll_into(widget):
     the vadjustment directly. GtkWidget.scroll_to is ABSENT from the phone's
     bindings (measured: hasattr False on the flatpak runtime), so the old
     scroll_to call always fell through to grab_focus and frames came back
-    byte-identical."""
-    sw = widget.get_parent()
-    while sw is not None and not isinstance(sw, Gtk.ScrolledWindow):
-        sw = sw.get_parent()
-    if sw is None:
-        return
+    byte-identical. Never raises: a missed scroll must not kill the step
+    chain (compute_bounds returns a (bool, rect) tuple in PyGObject)."""
     try:
-        bounds = widget.compute_bounds(sw)
+        sw = widget.get_parent()
+        while sw is not None and not isinstance(sw, Gtk.ScrolledWindow):
+            sw = sw.get_parent()
+        if sw is None:
+            return
+        ok, rect = widget.compute_bounds(sw)
+        if not ok:
+            return
+        adj = sw.get_vadjustment()
+        # rect.y is relative to the scroller's CURRENT viewport top
+        adj.set_value(adj.get_value() + rect.y - 8)
     except Exception:
-        bounds = None
-    if bounds is None:
-        return
-    adj = sw.get_vadjustment()
-    # bounds.y is relative to the scroller's CURRENT viewport top
-    adj.set_value(adj.get_value() + bounds.y - 8)
+        pass
 
 
 def after_packs(win):
