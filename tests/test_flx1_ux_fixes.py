@@ -69,10 +69,10 @@ def test_multiline_comment_subtitles_escaped():
 
 # --- 2. FYP pack refresh coalescing ---------------------------------------
 
-def _extract_method(class_name, method_name):
-    """AST-extract one method from the GTK-bound module (importing
-    find_people under mock-gi would Mock the class away)."""
-    path = SRC / "ui" / "find_people.py"
+def _extract_method(rel_path, class_name, method_name):
+    """AST-extract one method from a GTK-bound module (importing the
+    module under mock-gi would Mock the class away)."""
+    path = SRC / rel_path
     tree = ast.parse(path.read_text())
     cls = next(
         n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name
@@ -85,28 +85,69 @@ def _extract_method(class_name, method_name):
     return ns[method_name]
 
 
-def test_schedule_pack_refresh_coalesces():
+def _coalesce_contract(rel_path, class_name, method_name, attr, rebuild_name):
     """N schedule calls before the idle fires => exactly one rebuild."""
-    schedule = _extract_method("FindPeopleView", "_schedule_pack_refresh")
+    schedule = _extract_method(rel_path, class_name, method_name)
 
     queued = []
     rebuilds = []
-    self_ = types.SimpleNamespace(
-        _pack_refresh_pending=False,
-        _refresh_pack_rows=lambda: rebuilds.append(1),
-    )
+    self_ = types.SimpleNamespace(**{attr: False})
+    setattr(self_, rebuild_name, lambda: rebuilds.append(1))
     glib = types.SimpleNamespace(idle_add=lambda fn, *a, **k: queued.append(fn))
-    # the extracted closure resolves GLib from its globals; inject there
     schedule.__globals__["GLib"] = glib
 
     for _ in range(25):
         schedule(self_)
-    assert self_._pack_refresh_pending is True
+    assert getattr(self_, attr) is True
     assert rebuilds == [], "rebuild ran synchronously per event"
     assert len(queued) == 1, f"expected 1 queued idle, got {len(queued)}"
     assert queued[0]() is False  # idle callback runs once, then unsubscribes
     assert rebuilds == [1]
-    assert self_._pack_refresh_pending is False
+    assert getattr(self_, attr) is False
     # a later event schedules a fresh rebuild
     schedule(self_)
     assert len(queued) == 2
+
+
+def test_schedule_pack_refresh_coalesces():
+    """N schedule calls before the idle fires => exactly one rebuild."""
+    _coalesce_contract(
+        "ui/find_people.py", "FindPeopleView", "_schedule_pack_refresh",
+        "_pack_refresh_pending", "_refresh_pack_rows",
+    )
+
+
+def test_dm_inbox_reload_coalesces():
+    _coalesce_contract(
+        "ui/dm_inbox_view.py", "DMInboxView", "_schedule_reload",
+        "_reload_pending", "reload",
+    )
+
+
+def test_thread_replies_refresh_coalesces():
+    _coalesce_contract(
+        "ui/thread_view.py", "ThreadView", "_schedule_replies_refresh",
+        "_replies_refresh_pending", "reload_replies",
+    )
+
+
+# --- 3. activatable rows: 'activated' handlers must be reachable ----------
+
+def test_activated_rows_are_activatable():
+    """AdwPreferencesRow:activatable defaults to FALSE — a row that connects
+    to 'activated' without set_activatable(True) silently never fires
+    (FLX1: welcome rows showed a chevron but ignored every tap)."""
+    problems = []
+    for path in sorted(SRC.rglob("*.py")):
+        lines = path.read_text().splitlines()
+        for i, line in enumerate(lines):
+            if 'connect("activated"' not in line:
+                continue
+            var = line.split("connect")[0].strip().rstrip(".")
+            window = "\n".join(lines[max(0, i - 6): i + 1])
+            if f"{var}.set_activatable(True)" not in window:
+                problems.append(f"{path.relative_to(SRC)}:{i + 1}: {line.strip()}")
+    assert not problems, (
+        "'activated' handler on a row that is not set_activatable(True):\n"
+        + "\n".join(problems)
+    )

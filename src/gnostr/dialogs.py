@@ -168,6 +168,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g = Adw.PreferencesGroup(title="Welcome")
         self.account_page.add(g)
         r1 = Adw.ActionRow(title=WELCOME_STRINGS["settings_rerun"])
+        # AdwPreferencesRow:activatable defaults to FALSE — without this the
+        # row never emits 'activated' and clicks/taps do nothing (FLX1:
+        # "they both do not respond to my touches").
+        r1.set_activatable(True)
         r1.connect("activated", self._on_rerun_welcome)
         # libadwaita does not auto-add a chevron to activatable rows —
         # without a visible affordance these read as static labels
@@ -175,6 +179,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         r1.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
         g.add(r1)
         r2 = Adw.ActionRow(title=WELCOME_STRINGS["settings_reveal"])
+        r2.set_activatable(True)
         r2.connect("activated", self._on_show_reveal)
         r2.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
         g.add(r2)
