@@ -32,6 +32,35 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 
+class _GlibTimer:
+    """AppDataStore timer_factory handle (NIPW1207-P1): wraps a GLib timeout
+    so the store's timer.cancel() actually cancels — a raw source id has no
+    .cancel(), and a stale debounce timer would fire publish_now early and
+    then again when its replacement fires (duplicate publish)."""
+
+    def __init__(self, delay, callback):
+        self._callback = callback
+        self._id = GLib.timeout_add(max(1, int(delay * 1000)), self._fire)
+
+    def _fire(self):
+        self._id = None
+        cb, self._callback = self._callback, None
+        if cb is not None:
+            cb()
+        return False
+
+    def cancel(self):
+        if self._id is not None:
+            GLib.source_remove(self._id)
+            self._id = None
+        self._callback = None
+
+
+def _glib_timer(delay, callback):
+    """GLib-based timer factory: appdata publishes land on the main loop."""
+    return _GlibTimer(delay, callback)
+
+
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -652,6 +681,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         BunkerSessionManager.delete_session()
         self.client.set_keys(None, None)
+        self._stop_appdata_sync()
         self.priv_key = None
         self.pub_key = None
         self.sidebar.set_signer_status(None)
@@ -701,6 +731,7 @@ class MainWindow(Adw.ApplicationWindow):
         KeyManager.delete_key()
         self.main_stack.set_visible_child_name("login")
         self.client.set_keys(None, None)
+        self._stop_appdata_sync()
         self._refresh_key_banner()
 
     def on_export_key_clicked(self):
@@ -1317,6 +1348,51 @@ class MainWindow(Adw.ApplicationWindow):
                     )
                 )
 
+    def _start_appdata_sync(self):
+        """NIPW1207-P1 (nipw-shield-sync-v1): NIP-78 app-data sync for the
+        shield namespace. Needs the LOCAL privkey (NIP-44 self-encryption) —
+        a NIP-46-only signer keeps sync off (hard-fallback: no coordinator,
+        settings still work locally)."""
+        if not self.priv_key or not self.pub_key:
+            return
+        from gnostr.appdata import AppDataStore
+        from gnostr.shield_sync import ShieldSync
+
+        try:
+            store = AppDataStore(
+                self.client,
+                self.pub_key,
+                self.priv_key,
+                db=self.db,
+                timer_factory=_glib_timer,
+            )
+        except ValueError as e:
+            print(f"⚠️ appdata sync unavailable: {e}")
+            return
+        self._shield_sync = ShieldSync(store)
+        # client hook: _handle_event routes own kind-30078 here (getattr'd,
+        # invisible to ast-bound fakes); dialogs' write callbacks publish
+        # through it too.
+        self.client._shield_sync = self._shield_sync
+        store.hydrate_from_db()
+        store.start()
+        # Apply what survived from the last session (restart path); fresh
+        # relay state lands via ingest -> apply on the main thread.
+        try:
+            self._shield_sync.apply()
+        except Exception as e:
+            print(f"⚠️ shield sync apply failed: {e}")
+
+    def _stop_appdata_sync(self):
+        ss = getattr(self, "_shield_sync", None)
+        if ss is not None:
+            try:
+                ss.store.close()
+            except Exception:
+                pass
+        self._shield_sync = None
+        self.client._shield_sync = None
+
     def perform_login(self, priv_hex):
         # The keyring stores the nsec (see KeyManager.save_key) and the startup
         # path hands it straight here, while the login dialog passes hex. Accept
@@ -1333,6 +1409,9 @@ class MainWindow(Adw.ApplicationWindow):
         # login (not lazily on first rumor) so the inbox/thread views can
         # connect to dm-decrypted immediately.
         self.client.ensure_dm()
+        # NIPW1207-P1: NIP-78 app-data sync (shield namespace) — subscribe +
+        # hydrate + apply after keys are live.
+        self._start_appdata_sync()
         self.main_stack.set_visible_child_name("app")
         self.sidebar.update_status("CONNECTED")
         self._refresh_key_banner()

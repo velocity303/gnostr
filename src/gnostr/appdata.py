@@ -58,7 +58,9 @@ STARTUP_LIMIT = 50
 DEBOUNCE_MIN_S = 5.0
 
 # v1 namespaces (spec): short name -> d-tag "gnostr_<name>_v1".
-NAMESPACES_V1 = ("layout", "reads", "draftptr")
+# "shield" = NIPW1207-P1 (nipw-shield-sync-v1): trust-shield settings sync,
+# payload built by gnostr/shield_sync.py.
+NAMESPACES_V1 = ("layout", "reads", "draftptr", "shield")
 
 # NIP-01 #d-tag alphabet (relays reject anything else); fail early instead.
 _D_TAG_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")

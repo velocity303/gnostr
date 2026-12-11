@@ -2562,6 +2562,25 @@ class NostrClient(GObject.Object):
                 )
             return
 
+        # NIPW1207-P1 (nipw-shield-sync-v1): own kind-30078 app-data events
+        # feed the shield-sync coordinator (main.py installs it at login and
+        # clears it at logout). getattr guard (house rule): ast-bound fakes
+        # lack the hook. idle_add because relay callbacks arrive on the
+        # socket thread and apply() touches GSettings + UI reactions; the
+        # wrapper returns False so the idle source is removed.
+        if kind == 30078:
+            _ss = getattr(self, "_shield_sync", None)
+            if _ss is not None:
+
+                def _ingest_appdata(_ev=ev, _ss=_ss):
+                    try:
+                        _ss.ingest(_ev)
+                    except Exception as e:
+                        print(f"❌ appdata ingest failed: {e}")
+                    return False
+
+                GLib.idle_add(_ingest_appdata)
+
         # NIP-29 routing (spec nipw-communities-v1 §3): group traffic is
         # h-tagged or in the 39000-39005 range and belongs to the GROUP page
         # only — it must never leak into the general feed signals or the
