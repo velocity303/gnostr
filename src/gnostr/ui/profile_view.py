@@ -273,11 +273,11 @@ class ProfileView(Adw.Bin):
         posts = self.main_window.db.get_feed_for_user(pubkey)
         for ev in posts:
             # trust-shield-v1 §3.2: profile posts collapse per policy (same
-            # ladder as the feed; flag off => always normal).
-            if (
-                self.main_window.client.trust_shield_decide(ev["pubkey"], event=ev)
-                == "collapse"
-            ):
+            # ladder as the feed; flag off => always normal). The event rides
+            # along for the nipw-bot-guard-v1 + spam-rungs-v1 rungs.
+            if self.main_window.client.trust_shield_decide(
+                ev["pubkey"], event=ev
+            ) == "collapse":
                 w = TrustStubWidget(
                     self.main_window,
                     ev["pubkey"],

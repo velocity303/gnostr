@@ -872,9 +872,12 @@ class MainWindow(Adw.ApplicationWindow):
                     return
                 child = child.get_next_sibling()
             # trust-shield-v1 §3.1: live-inserted posts obey the same policy.
+            # nipw-bot-guard-v1 + spam-rungs-v1: pass the persisted row (the
+            # client persisted it before emitting) so both the reply-timing
+            # and duplicate rungs see its content.
             if (
                 self.client.trust_shield_decide(
-                    pubkey, event={"pubkey": pubkey, "content": content}
+                    pubkey, event=self.db.get_event_by_id(eid)
                 )
                 == "collapse"
             ):
@@ -1495,6 +1498,7 @@ class MainWindow(Adw.ApplicationWindow):
             return
         # trust-shield-v1 §3.1: low-rank authors render as a collapsed stub.
         # Flag off (default) => decide() is always 'normal' => untouched path.
+        # nipw-bot-guard-v1: the event rides along for the reply-timing rung.
         if self.client.trust_shield_decide(ev["pubkey"], event=ev) == "collapse":
             TrustStubWidget(
                 self,
