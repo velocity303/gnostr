@@ -1,6 +1,7 @@
 {
  "baseline_commit": "69f6d3345f47df76125ea7f973a28c6039716187",
- "methodology": "user-visible string literals in the BASELINE (pre-pass) UI-layer files, extracted by AST from `git archive <baseline_commit>` (docstrings/icon-names/css-classes/signal-names excluded); counts = case-insensitive term occurrences inside those literals",
+ "lineage_baseline_commit": "f2832b17fe5c393802334bef94f7ac1a300e76d5",
+ "methodology": "user-visible string literals in the BASELINE UI-layer files (the tree at baseline_commit), extracted by AST from `git archive <baseline_commit>` (docstrings/icon-names/css-classes/signal-names excluded); counts = case-insensitive term occurrences inside those literals. Anchors are recorded in this file (baseline_commit, lineage_baseline_commit) and move only via an explicit --re-anchor run; default mode re-scans the recorded anchors and reproduces this file byte-identically from any checkout",
  "ui_files_scanned": 22,
  "all_files_scanned": 88,
  "visible_literals_with_terms": 5,
@@ -119,239 +120,192 @@
  },
  "glossary_lineage": {
   "relays_page_title": {
-   "file": null,
-   "technical": "Relays",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Relays"
   },
   "add_relay_row": {
-   "file": null,
-   "technical": "Add New Relay",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Add New Relay"
   },
   "relay_activity_title": {
-   "file": null,
-   "technical": "Relay Activity",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Relay Activity"
   },
   "no_relay_activity": {
-   "file": null,
-   "technical": "No relay activity yet",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "No relay activity yet"
   },
   "relay_off_desc": {
-   "file": null,
-   "technical": "Off parks the relay: kept, never connected",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Off parks the relay: kept, never connected"
   },
   "zap_budget_row": {
-   "file": null,
-   "technical": "Monthly zap budget (sats)",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Monthly zap budget (sats)"
   },
   "zaps_received_desc": {
-   "file": null,
-   "technical": "Recent zaps to you (verified receipts only).",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Recent zaps to you (verified receipts only)."
   },
   "no_zaps_received": {
-   "file": null,
-   "technical": "No zaps received yet",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "No zaps received yet"
   },
   "tor_group_desc": {
-   "file": null,
-   "technical": "Route relays, LNURL, and media through a local tor SOCKS5 proxy.",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Route relays, LNURL, and media through a local tor SOCKS5 proxy."
   },
   "proxy_group_desc": {
-   "file": null,
-   "technical": "Route relays, lookups and media through a SOCKS5 proxy (e.g. tor).",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Route relays, lookups and media through a SOCKS5 proxy (e.g. tor)."
   },
   "proxy_dns_subtitle": {
-   "file": null,
-   "technical": "Required for .onion relays",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Required for .onion relays"
   },
   "trust_provider_subtitle": {
-   "file": null,
-   "technical": "npub\u2026 or wss:// relay URL (manual entry)",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "npub\u2026 or wss:// relay URL (manual entry)"
   },
   "import_relays_toast": {
-   "file": null,
-   "technical": "Requesting Relay List...",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Requesting Relay List..."
   },
   "ws_refused_toast": {
-   "file": null,
-   "technical": "{url} refused: ws:// is only allowed for .onion relays with the proxy enabled",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "@@ refused: ws:// is only allowed for .onion relays with the proxy enabled"
   },
   "login_key_row": {
-   "file": null,
-   "technical": "Private Key",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Private Key"
   },
   "login_pw_row": {
-   "file": null,
-   "technical": "Password (ncryptsec only)",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Password (ncryptsec only)"
   },
   "search_subtitle": {
-   "file": null,
-   "technical": "Paste an npub, nprofile, nsec, raw hex pubkey, or nostr: link",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Paste an npub, nprofile, nsec, raw hex pubkey, or nostr: link"
   },
   "search_placeholder": {
-   "file": null,
-   "technical": "npub1... / nprofile1... / hex",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "npub1... / nprofile1... / hex"
   },
   "derive_warning": {
-   "file": null,
-   "technical": "NIP-06 seed-phrase derivation is unrecommended for normal users \u2014 prefer a single nsec. Wallet-tree derivation confuses backup and recovery. Only continue if you know why you need it.",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/derive_key.py",
+   "literal": "NIP-06 seed-phrase derivation is unrecommended for normal users \u2014 prefer a single nsec. Wallet-tree derivation confuses backup and recovery. Only continue if you know why you need it."
   },
   "follow_sync_toast": {
-   "file": null,
-   "technical": "Follow Sync published \u2014 watch Relay Activity",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/main.py",
+   "literal": "Follow Sync published \u2014 watch Relay Activity"
   },
   "tor_toast_conn": {
-   "file": null,
-   "technical": "Tor connected \u2014 onion relays enabled",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/main.py",
+   "literal": "Tor connected \u2014 onion relays enabled"
   },
   "tor_toast_down": {
-   "file": null,
-   "technical": "Tor proxy not reachable \u2014 {n} onion relay(s) inactive until Tor connects",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/main.py",
+   "literal": "Tor proxy not reachable \u2014 @@ onion relay(s) inactive until Tor connects"
   },
   "net_status": {
-   "file": null,
-   "technical": "Relays: {state}",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/sidebar.py",
+   "literal": "Relays: @@"
   },
   "tor_tip_down": {
-   "file": null,
-   "technical": "Tor proxy not reachable \u2014 onion relays are inactive",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/sidebar.py",
+   "literal": "Tor proxy not reachable \u2014 onion relays are inactive"
   },
   "tor_tip_off": {
-   "file": null,
-   "technical": "Tor proxy is off \u2014 onion relays are inactive",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/sidebar.py",
+   "literal": "Tor proxy is off \u2014 onion relays are inactive"
   },
   "copy_npub_tip": {
-   "file": null,
-   "technical": "Copy npub",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/profile_view.py",
+   "literal": "Copy npub"
   },
   "copied_npub_toast": {
-   "file": null,
-   "technical": "Copied npub",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/profile_view.py",
+   "literal": "Copied npub"
   },
   "zap_btn_label": {
-   "file": null,
-   "technical": "Zap",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/goals_page.py",
+   "literal": "Zap"
   },
   "sync_follows_tip": {
-   "file": null,
-   "technical": "Push follows to relays",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/followers_list_view.py",
+   "literal": "Push follows to relays"
   },
   "refresh_follows_tip": {
-   "file": null,
-   "technical": "Fetch follows from relays",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/followers_list_view.py",
+   "literal": "Fetch follows from relays"
   },
   "shield_coord_subtitle": {
-   "file": null,
-   "technical": "30029:<npub or hex>:<set name>",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/dialogs.py",
+   "literal": "30029:<npub or hex>:<set name>"
   },
   "dm_placeholder": {
-   "file": null,
-   "technical": "Search follows, or paste npub / hex",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/dm_recipient_view.py",
+   "literal": "Search follows, or paste npub / hex"
   },
   "dm_empty_desc": {
-   "file": null,
-   "technical": "Follow some people, or paste an npub above to start a conversation.",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/dm_recipient_view.py",
+   "literal": "Follow some people, or paste an npub above to start a conversation."
   },
   "onboarding_wrap_reco": {
-   "file": null,
-   "technical": "Recommended: also encrypt your backup with a password (ncryptsec). The encrypted blob is what you store long-term.",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/onboarding.py",
+   "literal": "Recommended: also encrypt your backup with a password (ncryptsec). The encrypted blob is what you store long-term."
   },
   "add_group_placeholder": {
-   "file": null,
-   "technical": "Add group \u2014 naddr\u2026 or wss://relay group-id",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "Add group \u2014 naddr\u2026 or wss://relay group-id"
   },
   "invalid_relay_hint": {
-   "file": null,
-   "technical": "invalid relay hint: {relay}",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "invalid relay hint: @@"
   },
   "not_valid_group_input": {
-   "file": null,
-   "technical": "Not a valid naddr or relay + group id",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "Not a valid naddr or relay + group id"
   },
   "resolve_no_metadata": {
-   "file": null,
-   "technical": "relay returned no group metadata",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "relay returned no group metadata"
   },
   "resolve_deadline": {
-   "file": null,
-   "technical": "group metadata not found on relay",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "group metadata not found on relay"
   },
   "join_unconfirmed": {
-   "file": null,
-   "technical": "Join not confirmed by relay \u2014 try again",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "Join not confirmed by relay \u2014 try again"
   },
   "leave_unconfirmed": {
-   "file": null,
-   "technical": "Leave not confirmed by relay \u2014 try again",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "Leave not confirmed by relay \u2014 try again"
   },
   "relay_refused_suffix": {
-   "file": null,
-   "technical": "relay refused",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "relay refused"
   },
   "checking_relay": {
-   "file": null,
-   "technical": "Checking relay\u2026",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "Checking relay\u2026"
   },
   "zapped_chip": {
-   "file": null,
-   "technical": "\u26a1 zapped",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "\u26a1 zapped"
   },
   "zap_receipts_tip": {
-   "file": null,
-   "technical": "Zap receipts",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/articles_page.py",
+   "literal": "Zap receipts"
   },
   "zap_article_tip": {
-   "file": null,
-   "technical": "Zap (1000 sats default)",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/articles_page.py",
+   "literal": "Zap (1000 sats default)"
   },
   "draft_fail_toast": {
-   "file": null,
-   "technical": "Could not publish draft (relays unreachable)",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "file": "src/gnostr/ui/articles_page.py",
+   "literal": "Could not publish draft (relays unreachable)"
   },
   "vocab_apply_toast": {
    "file": null,
@@ -438,5 +392,5 @@
   "violations": [],
   "violation_count": 0
  },
- "lineage_methodology": "For every non-doc glossary key: the technical string was matched (byte-exact, or with f-string placeholder gaps anchored as `@@`) against a literal in the baseline tree. That proves technical mode reproduces the exact pre-pass copy."
+ "lineage_methodology": "For every non-doc glossary key: the technical string was matched (byte-exact, or with f-string placeholder gaps anchored as `@@`) against a literal in the tree at lineage_baseline_commit (the pre-pass anchor, pinned so this proof stays live). That proves technical mode reproduces the exact pre-pass copy."
 }
