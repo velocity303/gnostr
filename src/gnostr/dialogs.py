@@ -4,7 +4,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk, Pango
+from gi.repository import Adw, GLib, Gtk, Pango
 
 import gnostr.nostr_utils as nostr_utils
 from gnostr.key_manager import KeyManager
@@ -169,9 +169,14 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.account_page.add(g)
         r1 = Adw.ActionRow(title=WELCOME_STRINGS["settings_rerun"])
         r1.connect("activated", self._on_rerun_welcome)
+        # libadwaita does not auto-add a chevron to activatable rows —
+        # without a visible affordance these read as static labels
+        # (FLX1 report: "buttons seem invisible").
+        r1.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
         g.add(r1)
         r2 = Adw.ActionRow(title=WELCOME_STRINGS["settings_reveal"])
         r2.connect("activated", self._on_show_reveal)
+        r2.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
         g.add(r2)
 
     def _on_rerun_welcome(self, *_a):
@@ -606,7 +611,9 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         for r in rows:
             row = Adw.ActionRow()
             row.set_title(recipient_display_name(self.client.db, r["sender"]))
-            row.set_subtitle(r["comment"] or "")
+            # Subtitles are Pango markup: a zap comment with a bare '&'
+            # (spam-zap pattern) fails markup parsing every rebuild.
+            row.set_subtitle(GLib.markup_escape_text(r["comment"] or ""))
             amt = Gtk.Label(label=f"⚡ {max(r['msat'] // 1000, 1):,}")
             amt.add_css_class("caption")
             amt.add_css_class("dim-label")
