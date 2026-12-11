@@ -120,7 +120,10 @@ def test_every_key_is_wired_into_a_ui_call_site():
         if vocab.GLOSSARY[key].get("surface") == "doc":
             continue
         assert (
-            f'vocab.text("{key}"' in joined or f"vocab.text('{key}'" in joined
+            f'vocab.text("{key}"' in joined
+            or f"vocab.text('{key}'" in joined
+            or f'vocab.subtitle_markup("{key}"' in joined
+            or f"vocab.subtitle_markup('{key}'" in joined
         ), f"glossary key {key} has no call site"
 
 
@@ -229,7 +232,29 @@ def test_single_switch_single_key():
     """One switch: exactly one SwitchRow, driving exactly one GSettings key."""
     src = (ROOT / "src" / "gnostr" / "dialogs.py").read_text()
     assert src.count('vocab.text("show_technical_names_row")') == 1
-    assert src.count('vocab.set("show-technical-names"') == 1
+    assert src.count('vocab.vocab_set("show-technical-names"') == 1
+
+
+def test_vocab_set_api_name():
+    """The module exports vocab_set, not set — the shipped AttributeError
+    ('module gnostr.vocab has no attribute set', phone log 2026-12-10) must
+    not come back through a renamed call site."""
+    assert callable(vocab.vocab_set)
+    assert not hasattr(vocab, "set")
+
+
+def test_shield_coord_subtitle_is_markup_safe(monkeypatch):
+    """Adw.ActionRow subtitles are parsed as Pango markup; the coordinate
+    placeholders must arrive escaped in every mode (phone log: '(npub)' is
+    not a valid name)."""
+    for mode in ("technical", "friendly"):
+        monkeypatch.setenv("GNOSTR_VOCAB", mode)
+        monkeypatch.setattr(vocab, "_settings", lambda: None)
+        monkeypatch.setattr(vocab, "_SESSION_SHOW", mode == "technical")
+        raw = vocab.text("shield_coord_subtitle")
+        esc = vocab.subtitle_markup("shield_coord_subtitle")
+        assert "<" not in esc and ">" not in esc
+        assert esc.replace("&lt;", "<").replace("&gt;", ">") == raw
 
 
 def test_gschema_keys_registered():
