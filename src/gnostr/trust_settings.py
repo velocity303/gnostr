@@ -17,6 +17,12 @@ DEFAULT_TRUST_PROVIDER = ""
 DEFAULT_TRUST_RELAY = ""
 DEFAULT_TRUST_THRESHOLD = 25
 DEFAULT_TRUST_MAX_AGE_DAYS = 7
+# nipw-bot-guard-v1: the bot-guard rung DEFAULTS TRUE (James 2026-12-08
+# override of the original spec). It is a rung INSIDE the shield: with
+# `trust-shield` off (default) nothing here runs; switching the bot-guard
+# flag off restores the exact pre-rung ladder byte-for-byte.
+DEFAULT_TRUST_BOT_GUARD = True
+DEFAULT_TRUST_BOT_WINDOW = 5
 
 # key -> GVariant type code (must match data/tech.livingonlinux.gnostr.gschema.xml)
 _TRUST_KEYS = {
@@ -25,6 +31,8 @@ _TRUST_KEYS = {
     "trust-shield-relay": "s",
     "trust-shield-threshold": "i",
     "trust-shield-max-age-days": "i",
+    "trust-shield-bot-guard": "b",
+    "trust-shield-bot-window": "i",
 }
 
 _DEFAULTS = {
@@ -33,6 +41,8 @@ _DEFAULTS = {
     "trust-shield-relay": DEFAULT_TRUST_RELAY,
     "trust-shield-threshold": DEFAULT_TRUST_THRESHOLD,
     "trust-shield-max-age-days": DEFAULT_TRUST_MAX_AGE_DAYS,
+    "trust-shield-bot-guard": DEFAULT_TRUST_BOT_GUARD,
+    "trust-shield-bot-window": DEFAULT_TRUST_BOT_WINDOW,
 }
 
 

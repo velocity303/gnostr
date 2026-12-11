@@ -1,0 +1,73 @@
+{
+  "v1_shield_sync": {
+    "note": "shipped impl stores content=base64(NIP-44(self,self,canon)); NIP-44 nonce is random by design so the byte-exact layer pinned here is the canonicalized plaintext + d tag + event id/sig algorithm",
+    "d_tag": "gnostr_shield_v1",
+    "canonical_plaintext": "{\"shield\":{\"community_mention_threshold\":250,\"community_reply_threshold\":300,\"community_shield_mentions\":false,\"community_shield_replies\":true,\"enabled\":true,\"max_age_days\":7,\"provider\":\"7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e\",\"relay\":\"wss://rank.example.org\",\"subscribed_sets\":[{\"author\":\"e3df7374144a32a27501e39157a056263674883fa9cbb0d1097a28d97fc88828\",\"d\":\"friends-shield-set-1\"}],\"threshold\":25},\"v\":1}",
+    "event_id": "1930b1ab1b83645494f288ae0c7d0e7066b9ddcb0c0e334e067492fd42f633f4",
+    "sig": "04ff85b2c2be79cface5651f54baa46395458be93f030f394ec00fa0e7112f828ad1f23eb7c565a6f4b510243470ff5bf18ad2fbbb9858a4cf451dfb4e229ca8",
+    "pubkey": "e3df7374144a32a27501e39157a056263674883fa9cbb0d1097a28d97fc88828"
+  },
+  "v2_bot_guard": {
+    "window_default_s": 5,
+    "window_clamp": [
+      0,
+      60
+    ],
+    "cases": [
+      {
+        "delta_s": 3,
+        "kind": 1,
+        "followed": false,
+        "parent_resolved": true,
+        "decision": "collapse"
+      },
+      {
+        "delta_s": 3,
+        "kind": 1,
+        "followed": true,
+        "parent_resolved": true,
+        "decision": "normal"
+      },
+      {
+        "delta_s": 61,
+        "kind": 1,
+        "followed": false,
+        "parent_resolved": true,
+        "decision": "normal"
+      },
+      {
+        "delta_s": 3,
+        "kind": 44,
+        "followed": false,
+        "parent_resolved": true,
+        "decision": "normal"
+      },
+      {
+        "delta_s": 3,
+        "kind": 1,
+        "followed": false,
+        "parent_resolved": false,
+        "decision": "normal"
+      }
+    ]
+  },
+  "v3_mute_bridge": {
+    "friend_10000_event_id": "09a82e2bbfd3e4d530d5dc7f4e5c8a5e4326f7b4246def5cdef8f1d9b45b7a29",
+    "friend_10000_tags": [
+      [
+        "word",
+        "crypto scam"
+      ],
+      [
+        "t",
+        "giveaway"
+      ]
+    ],
+    "friend_pubkey": "8d5b3d52b0eac797376687fc9fe32e838620ca1b60cf4f362850d549c5b63e2e",
+    "cap_used": 2000,
+    "truncated": false,
+    "hit_event_hidden": true,
+    "miss_event_hidden": false,
+    "note": "10026 a-tags CANNOT reference non-addressable kind-10000 -> bridge is a separate authors=[follows] snapshot REQ, friend lists fed into the pinned apply_mute_filter ABI as additional list_ids"
+  }
+}

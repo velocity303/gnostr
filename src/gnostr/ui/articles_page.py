@@ -1234,18 +1234,22 @@ class DraftsPage(Gtk.Box):
             btn_view.connect("clicked",
                              lambda b, en=entry, ro=r: self._on_view(b, en, ro))
             btn_pub = Gtk.Button(label="Publish")
-            # NIPW-LFUX-3 (brief §2.3 delta): Publish is the Drafts
-            # surface's single affirmative verb -> suggested-action, the same
-            # verb language as Join (group detail) and Post (group + comment
-            # composers). Delete stays destructive-action; View stays plain
-            # flat. suggested-action + destructive-action coexisting in one
-            # Adw.ActionRow suffix cluster is the brief §2.3 open question:
-            # structurally verified by tests/test_longform_gtk_real.py (draft
-            # verb-semantics check); Phosh visual legibility on librem5-pm is
-            # still pending as of the gate review (no device capture on
-            # record — fall back to all-flat only if a device check reports
-            # noise).
+            # NIPW-LFUX-3 + brief amendment A1 (card t_9ed68254): Publish is
+            # the Drafts surface's single affirmative verb -> suggested-action,
+            # the same verb language as Join (group detail) and Post (group +
+            # comment composers). The Phosh device check FAILED the original
+            # flat+suggested-action combo: on the GNOME 50 runtime's compiled
+            # adw.css, button.flat{background:transparent} sits later than
+            # button.suggested-action{background-color:accent-bg} at equal
+            # specificity, so flat wins the background while the white
+            # accent-fg label survives -> INVISIBLE button (device-verified
+            # FAIL on rig .236; reproduced on desktop GTK 4.20.4). Amendment
+            # A1 ruling: Publish keeps suggested-action but is NOT flat (a
+            # filled accent verb like Join/Post) + valign CENTER to sit level
+            # in the row cluster. Delete keeps flat+destructive-action
+            # (device PASS); View stays plain flat.
             btn_pub.add_css_class("suggested-action")
+            btn_pub.set_valign(Gtk.Align.CENTER)
             btn_pub.connect("clicked",
                             lambda b, en=entry, ro=r: self._on_publish(b, en,
                                                                        ro))
@@ -1254,9 +1258,11 @@ class DraftsPage(Gtk.Box):
             btn_del.connect("clicked",
                             lambda b, en=entry, ro=r: self._on_delete(b, en,
                                                                       ro))
-            for b in (btn_view, btn_pub, btn_del):
+            for b in (btn_view, btn_del):
                 b.add_css_class("flat")
-                actions.append(b)
+            actions.append(btn_view)
+            actions.append(btn_pub)
+            actions.append(btn_del)
             r.add_suffix(actions)
             self._rows_by_wrap[entry.wrap_id] = r
             self.list_box.append(r)
