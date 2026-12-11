@@ -1,0 +1,27 @@
+[device] === vocab device evidence 2026-12-10T07:40:35-05:00 on pureos ===
+          ID: tech.livingonlinux.gnostr
+         Ref: app/tech.livingonlinux.gnostr/aarch64/master
+        Arch: aarch64
+      Branch: master
+      Origin: gnostr-vocab
+  Collection: 
+Installation: system
+
+** (process:34705): WARNING **: 07:40:39.026: Error writing credentials to socket: Error sending message: Broken pipe
+[device] fresh install: show-technical-names=true vocab-defaults-applied=0
+[device] launch -> friendly-welcome.log
+[device] after first launch: show-technical-names=false vocab-defaults-applied=1
+[device] frame A1-friendly-welcome.png (47317 bytes)
+[device] launch -> technical-welcome.log
+[device] technical mode: show-technical-names=true
+[device] frame B1-technical-welcome.png (47477 bytes)
+SEEDED
+[device] launch -> friendly-main.log
+[device] frame A2-friendly-main.png (51451 bytes)
+NOT FOUND
+[device] launch -> technical-main.log
+[device] frame B2-technical-main.png (51577 bytes)
+NOT FOUND
+KEY_REMOVED
+[device] rig restored (keyring key removed, app state reset)
+[device] === done: 4 frames in /home/purism/lab/vocab-device ===

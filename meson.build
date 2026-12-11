@@ -214,3 +214,4 @@ if xvfb_run.found() and gtk_python.found()
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_longform_gtk_real.py'],
     timeout: 120)
 endif
+  test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)

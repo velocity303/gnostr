@@ -61,7 +61,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango
 
-from .. import longform, markup, nostr_utils
+from .. import longform, markup, nostr_utils, vocab
 from ..util import collapse as collapse_util
 
 AdwClamp = Adw.Clamp
@@ -172,7 +172,8 @@ class ArticlesPage(Gtk.Box):
         btn_refresh.set_tooltip_text("Reload articles")
         btn_refresh.connect("clicked", self._on_refresh)
         bar.append(btn_refresh)
-        btn_drafts = Gtk.Button(label="Drafts")
+        btn_drafts = Gtk.Button(label="Drafts",
+                                css_classes=["suggested-action"])
         btn_drafts.connect("clicked", lambda b: main_window.show_drafts())
         bar.append(btn_drafts)
         self.append(bar)
@@ -527,7 +528,7 @@ class ArticleReaderPage(Gtk.Box):
             self.zap_chip.set_child(chip_box)
             self.zap_chip.add_css_class("flat")
             self.zap_chip.set_halign(Gtk.Align.START)
-            self.zap_chip.set_tooltip_text("Zap receipts")
+            self.zap_chip.set_tooltip_text(vocab.text("zap_receipts_tip"))
             self.zap_chip.connect("clicked", self._on_zap_receipts)
             zap_line.append(self.zap_chip)
         if not getattr(self, "_draft", False):
@@ -539,8 +540,7 @@ class ArticleReaderPage(Gtk.Box):
                         self.zap_btn = Gtk.Button(
                             icon_name="thunderbolt-symbolic",
                             css_classes=["flat"])
-                        self.zap_btn.set_tooltip_text(
-                            "Zap (1000 sats default)")
+                        self.zap_btn.set_tooltip_text(vocab.text("zap_article_tip"))
                         self.zap_btn.connect("clicked", self._on_zap_article)
                         zap_line.append(self.zap_btn)
             except Exception:
@@ -1059,18 +1059,22 @@ class DraftsPage(Gtk.Box):
             btn_view.connect("clicked",
                              lambda b, en=entry, ro=r: self._on_view(b, en, ro))
             btn_pub = Gtk.Button(label="Publish")
-            # NIPW-LFUX-3 (brief §2.3 delta): Publish is the Drafts
-            # surface's single affirmative verb -> suggested-action, the same
-            # verb language as Join (group detail) and Post (group + comment
-            # composers). Delete stays destructive-action; View stays plain
-            # flat. suggested-action + destructive-action coexisting in one
-            # Adw.ActionRow suffix cluster is the brief §2.3 open question:
-            # structurally verified by tests/test_longform_gtk_real.py (draft
-            # verb-semantics check); Phosh visual legibility on librem5-pm is
-            # still pending as of the gate review (no device capture on
-            # record — fall back to all-flat only if a device check reports
-            # noise).
+            # NIPW-LFUX-3 + brief amendment A1 (card t_9ed68254): Publish is
+            # the Drafts surface's single affirmative verb -> suggested-action,
+            # the same verb language as Join (group detail) and Post (group +
+            # comment composers). The Phosh device check FAILED the original
+            # flat+suggested-action combo: on the GNOME 50 runtime's compiled
+            # adw.css, button.flat{background:transparent} sits later than
+            # button.suggested-action{background-color:accent-bg} at equal
+            # specificity, so flat wins the background while the white
+            # accent-fg label survives -> INVISIBLE button (device-verified
+            # FAIL on rig .236; reproduced on desktop GTK 4.20.4). Amendment
+            # A1 ruling: Publish keeps suggested-action but is NOT flat (a
+            # filled accent verb like Join/Post) + valign CENTER to sit level
+            # in the row cluster. Delete keeps flat+destructive-action
+            # (device PASS); View stays plain flat.
             btn_pub.add_css_class("suggested-action")
+            btn_pub.set_valign(Gtk.Align.CENTER)
             btn_pub.connect("clicked",
                             lambda b, en=entry, ro=r: self._on_publish(b, en,
                                                                        ro))
@@ -1079,9 +1083,11 @@ class DraftsPage(Gtk.Box):
             btn_del.connect("clicked",
                             lambda b, en=entry, ro=r: self._on_delete(b, en,
                                                                       ro))
-            for b in (btn_view, btn_pub, btn_del):
+            for b in (btn_view, btn_del):
                 b.add_css_class("flat")
-                actions.append(b)
+            actions.append(btn_view)
+            actions.append(btn_pub)
+            actions.append(btn_del)
             r.add_suffix(actions)
             self._rows_by_wrap[entry.wrap_id] = r
             self.list_box.append(r)
@@ -1135,7 +1141,7 @@ class DraftsPage(Gtk.Box):
             self._remove_row(entry.wrap_id, row)
             self._toast("Draft published — article sent")
         else:
-            self._toast("Could not publish draft (relays unreachable)")
+            self._toast(vocab.text("draft_fail_toast"))
 
     def _on_delete(self, _btn, entry, row):
         ok = self.client.delete_draft(entry.wrap_id)
