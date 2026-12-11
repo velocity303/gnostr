@@ -3471,7 +3471,7 @@ class NostrClient(GObject.Object):
         composer, no checkpoint replay (kind-1234 stays out of scope).
         Wraps that fail NIP-44 decryption still yield a row
         (wrap_id/target_kind/d known, nevent_id None)."""
-        my_pub = (self.my_keys or {}).get("pubkey") or ""
+        my_pub = getattr(self, "my_pubkey", "") or ""
         if not my_pub:
             GLib.idle_add(callback, [], {"settled_by": "no-key"})
             return
@@ -3593,7 +3593,7 @@ class NostrClient(GObject.Object):
             reverse=True,
         )
         if st["kind"] == "drafts":
-            priv = (self.my_keys or {}).get("privatekey") or ""
+            priv = getattr(self, "my_privkey", "") or ""
             rows = []
             for ev in events:
                 row = gnostr_longform.parse_draft_event(
