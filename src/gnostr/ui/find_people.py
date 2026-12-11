@@ -46,8 +46,10 @@ def _load_avatar(avatar, picture_url):
 
 
 class _QRArea(Gtk.DrawingArea):
-    """segno matrix -> cairo, same pattern as the bunker pairing dialog
-    (dialogs.py); no cairo import — only the passed context is used."""
+    """segno matrix -> cairo via set_draw_func. GTK4's snapshot renderers
+    NEVER call the draw vfunc on a DrawingArea (measured on the Librem 5
+    GL renderer: do_draw never fires; the area allocates but paints
+    nothing). set_draw_func is the only drawing path that runs."""
 
     def __init__(self, payload):
         super().__init__()
@@ -68,13 +70,12 @@ class _QRArea(Gtk.DrawingArea):
                 css_classes=["dim-label", "caption"],
             )
         else:
-            pass  # GTK4: draw is a vfunc, handled in do_draw below
+            self.set_draw_func(self._draw)
 
-    def do_draw(self, cr):
-        width, height = self.get_width(), self.get_height()
+    def _draw(self, _area, cr, width, height):
         m = self._matrix
         if not m:
-            return False
+            return
         n = len(m)
         side = min(width, height)
         cell = max(1, side // (n + 2))  # quiet zone of 1 cell
@@ -89,7 +90,6 @@ class _QRArea(Gtk.DrawingArea):
                 if dark:
                     cr.rectangle(ox + x * cell, oy + y * cell, cell, cell)
         cr.fill()
-        return False
 
 
 class FindPeopleView(Gtk.Box):

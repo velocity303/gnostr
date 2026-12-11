@@ -395,3 +395,45 @@ def test_decode_pack_naddr_rejects_non_naddr():
     assert packs.decode_pack_naddr("npub1" + "q" * 58) is None
     assert packs.decode_pack_naddr("") is None
     assert packs.decode_pack_naddr(None) is None
+
+
+# --------------------------------------------------------------------------
+# §9 AC4 static guards (source-scan, same style as tests/test_clipboard_api.py)
+# --------------------------------------------------------------------------
+
+REPO = pathlib.Path(__file__).resolve().parent.parent
+
+FEATURE_SOURCES = [
+    "src/gnostr/packs.py",
+    "src/gnostr/ui/find_people.py",
+    "src/gnostr/client.py",
+    "src/gnostr/main.py",
+]
+
+
+def test_no_contacts_upload_or_address_book():
+    """AC4 / §6.4: no contacts-upload, no address-book read, no hashed-contact
+    matching anywhere in the v1 surface."""
+    banned = [
+        "contacts-upload",
+        "contacts_upload",
+        "upload_contacts",
+        "address_book",
+        "addressbook",
+        "folks",
+        "hashed_contacts",
+    ]
+    for rel in FEATURE_SOURCES:
+        text = (REPO / rel).read_text().lower()
+        for tok in banned:
+            assert tok not in text, f"{rel} contains banned token {tok!r}"
+
+
+def test_qr_area_uses_set_draw_func_not_draw_vfunc():
+    """GTK4 snapshot renderers never call the draw vfunc on a DrawingArea
+    (measured on the Librem 5 GL renderer: do_draw never fires, the area
+    allocates but paints nothing). set_draw_func is the only path that runs."""
+    src = (REPO / "src/gnostr/ui/find_people.py").read_text()
+    assert "set_draw_func" in src
+    assert "def do_draw" not in src
+    assert 'connect("draw"' not in src
