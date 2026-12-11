@@ -212,22 +212,30 @@ def scroll_into(widget):
     the vadjustment directly. GtkWidget.scroll_to is ABSENT from the phone's
     bindings (measured: hasattr False on the flatpak runtime), so the old
     scroll_to call always fell through to grab_focus and frames came back
-    byte-identical. Never raises: a missed scroll must not kill the step
-    chain (compute_bounds returns a (bool, rect) tuple in PyGObject)."""
-    try:
-        sw = widget.get_parent()
-        while sw is not None and not isinstance(sw, Gtk.ScrolledWindow):
-            sw = sw.get_parent()
-        if sw is None:
-            return
-        ok, rect = widget.compute_bounds(sw)
-        if not ok:
-            return
-        adj = sw.get_vadjustment()
-        # rect.y is relative to the scroller's CURRENT viewport top
-        adj.set_value(adj.get_value() + rect.y - 8)
-    except Exception:
-        pass
+    byte-identical. Retries on a schedule because rows added in the same
+    main-loop iteration are not allocated yet (compute_bounds returns
+    not-ok until then); the host grims ~1.2s after the step marker, so a
+    100ms cadence lands the scroll well before capture. Never raises."""
+
+    def attempt(n=[0]):
+        try:
+            sw = widget.get_parent()
+            while sw is not None and not isinstance(sw, Gtk.ScrolledWindow):
+                sw = sw.get_parent()
+            if sw is None:
+                return False
+            ok, rect = widget.compute_bounds(sw)
+            if ok:
+                adj = sw.get_vadjustment()
+                # rect.y is relative to the scroller's CURRENT viewport top
+                adj.set_value(adj.get_value() + rect.y - 8)
+                return False
+        except Exception:
+            return False
+        n[0] += 1
+        return n[0] < 20  # retry up to ~2s
+
+    GLib.timeout_add(100, attempt)
 
 
 def after_packs(win):
