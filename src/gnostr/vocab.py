@@ -505,6 +505,13 @@ def text(key, **fmt):
     return s.format(**fmt) if fmt else s
 
 
+def subtitle_markup(key):
+    """Markup-escaped subtitle copy. Adw.ActionRow subtitles are parsed as
+    Pango markup, so any glossary string containing <...> (e.g. the shield
+    coordinate placeholders) must be escaped before it reaches one."""
+    return text(key).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def tip(key):
     """Tooltip text for friendly mode; None in technical mode so the
     technical-mode widget tree stays byte-identical (no new tooltips)."""
