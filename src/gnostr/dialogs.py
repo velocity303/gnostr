@@ -67,6 +67,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self._build_tor_group(self.network_page)
         self._build_trust_group(self.network_page)
         self._build_shield_group(self.network_page)
+        self._build_friend_bridge_group(self.network_page)
         self._build_advanced_group(self.network_page)
         self.refresh()
         self.client.connect("relay-list-updated", self.refresh)
@@ -1061,6 +1062,90 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
                 f"ℹ️ [community-shield] overlay tag cap reached: {dropped} "
                 "set(s) not applied"
             )
+
+    def _build_friend_bridge_group(self, page):
+        """Mute Carrier Bridge (proposal P3): the public kind-10000 mute
+        lists of friends the user follows, as a second carrier. UI copy is
+        'friend lists' — set terminology is forbidden here: kind-10000
+        sharing lives outside the NIP-51 subscribed-set machinery and must
+        not be taught as a spec pattern. The switch writes GSettings (same
+        idiom as the shield group); the rows read client.db state."""
+        from . import shield_settings as cs
+
+        g = Adw.PreferencesGroup(
+            title="Friend lists (experimental)",
+            description=(
+                "The mute lists of friends you follow also hide matching "
+                "posts in your feeds — an overlay on your own mute list. "
+                "Your own list always wins. Off by default."
+            ),
+        )
+        page.add(g)
+        self.friend_bridge_group = g
+
+        self.friend_bridge_enabled_row = Adw.SwitchRow(
+            title="Enable friend lists",
+            subtitle="Friends' mute lists hide matching posts",
+        )
+        self.friend_bridge_enabled_row.set_active(
+            cs.shield_get("friend-mute-bridge")
+        )
+        self.friend_bridge_enabled_row.connect(
+            "notify::active",
+            lambda r, _ps: cs.shield_set("friend-mute-bridge", r.get_active()),
+        )
+        g.add(self.friend_bridge_enabled_row)
+
+        self._rebuild_friend_bridge_rows()
+
+    def _rebuild_friend_bridge_rows(self):
+        """One provenance row per resolved friend list (petname + rule
+        count) plus the 'N of M applied' status line the cap report depends
+        on. No per-list toggle: the bridge has exactly one switch."""
+        from gnostr import nip51
+        from gnostr.nostr_utils import hex_to_npub
+
+        g = self.friend_bridge_group
+        for row in getattr(self, "_friend_bridge_rows", []):
+            try:
+                g.remove(row)
+            except Exception:
+                pass
+        self._friend_bridge_rows = []
+
+        lists = self.client.db.get_friend_mute_lists()
+        ordered = [lists[lid] for lid in sorted(lists)]
+        active, dropped, _total = nip51.overlay_sets(ordered)
+        applied = {r.get("list_id") for r in active}
+
+        status = Adw.ActionRow()
+        status.set_title(
+            f"{len(applied)} of {len(lists)} friend lists applied"
+            if lists
+            else "No friend lists yet"
+        )
+        if dropped:
+            status.set_subtitle(
+                f"{dropped} friend list(s) not applied: overlay tag limit reached"
+            )
+        g.add(status)
+        self._friend_bridge_rows.append(status)
+
+        for lid in sorted(lists):
+            rec = lists[lid]
+            author = rec.get("author", "")
+            prof = self.client.db.get_profile(author) or {}
+            petname = prof.get("display_name") or prof.get("name") or ""
+            title = f"@{petname}" if petname else (hex_to_npub(author) or "")[:16] + "…"
+            rules = sum(
+                len(rec.get("state", {}).get(k, ())) for k in nip51.MUTE_TAG_ORDER
+            )
+            sub = f"{rules} rules"
+            if lid not in applied:
+                sub += " · not applied (limit reached)"
+            row = Adw.ActionRow(title=title, subtitle=sub)
+            g.add(row)
+            self._friend_bridge_rows.append(row)
 
     def on_save_proxy_settings(self, _btn):
         from . import proxy_settings as ps

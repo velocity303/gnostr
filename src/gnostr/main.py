@@ -122,6 +122,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._shield_rebind_pending = False
         self.client.connect("mute-list-updated", self._on_mute_sets_signal)
         self.client.connect("mute-sets-updated", self._on_mute_sets_signal)
+        # Mute Carrier Bridge (proposal P3): friend 10000 landings rebind the
+        # same feed filter path (flag-gated inside the handler).
+        self.client.connect("friend-lists-updated", self._on_mute_sets_signal)
         # Toast dedup flag (A.2.4): one toast per DOWN/DISABLED episode,
         # re-armed only by a transition back to REACHABLE.
         self._tor_toast_shown = False
@@ -999,6 +1002,13 @@ class MainWindow(Adw.ApplicationWindow):
             # as it was before the feature.
             if self.pub_key:
                 GLib.idle_add(self.client.fetch_subscribed_mute_sets)
+            # Mute Carrier Bridge (P3): per-friend kind-10000 snapshot REQs
+            # at first connect. Inert unless friend-mute-bridge is ON —
+            # NostrClient.fetch_friend_mute_lists short-circuits on a
+            # friend-mute-bridge OFF read (flag-off stays byte-for-byte the
+            # pre-feature app).
+            if self.pub_key:
+                GLib.idle_add(self.client.fetch_friend_mute_lists)
             # Startup feed-freshness (spec Phase B1): exactly one bounded
             # freshness REQ for the following feed, chained AFTER the
             # switch_feed idle hop (GLib runs idle handlers in add order)
@@ -1127,6 +1137,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.client.subscribe_zaps(
                 self.db.get_following_list(self.pub_key) + [self.pub_key]
             )
+            # Mute Carrier Bridge (P3): the follow set just churned — refresh
+            # the per-friend 10000 snapshot REQs (#77 refresh machinery;
+            # flag-gated + debounced inside, inert when the bridge is off).
+            GLib.idle_add(self.client.fetch_friend_mute_lists)
             # NIPW P1 C2: the follow set just changed — re-evaluate the
             # opt-in Articles row gate (DB evidence only, no new REQ).
             refresh = getattr(self, "_refresh_articles_row", None)
@@ -1468,27 +1482,44 @@ class MainWindow(Adw.ApplicationWindow):
         """Return (own_mute_state, active_set_records) for the current local
         state, or None when nothing is applied.
 
-        None means "no overlay": the flag is off, or no subscribed set has
-        resolved/enabled yet — graceful degradation, an unresolvable set
-        never hides the feed. Memoised on the applied-membership signature
-        (subscription order, disabled toggles, each set's created_at) so
-        FeedModel's per-row filter does not re-parse JSON state per row.
+        None means "no overlay": both flags are off, or no subscribed set and
+        no friend list has resolved/enabled yet — graceful degradation, an
+        unresolvable set never hides the feed. Memoised on the
+        applied-membership signature (subscription order, disabled toggles,
+        each set's created_at, each friend list's id) so FeedModel's per-row
+        filter does not re-parse JSON state per row.
+
+        Mute Carrier Bridge (proposal P3): friend kind-10000 lists
+        ('friend:<pubkey>' list_ids) join the same overlay list AFTER the
+        subscribed sets, so the house priority order (own list first) and the
+        total-cap guard (overlay_sets) apply unchanged.
         """
         from gnostr import nip51
         from gnostr import shield_settings as cs
 
-        if not cs.shield_get("community-shield"):
+        shield_on = cs.shield_get("community-shield")
+        bridge_on = cs.shield_get("friend-mute-bridge")
+        if not shield_on and not bridge_on:
             return None
-        coords = self.db.get_subscribed_mute_sets()
-        records = self.db.get_mute_sets()
-        disabled = self.db.get_disabled_mute_sets()
+        coords = self.db.get_subscribed_mute_sets() if shield_on else []
+        records = self.db.get_mute_sets() if shield_on else {}
+        disabled = self.db.get_disabled_mute_sets() if shield_on else []
+        friends = self.db.get_friend_mute_lists() if bridge_on else {}
         signature = (
             tuple(coords),
             tuple(sorted(disabled)),
             tuple(records.get(c, {}).get("created_at", 0) for c in coords),
+            tuple(
+                sorted(
+                    (lid, r.get("created_at", 0), r.get("id", ""))
+                    for lid, r in friends.items()
+                )
+            ),
         )
         if signature != self._shield_signature:
             ordered = [records[c] for c in coords if c in records]
+            if friends:
+                ordered += [friends[lid] for lid in sorted(friends)]
             active, _dropped, _total = nip51.overlay_sets(ordered, disabled)
             self._shield_signature = signature
             self._shield_state = (
@@ -1516,13 +1547,16 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_mute_sets_signal(self, _client=None, coord=None):
         """own 10026 landed / a subscribed set resolved / a local add-remove-
-        toggle happened. Recompute the applied membership and rebind the
-        current feed only when it actually changed (a set landing that is not
-        subscribed, or a content-only edit, does not churn the feed). Flag
-        off: return before any db read — the signal is inert."""
+        toggle happened / a friend 10000 landed (P3). Recompute the applied
+        membership and rebind the current feed only when it actually changed
+        (a set landing that is not subscribed, or a content-only edit, does
+        not churn the feed). Both flags off: return before any db read — the
+        signal is inert."""
         from gnostr import shield_settings as cs
 
-        if not cs.shield_get("community-shield"):
+        if not (
+            cs.shield_get("community-shield") or cs.shield_get("friend-mute-bridge")
+        ):
             return
         before = (
             tuple(r.get("coord") for r in self._shield_state[1])
@@ -1535,19 +1569,46 @@ class MainWindow(Adw.ApplicationWindow):
             self._schedule_shield_rebind()
 
     def _on_shield_flag_changed(self, key=None):
-        """community-shield switch flipped in Settings. ON: pull the own
-        10026 now (client-side, flag-gated inside) and rebind so already
-        loaded rows get filtered. OFF: drop the cached overlay and rebind to
-        the plain feed."""
+        """community-shield / friend-mute-bridge switch flipped in Settings.
+        ON: pull the own 10026 / friend lists now (client-side, flag-gated
+        inside) and rebind so already loaded rows get filtered. OFF: drop the
+        cached overlay and rebind to the plain feed."""
         from gnostr import shield_settings as cs
 
-        if key != "community-shield":
+        if key not in ("community-shield", "friend-mute-bridge"):
             return
         self._shield_state = None
         self._shield_signature = None
-        if cs.shield_get("community-shield"):
+        if cs.shield_get(key):
             GLib.idle_add(self.client.on_shield_setting_changed, key)
         self._schedule_shield_rebind()
+
+    def shield_hidden_reason(self, row):
+        """Hidden-reason attribution label for a feed row ('' when visible).
+
+        Mute Carrier Bridge (proposal P3): the pinned copy is \"hidden by
+        word '...' from @petname's mute list\" — friend matches name the
+        friend (profile display_name/name, hex prefix fallback), own matches
+        stay plain, subscribed sets name the set. Shares #77's ShieldMatch
+        provenance so the attribution can never drift from what actually
+        hid the row."""
+        from gnostr import nip51
+
+        state = self._shield_active_sets()
+        if state is None:
+            return ""
+        own, active = state
+        match = nip51.mute_set_match(own, active, nip51.event_from_feed_row(row))
+        if match is None:
+            return ""
+        petname = ""
+        if match.origin == "friend":
+            try:
+                prof = self.db.get_profile(match.set_author) or {}
+            except Exception:
+                prof = {}
+            petname = prof.get("display_name") or prof.get("name") or ""
+        return nip51.hidden_reason_label(match, petname)
 
     def _schedule_shield_rebind(self):
         """Coalesce rebinds: one 10026 plus N resolved sets fire N+1
