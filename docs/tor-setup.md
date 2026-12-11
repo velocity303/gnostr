@@ -6,6 +6,36 @@ itself — you run the standard open-source `tor` daemon, and gnostr talks to it
 With the proxy enabled, `.onion` relays work, and your IP is hidden from
 clearnet relays too.
 
+## How each kind of traffic reaches tor
+
+Four kinds of traffic leave gnostr, and each reaches the SOCKS5 proxy by its
+own route. All four are proxied when the toggle is on; none fall back to a
+direct connection behind your back.
+
+- **Relay WebSocket connections** (clearnet `wss://` and `.onion` `ws://`):
+  the relay client dials the SOCKS5 proxy itself (remote DNS — the hostname
+  goes to tor untouched, never to your local resolver). A toggle change
+  takes effect as relays reconnect; `.onion` relays are skipped while tor is
+  unreachable and picked up automatically when it answers again.
+- **HTTP lookups** (LNURL/zap resolution, NIP-11 server info, in-app
+  images): a shared urllib opener with the same SOCKS5 + remote-DNS
+  semantics. If the proxy is enabled but the SOCKS library is missing, these
+  requests **fail loudly** rather than silently going direct — a silent
+  fallback would leak your IP.
+- **Media streaming** (video/audio through GStreamer): a separate mechanism
+  — GStreamer builds its sockets in C, so it is routed through GLib's
+  environment-variable proxy resolver instead (details and leak test in
+  §6). Because the resolver is pinned once per process: ON at startup =
+  proxied, ON→OFF mid-session = instant, **OFF→ON mid-session = restart
+  gnostr**.
+- **YouTube** (yt-dlp local mux): yt-dlp is invoked with its own
+  `--proxy socks5h://…` pointing at the same SOCKS port; the muxed file
+  plays locally.
+
+What tor then does with those streams is tor's business: gnostr shares
+tor's circuits (no per-relay circuit isolation) and never resolves or
+dials an `.onion` address itself.
+
 ## 1. Install and start tor
 
 gnostr expects a tor SOCKS5 proxy on `127.0.0.1:9050` (the tor default).
