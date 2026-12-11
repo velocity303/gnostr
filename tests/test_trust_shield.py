@@ -226,7 +226,7 @@ def test_client_decide_short_circuits_when_inactive():
     with open(src) as f:
         text = f.read()
     i = text.index("def trust_shield_decide")
-    body = text[i : i + 900]
+    body = text[i : i + 1400]  # window covers the merged two-rung docstring
     assert "if self._trust_dead or not self._trust_active():" in body
     guard = body.index("if self._trust_dead or not self._trust_active():")
     first_if = body.index("if ")

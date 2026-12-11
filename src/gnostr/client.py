@@ -14,10 +14,13 @@ import gnostr
 
 from . import proxy_settings
 from .proxy_settings import proxy_get, url_allowed
+from . import appdata
 from . import groups
+from . import packs
 from . import longform as gnostr_longform
 from . import goals as gnostr_goals
 from . import trust_settings, trust_shield
+from . import textnorm
 from . import shield_settings
 from .util.connection_state import ConnectionState
 from .util.tor_state import (TorState, host_is_onion, onion_inert,
@@ -731,6 +734,10 @@ class NostrClient(GObject.Object):
         # and local add/remove/toggle all announce through this (carries the
         # coord, or own pubkey for list-level changes).
         "mute-sets-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # Mute Carrier Bridge (proposal P3): a followed friend's kind-10000
+        # list landed (carries the friend pubkey). State lives in
+        # db.get_friend_mute_lists() keyed by 'friend:<pubkey>'.
+        "friend-lists-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "status-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         # relay-connected: (url:str) — one relay reached CONNECTED (main
         # thread). NIPW-P3-HARDEN: pages that queued subs for a not-yet-up
@@ -764,6 +771,12 @@ class NostrClient(GObject.Object):
         # (author's Blossom server list) arrived; media_resolver caches it
         # for read-side recovery of dead content-addressed media (NIPW-P1).
         "blossom-servers-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # pack-event-received: (event_json:str, source_relay:str) — a
+        # VERIFIED kind-39089 interest pack (nipw-find-your-people-v1
+        # §5.2/§6.5). Discovery REQs (fetch_interest_packs / fetch_pack_*)
+        # deliver here; events failing the id-recompute + BIP-340 gate are
+        # dropped at the gate and never emitted.
+        "pack-event-received": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
         # dm-conversations-updated: (peer_pk:str) — the DM gateway persisted a
         # rumor (inbound or our outbound self-copy); inbox/thread views refresh.
         "dm-conversations-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
@@ -909,6 +922,10 @@ class NostrClient(GObject.Object):
         self._trust_flush_source = None  # 30 s coalescing timer
         self._trust_seq = 0
         self._trust_dead = False  # provider unreachable -> shield inert this session
+        # spam-rungs-v1 rung 2 state: rolling (digest, author) window of
+        # rendered feed events for the cross-account duplicate detector.
+        # In-memory like the rest of the session trust state.
+        self._trust_dup_window = trust_shield.DuplicateWindow()
         self._trust_zero_rounds = 0  # consecutive #d-empty EOSE answers (Q1)
         self._trust_fallback_used = False  # limit:500 fallback fires once
         self._trust_follows = None  # follows cache; contacts-updated invalidates
@@ -2421,11 +2438,42 @@ class NostrClient(GObject.Object):
         GLib.idle_add(self.emit, "mute-sets-updated", coord)
 
     def on_shield_setting_changed(self, key=None):
-        """community-shield GSettings change (MainWindow holds the watch ref).
-        Flag ON: run the startup pull now. Flag OFF: nothing — the feed is
-        byte-for-byte the pre-feature app."""
+        """community-shield / friend-mute-bridge GSettings change (MainWindow
+        holds the watch ref). Flag ON: run the startup pull now. Flag OFF:
+        nothing — the feed is byte-for-byte the pre-feature app."""
         if key == "community-shield" and self.my_pubkey and self._shield_on():
             GLib.idle_add(self.fetch_subscribed_mute_sets)
+        if key == "friend-mute-bridge" and self.my_pubkey and self._friend_bridge_on():
+            GLib.idle_add(self.fetch_friend_mute_lists, True)
+
+    # --- Mute Carrier Bridge (proposal P3: friend kind-10000 second carrier)
+    # Every entry point is flag-gated: friend-mute-bridge OFF (the gschema
+    # default) makes this section inert — zero REQs, zero emits, zero state.
+
+    def _friend_bridge_on(self):
+        return bool(shield_settings.shield_get("friend-mute-bridge"))
+
+    def fetch_friend_mute_lists(self, force=False):
+        """Bridge pull pass: one follow-only snapshot REQ per followed friend
+        (nip51.friend_bridge_reqs — the pinned {"kinds":[10000],
+        "authors":[<friend>],"limit":1} shape). Snapshot REQs auto-close at
+        EOSE; no live sub on friends' 10000 (relay economy: the follow set
+        is the only author set, refreshed on the existing set-refresh
+        cadence — first connect, flag flip, own contacts-updated).
+
+        Debounced at 60 s (login fires first-connect AND own
+        contacts-updated back to back); force=True bypasses for a flag flip."""
+        if not self.my_pubkey or not self._friend_bridge_on():
+            return
+        now = time.time()
+        if not force and now - getattr(self, "_friend_bridge_ts", 0) < 60:
+            return
+        self._friend_bridge_ts = now
+        follows = self.db.get_following_list(self.my_pubkey) or []
+        for req_seq, filt in enumerate(
+            gnostr.nip51.friend_bridge_reqs(follows, self_pubkey=self.my_pubkey)
+        ):
+            self.request_once(f"friend_list_{req_seq}", filt)
 
     def get_ref_id(self, tags):
         for t in tags:
@@ -2530,6 +2578,43 @@ class NostrClient(GObject.Object):
         if eid in self.seen_events:
             return
         self.seen_events.add(eid)
+
+        # Interest packs (nipw-find-your-people-v1 §5.2/§6.5): kind-39089
+        # People lists are pack data, not feed content — same posture as
+        # group metadata. The §7 gate (id recompute + BIP-340, house
+        # verifier) runs BEFORE anything renders: a poisoned pack never
+        # reaches a member list. Invalid events are dropped silently here;
+        # the page layer surfaces a legible failure when a fetch yields
+        # nothing valid. Kind literal + local import are deliberate: tier-1
+        # ast-extract harnesses compile this method without module imports
+        # (NIPW-P3-HARDEN inline-constant rule).
+        if kind == 39089:  # packs.PACK_KIND
+            from . import packs as _packs
+
+            if _packs.validate_pack_event(ev):
+                GLib.idle_add(
+                    self.emit, "pack-event-received", json.dumps(ev), relay_url or ""
+                )
+            return
+
+        # NIPW1207-P1 (nipw-shield-sync-v1): own kind-30078 app-data events
+        # feed the shield-sync coordinator (main.py installs it at login and
+        # clears it at logout). getattr guard (house rule): ast-bound fakes
+        # lack the hook. idle_add because relay callbacks arrive on the
+        # socket thread and apply() touches GSettings + UI reactions; the
+        # wrapper returns False so the idle source is removed.
+        if kind == 30078:
+            _ss = getattr(self, "_shield_sync", None)
+            if _ss is not None:
+
+                def _ingest_appdata(_ev=ev, _ss=_ss):
+                    try:
+                        _ss.ingest(_ev)
+                    except Exception as e:
+                        print(f"❌ appdata ingest failed: {e}")
+                    return False
+
+                GLib.idle_add(_ingest_appdata)
 
         # NIP-29 routing (spec nipw-communities-v1 §3): group traffic is
         # h-tagged or in the 39000-39005 range and belongs to the GROUP page
@@ -2674,6 +2759,21 @@ class NostrClient(GObject.Object):
                     self.db.set_mute_state(state)
                     self.db.set_last_list_ts(ev["created_at"])
                     GLib.idle_add(self.emit, "mute-list-updated", self.my_pubkey)
+
+        elif kind == 10000 and self._friend_bridge_on():
+            # Mute Carrier Bridge (proposal P3): a FOLLOWED friend's kind-10000
+            # as a second carrier (arrives on the per-friend snapshot REQs).
+            # The follow set is the ingest gate — a stranger's 10000 landing
+            # opportunistically is never ingested. PUBLIC tags only: a friend's
+            # private entries are NIP-44-encrypted to the friend, unreadable
+            # by design. Replaceable upsert (newest created_at wins) lives in
+            # db.set_friend_mute_list.
+            follows = self.db.get_following_list(self.my_pubkey or "") or []
+            if pubkey in follows:
+                rec = gnostr.nip51.parse_friend_mute_list(ev)
+                if rec is not None:
+                    self.db.set_friend_mute_list(rec)
+                    GLib.idle_add(self.emit, "friend-lists-updated", pubkey)
 
         elif (
             kind == gnostr.nip51.KIND_SUBSCRIBED_MUTE_LISTS
@@ -3445,7 +3545,7 @@ class NostrClient(GObject.Object):
         composer, no checkpoint replay (kind-1234 stays out of scope).
         Wraps that fail NIP-44 decryption still yield a row
         (wrap_id/target_kind/d known, nevent_id None)."""
-        my_pub = (self.my_keys or {}).get("pubkey") or ""
+        my_pub = getattr(self, "my_pubkey", "") or ""
         if not my_pub:
             GLib.idle_add(callback, [], {"settled_by": "no-key"})
             return
@@ -3567,7 +3667,7 @@ class NostrClient(GObject.Object):
             reverse=True,
         )
         if st["kind"] == "drafts":
-            priv = (self.my_keys or {}).get("privatekey") or ""
+            priv = getattr(self, "my_privkey", "") or ""
             rows = []
             for ev in events:
                 row = gnostr_longform.parse_draft_event(
@@ -3886,6 +3986,162 @@ class NostrClient(GObject.Object):
         if self.my_pubkey:
             self.fetch_contacts_for(self.my_pubkey)
 
+    # --- Interest packs (nipw-find-your-people-v1) ---------------------------
+
+    def share_card_relays(self):
+        """§5.6: the share card lists the user's NIP-65 READ relays (enabled,
+        role 'read'), max 4; when no read role is configured the default
+        connection pool backs the line. Order preserved."""
+        out = []
+        for e in getattr(self, "relay_entries", None) or []:
+            url = e.get("url", "")
+            if (
+                e.get("enabled", True)
+                and "read" in e.get("roles", [])
+                and url.startswith("wss://")
+            ):
+                if url not in out:
+                    out.append(url)
+            if len(out) >= packs.SHARE_RELAY_MAX:
+                break
+        if not out:
+            out = [
+                u for u in getattr(self, "relay_urls", []) if u.startswith("wss://")
+            ][: packs.SHARE_RELAY_MAX]
+        return out
+
+    def fetch_interest_packs(self, limit=50):
+        """§5.2 discovery REQ: kind-39089 People lists across active relays,
+        one-shot (request_once auto-closes on EOSE). Results arrive on
+        pack-event-received after the §7 gate."""
+        sub_id = f"packs_{int(time.time() * 1000)}"
+        for r in self.active_relays.values():
+            r.request_once(sub_id, {"kinds": [packs.PACK_KIND], "limit": limit})
+
+    def fetch_pack_by_id(self, event_id):
+        """Resolve a pack coordinate's id component (§6.2 naddr row / paste)."""
+        sub_id = f"packid_{event_id[:12]}"
+        for r in self.active_relays.values():
+            r.request_once(sub_id, {"ids": [event_id], "limit": 1})
+
+    def fetch_pack_by_author_d(self, author, d_tag):
+        sub_id = f"packd_{author[:12]}"
+        for r in self.active_relays.values():
+            r.request_once(
+                sub_id,
+                {
+                    "kinds": [packs.PACK_KIND],
+                    "authors": [author],
+                    "#d": [d_tag],
+                    "limit": 1,
+                },
+            )
+
+    def get_applied_packs(self):
+        """Local applied-packs registry (§5.3 step 4). Keyed by
+        '<author>:<d>' coord; members are snapshotted at apply time so the
+        §5.4 recompute never needs the pack event again."""
+        return packs.registry_load(self._pack_registry_path())
+
+    def _pack_registry_path(self):
+        return os.path.join(GLib.get_user_data_dir(), "gnostr-applied-packs.json")
+
+    def _save_applied_packs(self, registry):
+        packs.registry_save(self._pack_registry_path(), registry)
+        self._mirror_pack_registry(registry)
+
+    def _mirror_pack_registry(self, registry):
+        """§5.3 step 4: mirror the registry through the shipped 30078
+        self-encrypted app-data channel (NIP-44 self-ECDH). Local-key
+        sessions only — a remote signer never hands its key to the mirror,
+        so the local registry stays the source of truth there."""
+        if not (self.my_pubkey and getattr(self, "my_privkey", None)):
+            return
+        try:
+            store = getattr(self, "_pack_appdata", None)
+            if store is None:
+                store = appdata.AppDataStore(
+                    self, self.my_pubkey, self.my_privkey, db=self.db
+                )
+                self._pack_appdata = store
+            store.put_namespace("applied_packs", {"packs": registry})
+        except Exception as e:
+            print(f"⚠️ pack registry mirror skipped: {e}")
+
+    def apply_interest_pack(self, pack_event, source_relay=""):
+        """§5.3: merge the pack's p+k tags into the USER's own kind-3 via the
+        existing contacts publish path (whole-event republish; sharding is
+        the publish_contacts/nip51 layer's job), then persist + mirror the
+        registry. Idempotent: re-applying publishes nothing new and the
+        registry insert is a no-op. Returns the number of NEW follows
+        (-1 = cannot sign)."""
+        if not self.my_pubkey or not self._can_sign():
+            return -1
+        members = packs.pack_members(pack_event)
+        following = self.db.get_following_list(self.my_pubkey)
+        merged = packs.apply_pack(
+            [["p", pk] for pk in following], members, relay_hint=source_relay or ""
+        )
+        new_following = [t[1] for t in merged if len(t) >= 2 and t[0] == "p"]
+        added = len(set(new_following) - set(following))
+        if added:
+            self._publish_contact_list(new_following, label="Interest pack apply")
+        coord = packs.pack_coord(pack_event)
+        if coord:
+            reg = packs.registry_apply(
+                self.get_applied_packs(), pack_event, time.time(), source_relay
+            )
+            self._save_applied_packs(reg)
+        return added
+
+    def remove_interest_pack(self, coord):
+        """§5.4 one-tap whole-pack removal: follows = manual ∪ ⋃(applied \\
+        {P}) — a member followed manually or by a still-applied pack
+        SURVIVES (recompute_follows is the normative algorithm)."""
+        if not self.my_pubkey or not self._can_sign():
+            return False
+        reg = self.get_applied_packs()
+        if coord not in reg:
+            return False
+        following = self.db.get_following_list(self.my_pubkey)
+        new_following = packs.recompute_follows(following, reg, remove_coord=coord)
+        self._publish_contact_list(new_following, label="Interest pack remove")
+        self._save_applied_packs(packs.registry_remove(reg, coord))
+        return True
+
+    def add_friend(self, target_pubkey):
+        """§5.7 friend-add confirm: merge into the user's own kind-3 via the
+        contacts publish path (same post-#66 pattern as follow_user; kept
+        separate so the pack/friend flows stay traceable). Returns
+        'added' | 'already' | 'failed'."""
+        if not self.my_pubkey or not self._can_sign():
+            return "failed"
+        if target_pubkey == self.my_pubkey:
+            return "already"
+        following = self.db.get_following_list(self.my_pubkey)
+        if target_pubkey in following:
+            return "already"
+        self._publish_contact_list(following + [target_pubkey], label="Friend add")
+        return "added"
+
+    def unfriend(self, target_pubkey):
+        """§5.7 unfriend: unfollow PLUS registry hygiene — a member removed
+        by hand is also stripped from every applied pack's member list so a
+        later whole-pack removal stays consistent with the user's intent."""
+        self.unfollow_user(target_pubkey)
+        reg = self.get_applied_packs()
+        changed = False
+        new_reg = {}
+        for coord, entry in reg.items():
+            if target_pubkey in entry.get("members", []):
+                entry = dict(entry)
+                entry["members"] = [m for m in entry["members"] if m != target_pubkey]
+                changed = True
+            new_reg[coord] = entry
+        if changed:
+            self._save_applied_packs(new_reg)
+
+
     def fetch_contacts_for(self, pubkey):
         """Fetch any user's newest kind-3 contact list (kind-3 is
         replaceable — one event is the whole list)."""
@@ -3995,12 +4251,19 @@ class NostrClient(GObject.Object):
             if provider:
                 self.db.purge_other_trust_ranks(provider)
 
-    def trust_shield_decide(self, author_pk):
+    def trust_shield_decide(self, author_pk, event=None):
         """Feed-pipeline hook (spec §3.1/§3.3): 'normal' | 'collapse'.
         Always 'normal' while the flag is off, unset, or the provider relay
         proved unreachable this session (§1.4). Side effect: a rendered
         author with no fresh rank row joins the pending fetch set (§2 —
-        lazy, rendered authors only, never a bulk pull)."""
+        lazy, rendered authors only, never a bulk pull). `event` (the row
+        being rendered) arms two rungs: the nipw-bot-guard-v1 reply-timing
+        rung (a fast unfollowed reply to a resolvable parent collapses even
+        with no rank) and the spam-rungs-v1 duplicate rung (identical
+        normalized content from >=3 distinct non-followed authors inside
+        the rolling window collapses; DUPLICATE rung, COLLAPSE posture).
+        Without an event (and, for bot-guard, with its flag off) the ladder
+        is byte-for-byte the pre-rung behavior."""
         if self._trust_dead or not self._trust_active():
             return trust_shield.NORMAL
         if author_pk == self.my_pubkey:
@@ -4010,6 +4273,39 @@ class NostrClient(GObject.Object):
             return trust_shield.NORMAL  # E2
         if author_pk in self._trust_revealed:
             return trust_shield.NORMAL  # 'Show post' (session)
+        if event is not None:
+            # spam-rungs-v1 rung 2 (after E1/E2/reveal, before the rank
+            # rungs — a known-good rank does not excuse a blast). Observe
+            # BEFORE the check so the third distinct author's own copy also
+            # collapses; follows never count (E2 returned above).
+            try:
+                content = event.get("content") or ""
+            except AttributeError:
+                content = ""
+            if textnorm.normalize_text(content):
+                # empty/whitespace-only content (kind-6 reposts carry "")
+                # would share one digest across unrelated events — arming
+                # the rung on it is a false-positive class, skip entirely.
+                digest = textnorm.content_digest(content)
+                self._trust_dup_window.observe(digest, author_pk)
+                unfollowed = len(
+                    self._trust_dup_window.distinct_authors(digest) - follows
+                )
+                if trust_shield.duplicate_candidate(unfollowed):
+                    return trust_shield.COLLAPSE  # DUPLICATE rung
+        # nipw-bot-guard-v1 (after E2, before the rank rungs): a fast
+        # unfollowed reply to a resolvable parent collapses even with no
+        # rank. Flag off => zero parent DB lookups, pre-rung ladder.
+        bot_guarded = False
+        if event is not None and trust_settings.trust_get(
+            "trust-shield-bot-guard"
+        ):
+            bot_guarded = trust_shield.bot_candidate(
+                event,
+                self._trust_parent_created_at(event),
+                trust_settings.trust_get("trust-shield-bot-window"),
+                author_pk in follows,
+            )
         provider = trust_settings.trust_get("trust-shield-provider")
         rank = None
         row = self.db.get_trust_rank(provider, author_pk)
@@ -4027,7 +4323,30 @@ class NostrClient(GObject.Object):
             trust_settings.trust_get("trust-shield-threshold"),
             follows,
             self.my_pubkey,
-        ).decide(author_pk, rank)
+        ).decide(author_pk, rank, bot_guarded)
+
+    def _trust_parent_created_at(self, event):
+        """nipw-bot-guard-v1: resolve a reply's parent timestamp through
+        the e-tag chain (last e-tag = direct parent, house NIP-10
+        convention) -> database.get_event_by_id. Unresolvable -> None, and
+        the reply is NOT gated (cost-safe default, v2 vector case 5).
+        Kinds 4/44 and non-replies resolve to None (never gated)."""
+        try:
+            if event.get("kind") != 1:
+                return None
+        except AttributeError:
+            return None
+        parent_id = trust_shield.parent_event_id(event)
+        if not parent_id:
+            return None
+        try:
+            parent = self.db.get_event_by_id(parent_id)
+        except Exception:
+            return None
+        if not isinstance(parent, dict):
+            return None
+        created_at = parent.get("created_at")
+        return created_at if isinstance(created_at, int) else None
 
     def trust_shield_reveal(self, author_pk):
         """'Show post': reveal this author for the session (not persisted —

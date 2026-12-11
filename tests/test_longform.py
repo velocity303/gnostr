@@ -683,7 +683,13 @@ class FakeLongformClient:
         self._longform_section_subs = set()
         self._longform_article_relays = {}  # C3 attribution store
         self._longform_draft_relays = {}    # C4 attribution store (wrap -> urls)
-        self.my_keys = {"pubkey": A_PUB, "privatekey": "11" * 32}
+        # REAL client attribute names (my_pubkey/my_privkey, set in
+        # NostrClient.set_keys) — the old my_keys dict here masked the
+        # device crash t_d5cb66c1: fetch_drafts read self.my_keys which
+        # the real client never defines. Same Optional contract as the
+        # real __init__ (None until set_keys).
+        self.my_pubkey: "str | None" = A_PUB
+        self.my_privkey: "str | None" = "11" * 32
         self.closed = []
 
     # Real NostrClient methods, ast-extracted and attached as CLASS
@@ -696,6 +702,7 @@ class FakeLongformClient:
     close_article_section = _bound("close_article_section")
     fetch_article_comments = _bound("fetch_article_comments")
     fetch_drafts = _bound("fetch_drafts")
+    set_keys = _bound("set_keys")
     _longform_note = _bound("_longform_note")
     _longform_eose = _bound("_longform_eose")
     _settle_longform_fetch = _bound("_settle_longform_fetch")
@@ -874,7 +881,8 @@ class TestClientDraftFetch:
 
     def test_no_keys_settles_immediately(self):
         c = FakeLongformClient()
-        c.my_keys = {}
+        c.my_pubkey = None  # logout state: set_keys(None, None)
+        c.my_privkey = None
         calls = []
         c.fetch_drafts(lambda rows, meta: calls.append((rows, meta)))
         assert calls == [([], {"settled_by": "no-key"})]
@@ -884,7 +892,8 @@ class TestClientDraftFetch:
         c = FakeLongformClient()
         priv = "11" * 32
         pub = nostr_utils.get_public_key(priv)
-        c.my_keys = {"pubkey": pub, "privatekey": priv}
+        c.my_pubkey = pub
+        c.my_privkey = priv
         draft = {"pubkey": pub, "kind": 23, "created_at": 1750000500,
                  "content": "body", "tags": [["d", "inner"]]}
         draft["id"] = _canonical_id(draft)
@@ -898,6 +907,44 @@ class TestClientDraftFetch:
         c.eose_all("longform_drafts")
         rows, _meta = calls[0]
         assert rows[0].nevent_id == draft["id"] and rows[0].d == "inner"
+
+    def test_fetch_drafts_on_set_keys_client(self):
+        """Regression (t_d5cb66c1): the real NostrClient carries ONLY
+        my_pubkey/my_privkey (installed by set_keys) and NEVER a my_keys
+        dict — the shipped fetch_drafts read self.my_keys, so tapping
+        Articles -> Drafts crashed with AttributeError on device (main
+        1dace37..c302634) while the suite stayed green because the old
+        fake carried my_keys. This fake mirrors the REAL attribute
+        surface (no my_keys anywhere) and is configured through the real
+        ast-bound set_keys, exactly like main.py's login path."""
+        c = FakeLongformClient()
+        assert not hasattr(c, "my_keys")  # the real client never has it
+        c.my_pubkey = None  # logged-out start, like NostrClient.__init__
+        c.my_privkey = None
+        c.set_keys(A_PUB, "11" * 32)  # real set_keys, not a dict poke
+        calls = []
+        c.fetch_drafts(lambda rows, meta: calls.append((rows, meta)))
+        reqs = c.all_reqs()
+        assert reqs and reqs[0][1]["authors"] == [A_PUB]
+        draft = {
+            "id": "d9" + "0" * 62,
+            "pubkey": A_PUB,
+            "kind": 31234,
+            "created_at": 100,
+            "tags": [["k", "23"], ["d", "mine"]],
+            "content": "x",
+        }
+        c._longform_note(draft)
+        c.eose_all("longform_drafts")
+        rows, _meta = calls[0]
+        assert [r.d for r in rows] == ["mine"]
+
+    def test_client_source_never_reads_my_keys(self):
+        """Source-level guard: my_keys was a phantom attribute that only
+        ever existed on the test fake — keep it out of client.py for good
+        (same static-scan class as test_adw_actionrow_api)."""
+        src = open(_CLIENT_PATH, encoding="utf-8").read()
+        assert "my_keys" not in src
 
 
 # ---------------------------------------------------------------------------

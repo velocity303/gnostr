@@ -1,11 +1,24 @@
 #!/usr/bin/env python3
 """User-visible string inventory + glossary lineage for the NIPW-UA vocabulary pass.
 
+Anchoring contract (decision t_a345c1bf, Option A — self-anchoring tool):
+  - The committed docs/vocab-baseline.json is the source of truth for its own
+    anchors. Default mode re-scans the RECORDED anchors and reproduces the
+    file byte-identically from any checkout, so future main merges never move
+    an anchor implicitly (no CI treadmill).
+  - Per-section anchors: top-level `baseline_commit` covers counts/inventory/
+    raw_occurrences_all_files/headline_crosscheck; `lineage_baseline_commit`
+    covers glossary_lineage (pinned at the pre-pass tree so the lineage proof
+    stays live); friendly_token_scan is anchor-independent (working tree).
+  - An anchor moves ONLY via an explicit `--re-anchor [inventory|lineage|both]
+    [--at <sha>]` run; the commit diff of the regenerated file IS the recorded
+    re-anchor. merge-base(HEAD, origin/main) is used only to bootstrap when no
+    committed file exists. An unresolvable recorded anchor fails loudly —
+    baseline semantics are never silently rewritten.
+
 Methodology (documented in docs/glossary.md):
-  - Baseline = the fixed pre-pass commit: the `baseline_commit` recorded in
-    the committed docs/vocab-baseline.json (falling back to
-    `git merge-base HEAD origin/main` on first generation), extracted with
-    `git archive` — so the counts describe the app BEFORE the pass.
+  - Baseline = the recorded anchor commit, extracted with `git archive` — so
+    the counts describe the app at the anchor (pre-pass at the original pin).
   - Files: src/gnostr/**/*.py + **/*.ui  (UI layer only; wire modules are
     excluded from the rename scope but listed for reference).
   - A "user-visible string" is a Python string literal (or f-string constant
@@ -23,15 +36,17 @@ Methodology (documented in docs/glossary.md):
     counting rule reproduces them (see docs/glossary.md).
 
 Run:  python3 tools/vocab_inventory.py [repo-root] [out.json]
-      (defaults: repo root = '.', out = docs/vocab-baseline.json)
+          [--re-anchor inventory|lineage|both] [--at <sha>]
+      (defaults: repo root = '.', out = docs/vocab-baseline.json;
+       no flags = reproduce the committed file from its recorded anchors)
 """
 
+import argparse
 import ast
 import json
 import os
 import re
 import subprocess
-import sys
 import tempfile
 
 TERMS = [
@@ -188,33 +203,87 @@ def grep_variants(root):
     }
 
 
-def baseline_commit(cwd):
-    # Lineage anchor: the baseline is defined against the fixed pre-pass
-    # commit. merge-base(HEAD, origin/main) was correct while the pass lived
-    # on a branch, but drifts once the pass merges (main == pass head), so
-    # pin the anchor from the committed baseline when one exists.
-    anchor = os.path.join(cwd, "docs", "vocab-baseline.json")
-    try:
-        with open(anchor, encoding="utf-8") as fh:
-            sha = json.load(fh).get("baseline_commit")
-        if sha:
-            return sha
-    except (OSError, ValueError):
-        pass
+def _git(cwd, *args):
+    return subprocess.run(["git"] + list(args), cwd=cwd, capture_output=True, text=True)
+
+
+def rev_parse(cwd, ref):
+    """Resolve ref to a commit sha, or None when unresolvable."""
+    proc = _git(cwd, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def merge_base(cwd):
+    """Bootstrap anchor derivation: merge-base(HEAD, main). Only used when no
+    committed baseline file exists, or by an explicit --re-anchor run."""
     for ref in ("origin/main", "main"):
-        try:
-            return subprocess.run(
-                ["git", "merge-base", "HEAD", ref],
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                check=True,
-            ).stdout.strip()
-        except subprocess.CalledProcessError:
-            continue
-    return subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=cwd, capture_output=True, text=True
-    ).stdout.strip()
+        proc = _git(cwd, "merge-base", "HEAD", ref)
+        if proc.returncode == 0:
+            return proc.stdout.strip()
+    return _git(cwd, "rev-parse", "HEAD").stdout.strip()
+
+
+def load_recorded(root):
+    """The committed docs/vocab-baseline.json (its own anchors), or None when
+    no committed file exists yet (bootstrap)."""
+    path = os.path.join(root, "docs", "vocab-baseline.json")
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(f"FATAL: {path} exists but cannot be parsed: {exc}")
+
+
+def _recorded_anchor(cwd, recorded, field):
+    anchor = recorded.get(field)
+    if not anchor:
+        raise SystemExit(
+            f"FATAL: {field!r} is not recorded in docs/vocab-baseline.json, "
+            f"and default mode never derives anchors from live repo state. "
+            f"Record it explicitly: --re-anchor ... [--at <sha>]."
+        )
+    sha = rev_parse(cwd, anchor)
+    if sha is None:
+        raise SystemExit(
+            f"FATAL: recorded {field} {anchor!r} does not resolve to a commit "
+            f"(history rewrite or shallow clone?). Refusing to silently "
+            f"re-derive it — re-anchor explicitly: --re-anchor ... [--at <sha>]."
+        )
+    return sha
+
+
+def _explicit_anchor(cwd, at):
+    if at:
+        sha = rev_parse(cwd, at)
+        if sha is None:
+            raise SystemExit(f"FATAL: --at {at!r} does not resolve to a commit")
+        return sha
+    return merge_base(cwd)
+
+
+def baseline_commit(cwd, recorded=None, explicit=False, at=None):
+    """Inventory anchor (top-level `baseline_commit`). Self-anchoring
+    contract: prefer the resolvable anchor recorded in the committed
+    docs/vocab-baseline.json; merge-base only bootstraps when no committed
+    file exists, or serves an explicit --re-anchor run."""
+    if explicit:
+        return _explicit_anchor(cwd, at)
+    if recorded is None:
+        return merge_base(cwd)
+    return _recorded_anchor(cwd, recorded, "baseline_commit")
+
+
+def lineage_anchor(cwd, recorded=None, explicit=False, at=None):
+    """Lineage anchor (`lineage_baseline_commit`). Same resolution order as
+    baseline_commit(); pinned at the pre-pass tree so the lineage proof
+    ("technical mode == pre-change copy") stays live forever."""
+    if explicit:
+        return _explicit_anchor(cwd, at)
+    if recorded is None:
+        return merge_base(cwd)
+    return _recorded_anchor(cwd, recorded, "lineage_baseline_commit")
 
 
 def extract_commit(cwd, sha):
@@ -341,10 +410,13 @@ def friendly_token_scan(glossary):
     }
 
 
-def main(root, out_path):
+def main(root, out_path, re_anchor=(), at=None):
     root = root.rstrip("/") or "."
-    sha = baseline_commit(root)
+    recorded = load_recorded(root)
+    sha = baseline_commit(root, recorded, explicit=("inventory" in re_anchor), at=at)
+    lsha = lineage_anchor(root, recorded, explicit=("lineage" in re_anchor), at=at)
     base_root = extract_commit(root, sha)
+    lineage_root = base_root if lsha == sha else extract_commit(root, lsha)
     try:
         inventory, counts, raw_occ, total = inventory_of(base_root)
         variants = grep_variants(base_root)
@@ -352,17 +424,24 @@ def main(root, out_path):
         ui_count = sum(1 for p in files if is_ui_file(p[len(base_root) + 1 :]))
         all_count = len(files)
         glossary = load_glossary(root)
-        lineage = glossary_lineage(base_root, glossary)
+        lineage = glossary_lineage(lineage_root, glossary)
     finally:
         subprocess.run(["rm", "-rf", base_root], check=False)
+        if lineage_root != base_root:
+            subprocess.run(["rm", "-rf", lineage_root], check=False)
 
     data = {
         "baseline_commit": sha,
+        "lineage_baseline_commit": lsha,
         "methodology": (
-            "user-visible string literals in the BASELINE (pre-pass) UI-layer "
-            "files, extracted by AST from `git archive <baseline_commit>` "
-            "(docstrings/icon-names/css-classes/signal-names excluded); counts "
-            "= case-insensitive term occurrences inside those literals"
+            "user-visible string literals in the BASELINE UI-layer files "
+            "(the tree at baseline_commit), extracted by AST from `git archive "
+            "<baseline_commit>` (docstrings/icon-names/css-classes/signal-names "
+            "excluded); counts = case-insensitive term occurrences inside those "
+            "literals. Anchors are recorded in this file (baseline_commit, "
+            "lineage_baseline_commit) and move only via an explicit --re-anchor "
+            "run; default mode re-scans the recorded anchors and reproduces "
+            "this file byte-identically from any checkout"
         ),
         "ui_files_scanned": ui_count,
         "all_files_scanned": all_count,
@@ -395,12 +474,16 @@ def main(root, out_path):
         "lineage_methodology": (
             "For every non-doc glossary key: the technical string was matched "
             "(byte-exact, or with f-string placeholder gaps anchored as `@@`) "
-            "against a literal in the baseline tree. That proves technical "
-            "mode reproduces the exact pre-pass copy."
+            "against a literal in the tree at lineage_baseline_commit (the "
+            "pre-pass anchor, pinned so this proof stays live). That proves "
+            "technical mode reproduces the exact pre-pass copy."
         ),
     }
     json.dump(data, open(out_path, "w"), indent=1)
-    print(f"baseline_commit={sha} literals_with_terms={total}")
+    print(
+        f"baseline_commit={sha} lineage_baseline_commit={lsha} "
+        f"literals_with_terms={total}"
+    )
     print("visible-literal counts:", json.dumps(counts))
     print("headline claim:", json.dumps(HEADLINE_CLAIM))
     print(
@@ -415,6 +498,39 @@ def main(root, out_path):
 
 
 if __name__ == "__main__":
-    root = sys.argv[1] if len(sys.argv) > 1 else "."
-    out = sys.argv[2] if len(sys.argv) > 2 else "docs/vocab-baseline.json"
-    main(root, out)
+    ap = argparse.ArgumentParser(
+        description="Generate docs/vocab-baseline.json (self-anchoring: "
+        "default mode reproduces the committed file from its recorded "
+        "anchors; see the module docstring for the anchoring contract)."
+    )
+    ap.add_argument("root", nargs="?", default=".", help="repo root (default: .)")
+    ap.add_argument(
+        "out",
+        nargs="?",
+        default="docs/vocab-baseline.json",
+        help="output file (default: docs/vocab-baseline.json)",
+    )
+    ap.add_argument(
+        "--re-anchor",
+        choices=("inventory", "lineage", "both"),
+        default=None,
+        help="explicitly move the named anchor(s) — to --at, else to "
+        "merge-base(HEAD, origin/main) — and record them in the output. The "
+        "commit diff of the regenerated file IS the recorded re-anchor. "
+        "Default mode never moves an anchor.",
+    )
+    ap.add_argument(
+        "--at",
+        default=None,
+        metavar="SHA",
+        help="anchor commit for --re-anchor (default: merge-base derivation)",
+    )
+    args = ap.parse_args()
+    if args.at and not args.re_anchor:
+        ap.error("--at requires --re-anchor")
+    main(
+        args.root,
+        args.out,
+        re_anchor=(args.re_anchor,) if args.re_anchor else (),
+        at=args.at,
+    )

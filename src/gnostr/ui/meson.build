@@ -20,6 +20,7 @@ install_data(
     'derive_key.py',
     'compose_box.py',
     'failure_card.py',
+    'find_people.py',
   ],
   install_dir: pkgdatadir / pkg_name / 'ui'
 )

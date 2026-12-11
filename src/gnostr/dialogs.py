@@ -71,6 +71,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self._build_tor_group(self.network_page)
         self._build_trust_group(self.network_page)
         self._build_shield_group(self.network_page)
+        self._build_friend_bridge_group(self.network_page)
         self._build_advanced_group(self.network_page)
         self.refresh()
         self.client.connect("relay-list-updated", self.refresh)
@@ -815,6 +816,29 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         save.add_suffix(btn)
         g.add(save)
 
+    def _shield_sync_publish(self):
+        """NIPW1207-P1: schedule a debounced shield-settings sync publish
+        after a settings-window write (house pattern: the settings window
+        owns writes). getattr: logged-out or fake clients lack the
+        coordinator — the write still lands, sync is simply off."""
+        ss = getattr(self.client, "_shield_sync", None)
+        pub = getattr(ss, "publish", None)
+        if callable(pub):
+            try:
+                pub()
+            except Exception as e:
+                print(f"⚠️ shield sync publish failed: {e}")
+
+    def _trust_write(self, key, value):
+        """Single write path for trust-shield GSettings (NIPW1207-P1):
+        persist, then schedule the cross-device sync publish."""
+        from . import trust_settings as ts
+
+        ok = ts.trust_set(key, value)
+        if ok:
+            self._shield_sync_publish()
+        return ok
+
     def _build_trust_group(self, page):
         """trust-shield-v1 §7: experimental Trust Shield controls. The switch
         and provider entry write GSettings on change/save (same idiom as the
@@ -839,9 +863,47 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         # args or trust_set never runs (FLX1 device-test regression).
         self.trust_enabled_row.connect(
             "notify::active",
-            lambda r, _ps: ts.trust_set("trust-shield", r.get_active()),
+            lambda r, _ps: self._trust_write("trust-shield", r.get_active()),
         )
         g.add(self.trust_enabled_row)
+
+        # nipw-bot-guard-v1: reply-timing rung rows. The flag DEFAULTS ON
+        # (James 2026-12-08 override); the rung only bites while Trust
+        # Shield itself is on, so these rows are inert until the master
+        # toggle is set. notify:: handlers take (row, GParamSpec) — the
+        # FLX1 lesson: a one-arg handler silently never runs.
+        self.trust_bot_row = Adw.SwitchRow(
+            title="Bot guard",
+            subtitle="Collapse replies from unfollowed authors that land within the bot window of their parent",
+        )
+        self.trust_bot_row.set_active(bool(ts.trust_get("trust-shield-bot-guard")))
+        self.trust_bot_row.connect(
+            "notify::active",
+            lambda r, _ps: ts.trust_set("trust-shield-bot-guard", r.get_active()),
+        )
+        g.add(self.trust_bot_row)
+
+        self.trust_bot_spin = Gtk.SpinButton()
+        self.trust_bot_spin.set_adjustment(
+            Gtk.Adjustment(
+                value=float(ts.trust_get("trust-shield-bot-window")),
+                lower=0,
+                upper=60,
+                step_increment=1,
+                page_increment=5,
+            )
+        )
+        self.trust_bot_spin.set_numeric(True)
+        bot_window_row = Adw.ActionRow(
+            title="Bot window (s)",
+            subtitle="How close to its parent a reply must land to count as a bot reply (0–60 s)",
+        )
+        bot_window_row.add_suffix(self.trust_bot_spin)
+        self.trust_bot_spin.connect(
+            "notify::value",
+            lambda w, _ps: ts.trust_set("trust-shield-bot-window", int(w.get_value())),
+        )
+        g.add(bot_window_row)
 
         self.trust_provider_row = Adw.EntryRow(title="Reputation provider")
         self.trust_provider_row.set_text(ts.trust_get("trust-shield-provider"))
@@ -890,7 +952,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
                 self.trust_provider_row.add_css_class("error")
                 return
             self.trust_provider_row.remove_css_class("error")
-            ts.trust_set("trust-shield-provider", val)
+            self._trust_write("trust-shield-provider", val)
 
         btn.connect("clicked", _save)
         save.add_suffix(btn)
@@ -935,7 +997,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(self.shield_add_row)
         add = Adw.ActionRow(
             title="Paste the set coordinate",
-            subtitle=vocab.text("shield_coord_subtitle"),
+            subtitle=vocab.subtitle_markup("shield_coord_subtitle"),
         )
         btn_add = Gtk.Button(label="Add")
 
@@ -1032,6 +1094,90 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
                 "set(s) not applied"
             )
 
+    def _build_friend_bridge_group(self, page):
+        """Mute Carrier Bridge (proposal P3): the public kind-10000 mute
+        lists of friends the user follows, as a second carrier. UI copy is
+        'friend lists' — set terminology is forbidden here: kind-10000
+        sharing lives outside the NIP-51 subscribed-set machinery and must
+        not be taught as a spec pattern. The switch writes GSettings (same
+        idiom as the shield group); the rows read client.db state."""
+        from . import shield_settings as cs
+
+        g = Adw.PreferencesGroup(
+            title="Friend lists (experimental)",
+            description=(
+                "The mute lists of friends you follow also hide matching "
+                "posts in your feeds — an overlay on your own mute list. "
+                "Your own list always wins. Off by default."
+            ),
+        )
+        page.add(g)
+        self.friend_bridge_group = g
+
+        self.friend_bridge_enabled_row = Adw.SwitchRow(
+            title="Enable friend lists",
+            subtitle="Friends' mute lists hide matching posts",
+        )
+        self.friend_bridge_enabled_row.set_active(
+            cs.shield_get("friend-mute-bridge")
+        )
+        self.friend_bridge_enabled_row.connect(
+            "notify::active",
+            lambda r, _ps: cs.shield_set("friend-mute-bridge", r.get_active()),
+        )
+        g.add(self.friend_bridge_enabled_row)
+
+        self._rebuild_friend_bridge_rows()
+
+    def _rebuild_friend_bridge_rows(self):
+        """One provenance row per resolved friend list (petname + rule
+        count) plus the 'N of M applied' status line the cap report depends
+        on. No per-list toggle: the bridge has exactly one switch."""
+        from gnostr import nip51
+        from gnostr.nostr_utils import hex_to_npub
+
+        g = self.friend_bridge_group
+        for row in getattr(self, "_friend_bridge_rows", []):
+            try:
+                g.remove(row)
+            except Exception:
+                pass
+        self._friend_bridge_rows = []
+
+        lists = self.client.db.get_friend_mute_lists()
+        ordered = [lists[lid] for lid in sorted(lists)]
+        active, dropped, _total = nip51.overlay_sets(ordered)
+        applied = {r.get("list_id") for r in active}
+
+        status = Adw.ActionRow()
+        status.set_title(
+            f"{len(applied)} of {len(lists)} friend lists applied"
+            if lists
+            else "No friend lists yet"
+        )
+        if dropped:
+            status.set_subtitle(
+                f"{dropped} friend list(s) not applied: overlay tag limit reached"
+            )
+        g.add(status)
+        self._friend_bridge_rows.append(status)
+
+        for lid in sorted(lists):
+            rec = lists[lid]
+            author = rec.get("author", "")
+            prof = self.client.db.get_profile(author) or {}
+            petname = prof.get("display_name") or prof.get("name") or ""
+            title = f"@{petname}" if petname else (hex_to_npub(author) or "")[:16] + "…"
+            rules = sum(
+                len(rec.get("state", {}).get(k, ())) for k in nip51.MUTE_TAG_ORDER
+            )
+            sub = f"{rules} rules"
+            if lid not in applied:
+                sub += " · not applied (limit reached)"
+            row = Adw.ActionRow(title=title, subtitle=sub)
+            g.add(row)
+            self._friend_bridge_rows.append(row)
+
     def on_save_proxy_settings(self, _btn):
         from . import proxy_settings as ps
 
@@ -1069,7 +1215,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(self.vocab_switch_row)
 
     def _on_vocab_toggled(self, row, _ps):
-        vocab.set("show-technical-names", bool(row.get_active()))
+        vocab.vocab_set("show-technical-names", bool(row.get_active()))
         self.add_toast(Adw.Toast(title=vocab.text("vocab_apply_toast"), timeout=4))
 
     def on_import(self, b):
@@ -1509,7 +1655,9 @@ class ConnectSignerWindow(Adw.Window):
         self.qr_area.set_size_request(220, 220)
         self.qr_area.set_visible(False)
         self.qr_area.set_halign(Gtk.Align.CENTER)
-        self.qr_area.connect("draw", self._draw_qr)
+        # GTK4 has no "draw" SIGNAL (connect("draw") raises TypeError on the
+        # Librem 5 runtime); set_draw_func is the only DrawingArea paint path.
+        self.qr_area.set_draw_func(self._draw_qr)
         self._qr_matrix = None
         qr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         qr_box.append(self.qr_area)

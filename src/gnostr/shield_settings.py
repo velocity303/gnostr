@@ -11,13 +11,20 @@ APP_ID = "tech.livingonlinux.gnostr"
 
 DEFAULT_COMMUNITY_SHIELD = False
 
+# Mute Carrier Bridge (NIPW-2026-12-07 proposal P3): friend kind-10000 lists
+# as a second carrier. Defaults FALSE — flag-off is byte-for-byte the
+# pre-feature app (James flipped P2's default, not this one).
+DEFAULT_FRIEND_MUTE_BRIDGE = False
+
 # key -> GVariant type code (must match data/tech.livingonlinux.gnostr.gschema.xml)
 _SHIELD_KEYS = {
     "community-shield": "b",
+    "friend-mute-bridge": "b",
 }
 
 _DEFAULTS = {
     "community-shield": DEFAULT_COMMUNITY_SHIELD,
+    "friend-mute-bridge": DEFAULT_FRIEND_MUTE_BRIDGE,
 }
 
 
@@ -119,6 +126,7 @@ def watch_changes(callback):
             fire()
 
     s.connect("changed::community-shield", on_changed)
+    s.connect("changed::friend-mute-bridge", on_changed)
 
     def release():
         if pending and pending[0] is not None:

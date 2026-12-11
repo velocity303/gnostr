@@ -28,9 +28,12 @@ install_data(
     'groups.py',
     'longform.py',
     'goals.py',
+    # spam-rungs-v1 (NIPW-1210-P3): shield text normalizer (gi-free)
+    'textnorm.py',
     'profile_nips.py',
     'trust_shield.py',
     'trust_settings.py',
+    'shield_sync.py',
     # NIPW-2026-12-03 P1: Community Shield settings (gi-free read/write)
     'shield_settings.py',
     'renderer.py',
@@ -40,6 +43,7 @@ install_data(
     'nip06.py',
     'key_health.py',
     'appdata.py',
+    'packs.py',
     'failure_copy.py',
     'bip39_wordlist_english.txt',
   ],

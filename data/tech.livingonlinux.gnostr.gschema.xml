@@ -95,6 +95,16 @@
 			<summary>Enable Community Shield (subscribed mute sets)</summary>
 			<description>When true, mute sets shared by authors you subscribe to hide matching posts in your feeds, on top of your own mute list. Your own list always wins. Off by default.</description>
 		</key>
+		<!-- Mute Carrier Bridge (NIPW-2026-12-07 proposal P3): a followed
+		     friend's public kind-10000 mute list as a second carrier, pulled
+		     per-friend via snapshot REQs. friend-mute-bridge defaults FALSE —
+		     flag-off is byte-for-byte the pre-feature app (every consumer
+		     checks this first). -->
+		<key name="friend-mute-bridge" type="b">
+			<default>false</default>
+			<summary>Enable friend lists (mute carrier bridge)</summary>
+			<description>When true, the public mute lists of friends you follow also hide matching posts in your feeds, on top of your own mute list. Your own list always wins. Off by default.</description>
+		</key>
 		<key name="trust-shield-provider" type="s">
 			<default>''</default>
 			<summary>Reputation provider pubkey (npub or hex)</summary>
@@ -116,6 +126,22 @@
 			<range min="1" max="90"/>
 			<summary>Rank staleness in days</summary>
 			<description>Rank rows older than this trigger a background refetch. The stale rank keeps deciding until fresh data lands.</description>
+		</key>
+		<!-- Bot Guard (spec nipw-bot-guard-v1): reply-timing rung inside the
+		     Trust Shield ladder. DEFAULTS TRUE per James 2026-12-08 — it is
+		     a rung INSIDE the shield, so with trust-shield off (default) the
+		     app stays byte-for-byte the pre-feature app; switching this flag
+		     off restores the exact pre-rung ladder. -->
+		<key name="trust-shield-bot-guard" type="b">
+			<default>true</default>
+			<summary>Hide reply bots (fast unfollowed replies collapse)</summary>
+			<description>When true (and Trust Shield is on), a reply from an author you do not follow that lands within the bot window of its parent collapses to a stub. Followed authors and DMs are never gated.</description>
+		</key>
+		<key name="trust-shield-bot-window" type="i">
+			<default>5</default>
+			<range min="0" max="60"/>
+			<summary>Bot window in seconds (0-60)</summary>
+			<description>A reply must land within this many seconds of its parent to be treated as a bot reply.</description>
 		</key>
 		<!-- NIP-29 Communities (spec nipw-communities-v1 §4): additive
 		     feature; groups-enabled defaults TRUE. -->

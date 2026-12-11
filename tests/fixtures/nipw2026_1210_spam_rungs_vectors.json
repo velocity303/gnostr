@@ -1,0 +1,32 @@
+{
+  "spec": "nipw2026-1210-spam-rungs-v1",
+  "source": "miku digest proposals 2026-12-10 (~/Briefcase/nipw-2026-12-10-proposals.md P3), test vectors computed same day; re-verified byte-exact at implementation.",
+  "normalize_cases": [
+    {
+      "case": "cyrillic-ie disguise",
+      "input": "frеe gnostr zaps!!!",
+      "note": "U+0435 CYRILLIC SMALL LETTER IE at index 2",
+      "expect": "free gnostr zaps!!!"
+    },
+    {
+      "case": "case + double-space",
+      "input": "Free GNostr  Zaps!!!",
+      "expect": "free gnostr zaps!!!"
+    }
+  ],
+  "digest": "80f888610c472c8ae47a6e80549e921350da409cecba5c8e93a8849d43511ede",
+  "mute_case": {
+    "word": "free",
+    "content": "frеe gnostr zaps!!!",
+    "expect_match": true
+  },
+  "duplicate_cases": {
+    "blast_content_variants": [
+      "Free GNostr  Zaps!!!",
+      "frеe gnostr zaps!!!",
+      "FREE  gnostr  ZAPS!!!"
+    ],
+    "threshold": 3,
+    "expect": "all three variants share one digest; the third distinct unfollowed author trips the rung"
+  }
+}

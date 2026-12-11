@@ -12,6 +12,7 @@ false) — flag-off must be byte-for-byte the pre-feature behavior.
 """
 
 import re
+from collections import deque
 from urllib.parse import urlsplit
 
 from gnostr.zaps.request import verify_event_sig
@@ -25,6 +26,11 @@ _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 # decision outcomes
 NORMAL = "normal"
 COLLAPSE = "collapse"
+
+# bot-guard-v1: reply-timing rung parameters (Amethyst v1.22.0 reference:
+# 5 s default, 0..60 s user window)
+BOT_GUARD_DEFAULT_WINDOW_S = 5
+BOT_GUARD_WINDOW_MAX = 60
 
 
 def parse_rank_event(ev, provider_pk):
@@ -103,20 +109,78 @@ def is_stale(rank_updated, max_age_days, now):
     return now - rank_updated > max_age_days * 86400
 
 
+def clamp_bot_window(window_s):
+    """nipw-bot-guard-v1: clamp the reply window to 0..60 s —
+    max(0, min(60, w)). A non-numeric value falls back to the 5 s default."""
+    try:
+        w = int(window_s)
+    except (TypeError, ValueError):
+        w = BOT_GUARD_DEFAULT_WINDOW_S
+    return max(0, min(BOT_GUARD_WINDOW_MAX, w))
+
+
+def parent_event_id(reply_event):
+    """Direct parent of a reply via the house e-tag convention (root-first,
+    parent-last, NIP-10 positional): the LAST e-tag wins — same chain the
+    thread tree uses. Returns the parent event id, or None when the event
+    carries no e-tag (a root post is not a reply)."""
+    try:
+        tags = reply_event.get("tags") or []
+    except AttributeError:
+        return None
+    parent = None
+    for t in tags:
+        if isinstance(t, (list, tuple)) and len(t) >= 2 and t[0] == "e":
+            parent = t[1]
+    return parent
+
+
+def bot_candidate(reply_event, parent_created_at, window_s, followed):
+    """nipw-bot-guard-v1: True when a kind-1 reply from an UNFOLLOWED
+    author lands within window_s (clamped 0..60) of its resolvable
+    parent. Everything else is never a candidate: follows, kinds 4/44
+    (DMs), non-replies (kind != 1), an unresolvable parent
+    (parent_created_at None — cost-safe default), a reply older than its
+    parent (negative delta), or a delta beyond the window. Pure — the
+    caller resolves the parent timestamp via the e-tag chain + DB."""
+    if followed:
+        return False
+    try:
+        if reply_event.get("kind") != 1:
+            return False  # kinds 4/44 and non-replies are never gated
+        created_at = reply_event.get("created_at")
+    except AttributeError:
+        return False
+    if parent_event_id(reply_event) is None:
+        return False  # no e-tag = root post, not a reply: never gated
+    if not isinstance(created_at, int) or not isinstance(parent_created_at, int):
+        return False  # parent unresolvable -> NOT gated (v2 vector case 5)
+    delta = created_at - parent_created_at
+    return 0 <= delta <= clamp_bot_window(window_s)
+
+
 class TrustShieldPolicy:
-    """§3.3 decision ladder, pure. E1 self, E2 follows, E3 no-rank,
-    E4 rank >= threshold -> normal; otherwise collapse."""
+    """§3.3 decision ladder, pure. E1 self, E2 follows, bot-guard rung
+    (nipw-bot-guard-v1), E3 no-rank, E4 rank >= threshold -> normal;
+    otherwise collapse."""
 
     def __init__(self, threshold, follows, self_pk):
         self.threshold = threshold
         self.follows = follows
         self.self_pk = self_pk
 
-    def decide(self, author_pk, rank):
+    def decide(self, author_pk, rank, bot_guarded=False):
         if author_pk == self.self_pk:
             return NORMAL  # E1
         if author_pk in self.follows:
             return NORMAL  # E2
+        if bot_guarded:
+            # bot-guard rung (nipw-bot-guard-v1): AFTER E2 (follows) and
+            # BEFORE the rank-None rung, so unknown-rank bot spam still
+            # collapses. bot_guarded is only ever True while the
+            # 'trust-shield-bot-guard' flag is on — flag-off keeps the
+            # ladder byte-for-byte identical.
+            return COLLAPSE
         if rank is None:
             return NORMAL  # E3 (absent != 0)
         if rank >= self.threshold:
@@ -202,3 +266,56 @@ def rank_req_filters(provider, subjects):
     #d = subjects (max 50 per batch — caller chunks). Byte-shape is
     pinned by the golden expected_rank_fetch_req_example."""
     return {"authors": [provider], "kinds": [RANK_KIND], "#d": list(subjects)[:50]}
+
+
+# --- nipw2026-1210-spam-rungs-v1: cross-account duplicate rung -------------
+# Rolling-window duplicate detector: identical normalized content from
+# >= DUPLICATE_AUTHOR_THRESHOLD distinct NON-FOLLOWED authors inside the
+# last DUPLICATE_WINDOW_MAX_EVENTS feed observations collapses every event
+# carrying that digest. Verdict posture: COLLAPSE (not hide) — same as a
+# low rank. Window STATE lives with the caller (the client feeds it
+# rendered feed events); everything here stays pure / GTK-free.
+# Window size is open question (a) of the spec: event-count now, revisit
+# with a time bound after a week of live feed replay.
+
+DUPLICATE = "duplicate"  # rung name (renders as COLLAPSE posture)
+DUPLICATE_WINDOW_MAX_EVENTS = 500
+DUPLICATE_AUTHOR_THRESHOLD = 3
+
+
+class DuplicateWindow:
+    """Bounded rolling window of (digest, author) observations.
+    distinct_authors returns the authors with >= 1 observation still inside
+    the window; entries are reference-counted so re-observing one pair
+    never evicts another author's copy."""
+
+    def __init__(self, max_events=DUPLICATE_WINDOW_MAX_EVENTS):
+        self.max_events = max_events
+        self._events = deque()
+        self._counts = {}  # digest -> {author: in-window count}
+
+    def observe(self, digest, author_pk):
+        self._events.append((digest, author_pk))
+        slot = self._counts.setdefault(digest, {})
+        slot[author_pk] = slot.get(author_pk, 0) + 1
+        while len(self._events) > self.max_events:
+            old_digest, old_author = self._events.popleft()
+            slot = self._counts.get(old_digest)
+            if slot is not None:
+                slot[old_author] -= 1
+                if slot[old_author] <= 0:
+                    del slot[old_author]
+                if not slot:
+                    del self._counts[old_digest]
+
+    def distinct_authors(self, digest):
+        return set(self._counts.get(digest, ()))
+
+
+def duplicate_candidate(unfollowed_authors, threshold=DUPLICATE_AUTHOR_THRESHOLD):
+    """Pure rung predicate: True when >= threshold distinct NON-FOLLOWED
+    authors carry one digest inside the window. Followed authors are
+    excluded by the caller — E2 already returns NORMAL for follows, so a
+    followed author never reaches the rung with their own event and can
+    never count toward collapsing someone else's blast."""
+    return unfollowed_authors >= threshold
