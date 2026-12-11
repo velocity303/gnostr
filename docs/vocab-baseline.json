@@ -1,28 +1,29 @@
 {
- "baseline_commit": "f2832b17fe5c393802334bef94f7ac1a300e76d5",
- "methodology": "user-visible string literals in the BASELINE (pre-pass) UI-layer files, extracted by AST from `git archive <baseline_commit>` (docstrings/icon-names/css-classes/signal-names excluded); counts = case-insensitive term occurrences inside those literals",
+ "baseline_commit": "69f6d3345f47df76125ea7f973a28c6039716187",
+ "lineage_baseline_commit": "f2832b17fe5c393802334bef94f7ac1a300e76d5",
+ "methodology": "user-visible string literals in the BASELINE UI-layer files (the tree at baseline_commit), extracted by AST from `git archive <baseline_commit>` (docstrings/icon-names/css-classes/signal-names excluded); counts = case-insensitive term occurrences inside those literals. Anchors are recorded in this file (baseline_commit, lineage_baseline_commit) and move only via an explicit --re-anchor run; default mode re-scans the recorded anchors and reproduces this file byte-identically from any checkout",
  "ui_files_scanned": 22,
- "all_files_scanned": 87,
- "visible_literals_with_terms": 57,
+ "all_files_scanned": 88,
+ "visible_literals_with_terms": 5,
  "counts": {
-  "relay": 35,
-  "npub": 8,
-  "nsec": 3,
-  "ncryptsec": 2,
-  "zap": 9,
+  "relay": 1,
+  "npub": 0,
+  "nsec": 1,
+  "ncryptsec": 0,
+  "zap": 1,
   "EOSE": 0,
   "CLOSED": 1,
-  "wss://": 3
+  "wss://": 1
  },
  "raw_occurrences_all_files": {
-  "relay": 1642,
-  "npub": 105,
-  "nsec": 64,
-  "ncryptsec": 19,
-  "zap": 592,
+  "relay": 1681,
+  "npub": 119,
+  "nsec": 69,
+  "ncryptsec": 24,
+  "zap": 620,
   "EOSE": 83,
   "CLOSED": 130,
-  "wss://": 27
+  "wss://": 34
  },
  "headline_crosscheck": {
   "brainstorm_claim": {
@@ -33,300 +34,61 @@
   "note": "the brainstorm's headline counts do not reproduce at this baseline commit under any counting rule tried (a sweep of file scopes x counting rules, scratch probe3.py, found no match at either f74e547 or 923a703); the measured variants below are the honest inventory",
   "measured_variants": {
    "visible_literals_with_terms_per_term": {
-    "relay": 35,
-    "npub": 8,
-    "nsec": 3,
-    "ncryptsec": 2,
-    "zap": 9,
+    "relay": 1,
+    "npub": 0,
+    "nsec": 1,
+    "ncryptsec": 0,
+    "zap": 1,
     "EOSE": 0,
     "CLOSED": 1,
-    "wss://": 3
+    "wss://": 1
    },
    "matching_lines_in_ui_files": {
-    "relay": 303,
-    "npub": 70,
-    "nsec": 38,
-    "ncryptsec": 7,
-    "zap": 188,
+    "relay": 284,
+    "npub": 64,
+    "nsec": 36,
+    "ncryptsec": 5,
+    "zap": 191,
     "EOSE": 20,
     "CLOSED": 18,
-    "wss://": 6
+    "wss://": 4
    },
    "ui_literals_containing_term": {
-    "relay": 51,
-    "npub": 10,
-    "nsec": 5,
-    "ncryptsec": 3,
-    "zap": 16,
+    "relay": 32,
+    "npub": 4,
+    "nsec": 3,
+    "ncryptsec": 1,
+    "zap": 19,
     "EOSE": 3,
     "CLOSED": 2,
-    "wss://": 3
+    "wss://": 1
    },
    "raw_occurrences_all_files": {
-    "relay": 1642,
-    "npub": 105,
-    "nsec": 64,
-    "ncryptsec": 19,
-    "zap": 592,
+    "relay": 1681,
+    "npub": 119,
+    "nsec": 69,
+    "ncryptsec": 24,
+    "zap": 620,
     "EOSE": 83,
     "CLOSED": 130,
-    "wss://": 27
+    "wss://": 34
    }
   }
  },
  "inventory": {
   "src/gnostr/dialogs.py": [
    {
-    "line": 492,
-    "s": "Monthly zap budget (sats)",
-    "terms": [
-     "zap"
-    ]
-   },
-   {
-    "line": 43,
-    "s": "Relays",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 156,
-    "s": "Relays",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 161,
-    "s": "Add New Relay",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 163,
+    "line": 167,
     "s": "wss://...",
     "terms": [
      "wss://"
     ]
    },
    {
-    "line": 176,
-    "s": "Relay Activity",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 186,
-    "s": "No relay activity yet",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 213,
-    "s": "No relay activity yet",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 272,
-    "s": "Off parks the relay: kept, never connected",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 516,
-    "s": "Recent zaps to you (verified receipts only).",
-    "terms": [
-     "zap"
-    ]
-   },
-   {
-    "line": 683,
-    "s": "Route relays, LNURL, and media through a local tor SOCKS5 proxy.",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 745,
-    "s": "Route relays, lookups and media through a SOCKS5 proxy (e.g. tor).",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 769,
-    "s": "Required for .onion relays",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 844,
-    "s": "npub\u2026 or wss:// relay URL (manual entry)",
-    "terms": [
-     "relay",
-     "npub",
-     "wss://"
-    ]
-   },
-   {
-    "line": 899,
-    "s": "30029:<npub or hex>:<set name>",
-    "terms": [
-     "npub"
-    ]
-   },
-   {
-    "line": 1081,
-    "s": "Password (ncryptsec only)",
-    "terms": [
-     "ncryptsec"
-    ]
-   },
-   {
-    "line": 1380,
-    "s": "Paste an npub, nprofile, nsec, raw hex pubkey, or nostr: link",
-    "terms": [
-     "npub",
-     "nsec"
-    ]
-   },
-   {
-    "line": 1386,
-    "s": "npub1... / nprofile1... / hex",
-    "terms": [
-     "npub"
-    ]
-   },
-   {
-    "line": 1443,
+    "line": 1469,
     "s": "Paste the bunker:// URI from your remote signer (Amber, nsec.app, \u2026)",
     "terms": [
      "nsec"
-    ]
-   },
-   {
-    "line": 564,
-    "s": "No zaps received yet",
-    "terms": [
-     "zap"
-    ]
-   },
-   {
-    "line": 1021,
-    "s": "Requesting Relay List...",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 1036,
-    "s": " refused: ws:// is only allowed for .onion relays with the proxy enabled",
-    "terms": [
-     "relay"
-    ]
-   }
-  ],
-  "src/gnostr/main.py": [
-   {
-    "line": 480,
-    "s": "Follow Sync published \u2014 watch Relay Activity",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 1275,
-    "s": "Tor connected \u2014 onion relays enabled",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 1284,
-    "s": " onion relay(s) inactive until Tor connects",
-    "terms": [
-     "relay"
-    ]
-   }
-  ],
-  "src/gnostr/ui/articles_page.py": [
-   {
-    "line": 530,
-    "s": "Zap receipts",
-    "terms": [
-     "zap"
-    ]
-   },
-   {
-    "line": 1138,
-    "s": "Could not publish draft (relays unreachable)",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 543,
-    "s": "Zap (1000 sats default)",
-    "terms": [
-     "zap"
-    ]
-   }
-  ],
-  "src/gnostr/ui/derive_key.py": [
-   {
-    "line": 19,
-    "s": "NIP-06 seed-phrase derivation is unrecommended for normal users \u2014 prefer a single nsec. Wallet-tree derivation confuses backup and recovery. Only continue if you know why you need it.",
-    "terms": [
-     "nsec"
-    ]
-   }
-  ],
-  "src/gnostr/ui/dm_recipient_view.py": [
-   {
-    "line": 64,
-    "s": "Search follows, or paste npub / hex",
-    "terms": [
-     "npub"
-    ]
-   },
-   {
-    "line": 168,
-    "s": "Follow some people, or paste an npub above to start a conversation.",
-    "terms": [
-     "npub"
-    ]
-   }
-  ],
-  "src/gnostr/ui/followers_list_view.py": [
-   {
-    "line": 49,
-    "s": "Fetch follows from relays",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 58,
-    "s": "Push follows to relays",
-    "terms": [
-     "relay"
-    ]
-   }
-  ],
-  "src/gnostr/ui/goals_page.py": [
-   {
-    "line": 338,
-    "s": "Zap",
-    "terms": [
-     "zap"
     ]
    }
   ],
@@ -339,97 +101,10 @@
     ]
    },
    {
-    "line": 97,
-    "s": "Add group \u2014 naddr\u2026 or wss://relay group-id",
-    "terms": [
-     "relay",
-     "wss://"
-    ]
-   },
-   {
-    "line": 535,
-    "s": "relay returned no group metadata",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 577,
-    "s": "group metadata not found on relay",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 1043,
-    "s": "\u26a1 zapped",
-    "terms": [
-     "zap"
-    ]
-   },
-   {
-    "line": 756,
-    "s": "Join not confirmed by relay \u2014 try again",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 823,
-    "s": "Leave not confirmed by relay \u2014 try again",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 977,
-    "s": "Checking relay\u2026",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 195,
-    "s": "invalid relay hint: ",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 222,
-    "s": "Not a valid naddr or relay + group id",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 765,
+    "line": 770,
     "s": "This group is closed \u2014 an invite link is required",
     "terms": [
      "CLOSED"
-    ]
-   },
-   {
-    "line": 885,
-    "s": "relay refused",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 897,
-    "s": "relay refused",
-    "terms": [
-     "relay"
-    ]
-   }
-  ],
-  "src/gnostr/ui/onboarding.py": [
-   {
-    "line": 148,
-    "s": "Recommended: also encrypt your backup with a password (ncryptsec). The encrypted blob is what you store long-term.",
-    "terms": [
-     "ncryptsec"
     ]
    }
   ],
@@ -439,66 +114,6 @@
     "s": "[scroll-gate] swallowed zap activation",
     "terms": [
      "zap"
-    ]
-   }
-  ],
-  "src/gnostr/ui/profile_view.py": [
-   {
-    "line": 128,
-    "s": "Copy npub",
-    "terms": [
-     "npub"
-    ]
-   },
-   {
-    "line": 377,
-    "s": "Copied npub",
-    "terms": [
-     "npub"
-    ]
-   },
-   {
-    "line": 255,
-    "s": "Push follows to relays",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 233,
-    "s": "Zap",
-    "terms": [
-     "zap"
-    ]
-   }
-  ],
-  "src/gnostr/ui/sidebar.py": [
-   {
-    "line": 110,
-    "s": "Relays: disconnected",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 232,
-    "s": "Relays: ",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 182,
-    "s": "Tor proxy not reachable \u2014 onion relays are inactive",
-    "terms": [
-     "relay"
-    ]
-   },
-   {
-    "line": 187,
-    "s": "Tor proxy is off \u2014 onion relays are inactive",
-    "terms": [
-     "relay"
     ]
    }
   ]
@@ -896,5 +511,5 @@
   "violations": [],
   "violation_count": 0
  },
- "lineage_methodology": "For every non-doc glossary key: the technical string was matched (byte-exact, or with f-string placeholder gaps anchored as `@@`) against a literal in the baseline tree. That proves technical mode reproduces the exact pre-pass copy."
+ "lineage_methodology": "For every non-doc glossary key: the technical string was matched (byte-exact, or with f-string placeholder gaps anchored as `@@`) against a literal in the tree at lineage_baseline_commit (the pre-pass anchor, pinned so this proof stays live). That proves technical mode reproduces the exact pre-pass copy."
 }
