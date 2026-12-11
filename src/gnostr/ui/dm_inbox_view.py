@@ -20,7 +20,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk, Pango
+from gi.repository import Adw, GLib, Gtk, Pango
 
 from ..nostr_utils import hex_to_npub
 from .icons import resolve_icon
@@ -278,4 +278,19 @@ class DMInboxView(Gtk.Box):
         # this view is no longer in the widget tree.
         if self.get_parent() is None:
             return
-        self.reload()
+        # One signal per updated conversation; a DM flood (spam bursts hit
+        # many peers) would reload the whole row list per signal — same
+        # O(N^2) churn the FYP pack list had (FLX1 report). Coalesce.
+        self._schedule_reload()
+
+    def _schedule_reload(self):
+        if getattr(self, "_reload_pending", False):
+            return
+        self._reload_pending = True
+
+        def _do():
+            self._reload_pending = False
+            self.reload()
+            return False
+
+        GLib.idle_add(_do)

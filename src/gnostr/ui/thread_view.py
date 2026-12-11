@@ -2,7 +2,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gtk, Adw
+from gi.repository import GLib, Gtk, Adw
 from gnostr.ui.post_widget import PostWidget, TrustStubWidget
 
 from ..util import collapse as collapse_util
@@ -212,8 +212,10 @@ class ThreadView(Adw.Bin):
                 # This is a reply to the thread — re-render the full reply tree so
                 # it lands beneath its direct parent (a reply to a reply nests
                 # under that reply, even if newer). Reloading from the DB also
-                # dedups against anything already rendered.
-                self.reload_replies()
+                # dedups against anything already rendered. A burst of replies
+                # (busy thread) would re-render the whole tree per event —
+                # coalesce into one re-render per idle cycle (FLX1 perf pass).
+                self._schedule_replies_refresh()
                 # Ask the relay for this reply's own replies so deeper nesting
                 # fills in live (fetch_thread only requests #e:[root]).
                 self.client.request_once(
@@ -221,6 +223,18 @@ class ThreadView(Adw.Bin):
                     {"kinds": [1], "#e": [eid], "limit": 50},
                 )
                 return
+
+    def _schedule_replies_refresh(self):
+        if getattr(self, "_replies_refresh_pending", False):
+            return
+        self._replies_refresh_pending = True
+
+        def _do():
+            self._replies_refresh_pending = False
+            self.reload_replies()
+            return False
+
+        GLib.idle_add(_do)
 
     def _render_arrived_parent(self, parent_id, pubkey, content, tags):
         # Recursively load this parent's own parents (fetching any missing ones),
