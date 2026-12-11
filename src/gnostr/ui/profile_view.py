@@ -274,7 +274,10 @@ class ProfileView(Adw.Bin):
         for ev in posts:
             # trust-shield-v1 §3.2: profile posts collapse per policy (same
             # ladder as the feed; flag off => always normal).
-            if self.main_window.client.trust_shield_decide(ev["pubkey"]) == "collapse":
+            if (
+                self.main_window.client.trust_shield_decide(ev["pubkey"], event=ev)
+                == "collapse"
+            ):
                 w = TrustStubWidget(
                     self.main_window,
                     ev["pubkey"],

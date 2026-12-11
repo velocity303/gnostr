@@ -28,6 +28,8 @@ install_data(
     'groups.py',
     'longform.py',
     'goals.py',
+    # spam-rungs-v1 (NIPW-1210-P3): shield text normalizer (gi-free)
+    'textnorm.py',
     'profile_nips.py',
     'trust_shield.py',
     'trust_settings.py',
