@@ -54,8 +54,15 @@ run_driver() {
     capture "$evid" &
     local cpid=$!
     say "driver FYP_MODE=$mode"
+    # SSL_CERT_FILE: the GNOME runtime installs the CA bundle at
+    # /etc/ssl/certs/ca-certificates.crt but its python defaults to the
+    # Fedora path /etc/pki/tls/cert.pem (absent) — without this every wss
+    # connect fails cert verification inside the sandbox (measured on the
+    # Librem 5, 2026-12-10). The manifest now ships the same env; passing
+    # it here also covers builds made before that fix.
     timeout 300 flatpak run --system --command=python3 \
         --filesystem=home \
+        --env=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt \
         --env=EVID_DIR="$evid" --env=FYP_MODE="$mode" \
         "$APP" "$DRIVER" >>"$OUT/driver.log" 2>&1
     local rc=$?
@@ -78,10 +85,15 @@ collect() {
 
 say "=== fyp device evidence $(date -Is) on $(hostname) ==="
 flatpak info "$APP" 2>/dev/null | sed -n '1,4p' | tee -a "$LOG"
-# a blanked phosh display freezes grim frames (byte-identical captures);
-# keep the panel awake for the run and restore the default at the end.
-busctl --user call sm.puri.Phosh /sm/puri/Phosh sm.puri.Phosh SetBlankMethod s never >/dev/null 2>&1 \
-    && say "phosh blanking: never" || say "WARN could not disable phosh blanking"
+# Screen awake: idle-delay is 0 on this rig and phosh exposes no
+# SetBlankMethod on this build (name not activatable) and phoc's
+# IdleMonitor has no MarkBusy — verified 2026-12-10. Assert instead:
+# backlight must be powered (bl_power 0) or grim frames freeze.
+if sudo -n sh -c 'cat /sys/class/backlight/*/bl_power' 2>/dev/null | grep -qx 0; then
+    say "backlight powered (bl_power 0)"
+else
+    say "WARN backlight not confirmed on — frames may freeze"
+fi
 
 # --- fresh install, friendly defaults, seeded test key ------------------------
 kill_app

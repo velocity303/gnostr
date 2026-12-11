@@ -189,11 +189,21 @@ def step_share(win):
 def step_packs(win):
     view = VIEW[0]
     view._on_load_packs()
+
+    def diag():
+        cl = win.client
+        tail = list(getattr(cl, "relay_log", []))[-4:]
+        return (
+            f"active_relays={len(cl.active_relays)} "
+            f"connected={sum(1 for r in cl.active_relays.values() if getattr(r, 'connected', False))} "
+            f"log_tail={tail}"
+        )
+
     return wait_for(
         lambda: len(view._packs) >= 1,
         45,
         lambda: after_packs(win),
-        lambda: fail("no live 39089 packs arrived from the relays in 45s"),
+        lambda: fail(f"no live 39089 packs arrived from the relays in 45s: {diag()}"),
     )
 
 
