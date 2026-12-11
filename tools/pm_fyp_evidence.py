@@ -226,9 +226,14 @@ def scroll_into(widget):
                 return False
             ok, rect = widget.compute_bounds(sw)
             if ok:
+                # graphene Rect fields are NOT attribute-accessible in this
+                # binding (rect.y is None and set_value(None) silently
+                # no-ops — measured on the phone); use the get_y() method.
+                # rect.get_y() is the widget top relative to the viewport
+                # top, so adding it to the current value lands the widget
+                # at the viewport top (minus 8px breathing room).
                 adj = sw.get_vadjustment()
-                # rect.y is relative to the scroller's CURRENT viewport top
-                adj.set_value(adj.get_value() + rect.y - 8)
+                adj.set_value(adj.get_value() + rect.get_y() - 8)
                 return False
         except Exception:
             return False
