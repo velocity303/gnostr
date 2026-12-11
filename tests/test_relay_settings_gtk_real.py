@@ -104,10 +104,25 @@ def ok(cond, msg):
     print("  ok:", msg)
 
 
+class _FakeDb:
+    """Minimal db surface for the shield-group builder (dialogs.py
+    _rebuild_shield_rows: subscribed/records/disabled mute sets)."""
+
+    def get_subscribed_mute_sets(self):
+        return []
+
+    def get_mute_sets(self):
+        return {}
+
+    def get_disabled_mute_sets(self):
+        return set()
+
+
 class FakeClient:
     """Duck-typed NostrClient for the settings window."""
 
     def __init__(self):
+        self.db = _FakeDb()
         self.relay_entries = [
             {
                 "url": "wss://relay.damus.io",
