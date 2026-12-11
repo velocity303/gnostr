@@ -19,5 +19,17 @@ Developer helper scripts for the two phone targets. Not shipped in the Flatpak.
 - On PM the app logged `Unable to create a GL context` (GTK fell back off GL); rendering works, watch for it if visuals regress. `GSK_RENDERER=cairo` forces the software renderer explicitly.
 - `pm_onboarding_evidence.py` — drives the P1 create-account + backup-gate flow on the librem5 rig and collects the grim-shot acceptance evidence for `docs/onboarding-key-management.md` (issue #14). Stops before `_finish()`: never writes to the keyring, never touches the user's login.
 
+## Live Nostr Probes
+- `probe_article_goals.py` / `probe_article_goals2.py` — live NIP-75 goal
+  probes against public relays: discover kind-9041 goals, test `#a` filter
+  support on real relays, and confirm how goal receipts land (spec
+  nipw2026-1210-article-goals-v1 open questions; the client-side `a` re-match
+  makes relay filter behavior non-load-bearing).
+- `probe_goal_zap_legA.py` — goal-zap live E2E leg A (settled 2026-12-10):
+  zaps live goals through `zaps.lnurl.resolve_target` (`lud16` is the reliable
+  identifier; raw `lnurl`/`l06` fields are often unpopulated) and verifies
+  9735 receipts land on the goal's relays with the goal id in the top-level
+  e tag — the evidence behind flipping `GNOSTR_GOALS_TALLY` default ON.
+
 ## Child DOX Index
 None.

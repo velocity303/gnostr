@@ -2690,7 +2690,7 @@ class NostrClient(GObject.Object):
         # Literal kinds + getattr: house tests ast-bind _handle_event onto
         # fakes that lack the longform module/attrs — keep this hot-path
         # hook invisible to them.
-        if kind in (1111, 31234, 30024):  # longform KIND_COMMENT/_DRAFT_WRAP/_DRAFT_LEGACY
+        if kind in (1111, 31234, 30024, 9041):  # longform comment/draft/goal kinds
             _lf_note = getattr(self, "_longform_note", None)
             if _lf_note is not None:
                 _lf_note(ev, relay_url)
@@ -3481,6 +3481,134 @@ class NostrClient(GObject.Object):
         )
         return bool(sent)
 
+    # ----- article funding goals (nipw2026-1210-article-goals-v1) -----
+
+    def fetch_article_goals(self, article, callback):
+        """One-shot REQ for goals bound to this article: kind 9041 whose
+        a-tag equals the article address ({"kinds":[9041],"#a":[addr]} —
+        the spec's tiny per-article filter, one REQ per opened article).
+        callback(events, meta) fires exactly once via GLib.idle_add after
+        every connected read relay EOSE'd (or after
+        LONGFORM_FETCH_TIMEOUT_MS); events are raw dicts newest-first,
+        already matched client-side by a-tag. Concurrent calls for the
+        same address JOIN the in-flight fetch (relay courtesy).
+
+        No authors-fallback phase (unlike comments): #a indexing was
+        live-verified on relay.primal.net 2026-12-10, and a relay that
+        accepts-but-ignores the filter is neutralised by the client-side
+        a-tag match in _longform_note."""
+        address = ""
+        if isinstance(article, dict):
+            address = gnostr_longform.article_address(article)
+        else:
+            address = getattr(article, "address", "") or ""
+        if not address:
+            GLib.idle_add(callback, [], {"fallback_used": False})
+            return
+        sub_id = gnostr_goals.article_goal_sub_id(address)
+        st = self._longform_fetches.get(sub_id)
+        if st is not None and not st.get("settled"):
+            st["callbacks"].append(callback)
+            return
+        relays = self._read_relays()
+        st = {
+            "kind": "goals",
+            "address": address,
+            "active_sub": sub_id,
+            "phase": "primary",
+            "relay_count": len(relays),
+            "phase_seen": set(),
+            "events": [],
+            "event_ids": set(),
+            "callbacks": [callback],
+            "settled": False,
+        }
+        self._longform_fetches[sub_id] = st
+        if not relays:
+            self._settle_longform_fetch(sub_id)
+            return
+        self._arm_longform_timeout(sub_id)
+        self.request_once(sub_id, gnostr_goals.article_goal_filter(address))
+
+    def _goal_write_relays(self):
+        """Configured write-role relays (same resolution as
+        comment_target_relays' defaults leg)."""
+        wr = getattr(self, "_write_relays", None)
+        if wr is not None:
+            try:
+                return set(wr().keys())
+            except (AttributeError, TypeError):
+                return set()
+        return set(getattr(self, "relay_urls", None) or set())
+
+    def publish_article_goal(self, event):
+        """Publish an unsigned kind-9041 goal (build with
+        goals.build_goal_event). Fan targets: the author's write relays ∪
+        the goal's own relays tag (spec), values copied verbatim per house
+        rule. Sign-then-gate: nothing unsigned goes on the wire; a bunker
+        signs on a worker thread (same split as _dispatch_signed)."""
+        goal_relays = []
+        for t in event.get("tags") or []:
+            if isinstance(t, list) and len(t) >= 2 and t[0] == "relays":
+                goal_relays.extend(t[1:])
+        targets = self._goal_write_relays()
+        for url in goal_relays:
+            u = str(url).strip().rstrip("/")
+            if u:
+                targets.add(u)
+        if not targets:
+            return False
+        label = "Article goal"
+        backend = getattr(self, "signer", None)
+        if backend is not None and not getattr(backend, "is_local", True):
+
+            def _worker():
+                try:
+                    signed = backend.sign_event(event)
+                except Exception as e:
+                    print(f"❌ bunker goal signing failed: {e}")
+                    return
+                if signed:
+                    self._publish_comment_targets(signed, targets, label)
+
+            threading.Thread(target=_worker, daemon=True).start()
+            return True
+        signed = self._sign(event)
+        if not signed:
+            return False
+        return self._publish_comment_targets(signed, targets, label)
+
+    def delete_article_goal(self, goal_id, goal_relays=()):
+        """Delete a goal via kind 5 ["e", goal_id], ["k", "9041"]
+        (YakiHonne's exact form), fanned to write relays ∪ goal relays."""
+        event = gnostr_goals.build_goal_deletion(goal_id)
+        targets = self._goal_write_relays()
+        for url in goal_relays or ():
+            u = str(url).strip().rstrip("/")
+            if u:
+                targets.add(u)
+        if not targets:
+            return False
+        label = "Goal deletion"
+        backend = getattr(self, "signer", None)
+        if backend is not None and not getattr(backend, "is_local", True):
+
+            def _worker():
+                try:
+                    signed = backend.sign_event(event)
+                except Exception as e:
+                    print(f"❌ bunker goal-deletion signing failed: {e}")
+                    return
+                if signed:
+                    self._publish_comment_targets(signed, targets, label)
+
+            threading.Thread(target=_worker, daemon=True).start()
+            return True
+        signed = self._sign(event)
+        if not signed:
+            return False
+        return self._publish_comment_targets(signed, targets, label)
+
     def fetch_article_comments(self, article, callback):
         """One-shot kind-1111 fetch for one article; callback(events,
         meta) on the main context when all responding relays EOSE'd (or
@@ -3617,6 +3745,13 @@ class NostrClient(GObject.Object):
                         drafts_store = getattr(self, "_longform_draft_relays", None)
                         if drafts_store is not None:
                             drafts_store.setdefault(ev_id, set()).add(relay_url)
+            elif kind == gnostr_goals.KIND_GOAL and st["kind"] == "goals":
+                # nipw2026-1210-article-goals-v1: client-side a-tag match —
+                # a relay that accepts-but-ignores the #a REQ filter must
+                # not leak other goals into this article's view.
+                if gnostr_goals.event_goal_address(ev) == st["address"]:
+                    st["event_ids"].add(ev_id)
+                    st["events"].append(dict(ev))
 
     def _longform_eose(self, sub_id, relay_url):
         """EOSE fan-in branch (called from _handle_eose). Only the fetch's

@@ -28,6 +28,7 @@ Live-data findings baked in (probe 2026-11-26, tools/probe_goals.py):
     superseded by the observed 9735 e-tag form (report §3).
 """
 
+import hashlib
 import json
 import os
 import re
@@ -40,6 +41,10 @@ from .zaps import request as zap_request
 KIND_GOAL = 9041
 KIND_ZAP_REQUEST = 9734
 KIND_ZAP_RECEIPT = 9735
+KIND_DELETE = 5
+# Addressable-event kind prefix an article goal's a-tag must name to be
+# offered in the article view (nipw2026-1210-article-goals-v1).
+ARTICLE_KIND_PREFIX = "30023:"
 
 # Section page size mirrors the articles section (30/page/relay).
 GOAL_FEED_LIMIT = 30
@@ -50,20 +55,24 @@ _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 # ---------------------------------------------------------------------------
 # Progress-tally feature flag (spec: "implemented behind a flag until the
-# live receipt-form E2E settles"). The tally code and its unit tests are
-# unconditional; only the UI wiring consults tally_enabled(). Default OFF.
+# live receipt-form E2E settles"). SETTLED 2026-12-10 (nipw2026-1210-
+# article-goals-v1 E2E, tools/probe_article_goals.py): the flag now defaults
+# ON; the env var only switches it OFF (explicit "0|false|no|off"). Evidence:
+#   * gnostr's goal-form 9734 (goal id e-tag, goal relays copied verbatim)
+#     accepted by a live public LNURLp leg (E2E script, leg A);
+#   * the tally's receipt form re-observed LIVE today: 9735 with the goal id
+#     in the TOP-LEVEL e tag, msat in the nested 9734 'amount' tag
+#     (1 receipt re-observed on nos.lol via the #e REQ, matching the
+#     61/61 form from the 2026-11-26 survey).
 TALLY_ENV_VAR = "GNOSTR_GOALS_TALLY"
+_TALLY_OFF = ("0", "false", "no", "off")
 
 
 def tally_enabled() -> bool:
-    """True when GNOSTR_GOALS_TALLY=1|true|yes|on. Default OFF until the
-    live goal-zap E2E (goal -> zap -> observed receipt form) is run."""
-    return str(os.environ.get(TALLY_ENV_VAR, "")).strip().lower() in (
-        "1",
-        "true",
-        "yes",
-        "on",
-    )
+    """True UNLESS GNOSTR_GOALS_TALLY explicitly disables it. Default ON
+    since the live goal-zap E2E settled 2026-12-10 (see block above); the
+    env var survives as the kill-switch (0|false|no|off)."""
+    return str(os.environ.get(TALLY_ENV_VAR, "")).strip().lower() not in _TALLY_OFF
 
 
 # ---------------------------------------------------------------------------
@@ -87,6 +96,11 @@ class GoalCard:
     goal_relays: exact string tuple from the ["relays", ...] tag, in tag
       order, UN-normalized (live goals carry trailing slashes; the zap
       relays copy preserves them verbatim).
+    a: addressable-event address from the ["a", "kind:pk:d"] tag
+      (nipw2026-1210-article-goals-v1). YakiHonne emits exactly
+      ["a", "30023:<pubkey>:<d>"] for article goals; NIP-75 allows goals
+      without it (standalone) and with other kind prefixes — both stay
+      fully valid goals, only article_address filters them.
     """
 
     id: str
@@ -100,6 +114,7 @@ class GoalCard:
     closed: bool | None = False
     malformed: bool = False
     multi_beneficiary: bool = False
+    a: str | None = None
 
     @property
     def zappable(self) -> bool:
@@ -110,6 +125,16 @@ class GoalCard:
             and not self.multi_beneficiary
             and bool(self.goal_relays)
         )
+
+    @property
+    def article_address(self) -> str | None:
+        """The a-tag address iff it targets a kind-30023 article. A goal
+        whose a-tag names any other kind prefix (e.g. "30009:...") is still
+        a valid standalone goal but is NEVER offered as an article goal
+        (spec acceptance: parsed, never offered)."""
+        if self.a and self.a.startswith(ARTICLE_KIND_PREFIX):
+            return self.a
+        return None
 
 
 def _tag_values(tags, name):
@@ -148,6 +173,7 @@ def parse_goal(ev, now=None) -> GoalCard | None:
         if not _HEX64.match(eid):
             eid = nostr_utils.compute_event_id(ev)
         tags = ev.get("tags") or []
+        a = _tag_value(tags, "a") or None
 
         goal_relays = tuple(_tag_values(tags, "relays"))
         amount_msat = _tag_int(tags, "amount")
@@ -177,6 +203,7 @@ def parse_goal(ev, now=None) -> GoalCard | None:
             closed=closed,
             malformed=malformed,
             multi_beneficiary=multi_beneficiary,
+            a=a,
         )
     except Exception:
         return None
@@ -196,6 +223,84 @@ def goal_feed_filter(authors, limit: int = GOAL_FEED_LIMIT) -> dict:
 
 def goal_sub_id() -> str:
     return "nipw1123_goals"
+
+
+# ---------------------------------------------------------------------------
+# Article-goal binding (nipw2026-1210-article-goals-v1)
+# ---------------------------------------------------------------------------
+
+
+def event_goal_address(ev) -> str:
+    """a-tag address of a raw 9041 event ("" when absent). Client-side
+    match filter for relay responses — defense in depth against relays
+    that accept but ignore the #a REQ filter."""
+    if not isinstance(ev, dict) or ev.get("kind") != KIND_GOAL:
+        return ""
+    return _tag_value(ev.get("tags") or [], "a")
+
+
+def article_goal_filter(address: str, limit: int = 10) -> dict:
+    """REQ filter for goals bound to one article address
+    ("30023:<pk>:<d>"). Live-probed 2026-12-10: relay.primal.net indexes
+    #a on 9041 (publish + REQ round-trip verified); nos.lol accepts the
+    filter (EOSE, no NOTICE). Responses are STILL filtered client-side via
+    event_goal_address — some relays accept unknown tag filters silently
+    and ignore them."""
+    return {"kinds": [KIND_GOAL], "#a": [str(address)], "limit": int(limit)}
+
+
+def article_goal_sub_id(address: str) -> str:
+    digest = hashlib.sha256(str(address).encode()).hexdigest()[:16]
+    return f"nipw1210_ag_{digest}"
+
+
+def build_goal_event(
+    pubkey,
+    amount_msat,
+    relays,
+    content="",
+    closed_at=None,
+    a=None,
+    summary=None,
+    image=None,
+    created_at=None,
+) -> dict:
+    """Unsigned kind-9041 template (the client signs it). Tag order is
+    byte-exact to the spec test vector: amount, relays, closed_at, a,
+    then optional summary/image. relays is the goal's own relays tag —
+    the zap flow copies it verbatim (house rule)."""
+    tags = [
+        ["amount", str(int(amount_msat))],
+        ["relays", *[str(r) for r in relays]],
+    ]
+    if closed_at is not None:
+        tags.append(["closed_at", str(int(closed_at))])
+    if a:
+        tags.append(["a", str(a)])
+    if summary:
+        tags.append(["summary", str(summary)])
+    if image:
+        tags.append(["image", str(image)])
+    return {
+        "pubkey": pubkey,
+        "kind": KIND_GOAL,
+        "created_at": int(created_at) if created_at else int(time.time()),
+        "tags": tags,
+        "content": content,
+    }
+
+
+def build_goal_deletion(goal_id: str) -> dict:
+    """Unsigned kind-5 deletion of a goal — YakiHonne's exact form:
+    ["e", goal_id], ["k", "9041"]. _sign fills the pubkey from my_pubkey
+    (house contract); created_at is a required event field, so the builder
+    must set it (a missing one makes sign_event fail outright)."""
+    return {
+        "kind": KIND_DELETE,
+        "created_at": int(time.time()),
+        "tags": [["e", str(goal_id)], ["k", str(KIND_GOAL)]],
+        "content": "",
+    }
 
 
 # ---------------------------------------------------------------------------

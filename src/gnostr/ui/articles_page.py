@@ -61,7 +61,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango
 
-from .. import longform, markup, nostr_utils, vocab
+from .. import goals, longform, markup, nostr_utils, vocab
 from ..util import collapse as collapse_util
 
 AdwClamp = Adw.Clamp
@@ -550,6 +550,25 @@ class ArticleReaderPage(Gtk.Box):
         if self.zap_chip is not None or self.zap_btn is not None:
             body.append(zap_line)
 
+        # Funding goal (nipw2026-1210-article-goals-v1): when a 9041 goal's
+        # a-tag equals this article's address, a progress card renders here
+        # (Gtk.LevelBar + "X / Y sats" + verified supporter count + "ends
+        # <date>"). The author gets Add/Remove affordances instead of, or
+        # under, the card. One tiny REQ per opened article
+        # ({"kinds":[9041],"#a":[addr]}, joined across concurrent opens);
+        # draft previews skip it — an unpublished article has no address
+        # anyone else can fund yet. Optional affordance: nothing here may
+        # blank the article (zap_btn precedent above).
+        self.goal_box = None
+        self._goal_card = None
+        if not getattr(self, "_draft", False) and getattr(card, "address", ""):
+            self.goal_box = Gtk.Box(
+                orientation=Gtk.Orientation.VERTICAL, spacing=6
+            )
+            self.goal_box.set_visible(False)
+            body.append(self.goal_box)
+            self._fetch_goal()
+
         if card.summary:
             summ = Gtk.Label(label=card.summary)
             summ.set_wrap(True)
@@ -729,6 +748,162 @@ class ArticleReaderPage(Gtk.Box):
         from ..zaps.ui import start_zap
         start_zap(self.main_window, self.card.pubkey,
                   event=(self.card.id, longform.KIND_ARTICLE))
+
+    # ----- funding goal (nipw2026-1210-article-goals-v1) -----
+
+    def _fetch_goal(self):
+        """One-shot {"kinds":[9041],"#a":[addr]} REQ via the client (tiny
+        per-article filter, spec Librem-5 note). getattr-guarded: house
+        fakes without the longform fetch surface render the author
+        affordance immediately instead of hanging on a settle that never
+        comes."""
+        fetch = getattr(self.client, "fetch_article_goals", None)
+        if fetch is None:
+            self._render_goal_affordance(None)
+            return
+        try:
+            fetch(self.card, self._on_goals_done)
+        except Exception:
+            self._render_goal_affordance(None)
+
+    def _on_goals_done(self, events, meta=None):
+        """Settle callback (client guarantees exactly-once on the main
+        context). Newest well-formed goal for THIS address wins — one live
+        goal per article (NIP-33-style posture); older a-tagged goals are
+        superseded, never stacked."""
+        best = None
+        for ev in events or []:
+            try:
+                g = goals.parse_goal(ev)
+            except Exception:
+                g = None
+            if g is None or g.article_address != self.card.address:
+                continue
+            if best is None or g.created_at > best.created_at:
+                best = g
+        self._render_goal_affordance(best)
+
+    def _clear_goal_box(self):
+        child = self.goal_box.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            self.goal_box.remove(child)
+            child = nxt
+
+    def _render_goal_affordance(self, goal):
+        if self.goal_box is None:
+            return
+        self._clear_goal_box()
+        self._goal_card = goal
+        my_pk = getattr(self.main_window, "pub_key", None)
+        mine = bool(my_pk) and self.card.pubkey == my_pk
+        if goal is not None:
+            if goals.tally_enabled():
+                self._render_goal_progress(self.goal_box, goal)
+            if mine:
+                remove = Gtk.Button(label="Remove goal")
+                remove.add_css_class("flat")
+                remove.add_css_class("dim-label")
+                remove.set_halign(Gtk.Align.START)
+                remove.connect("clicked", self._on_goal_remove)
+                self.goal_box.append(remove)
+            self.goal_box.set_visible(True)
+            return
+        if mine:
+            add = Gtk.Button(label="Add funding goal")
+            add.add_css_class("flat")
+            add.add_css_class("suggested-action")
+            add.set_halign(Gtk.Align.START)
+            add.connect("clicked", self._on_goal_add)
+            self.goal_box.append(add)
+            self.goal_box.set_visible(True)
+
+    def _render_goal_progress(self, box, goal):
+        """Progress card — VERIFIED receipts only (the zaps table holds
+        signature-verified, bolt11-deduped rows; the same anti-fraud
+        posture YakiHonne shipped for article totals). Local arithmetic
+        over rows already fetched: no new network, no new decode."""
+        try:
+            rows = self.db.zaps_for_event(goal.id) or []
+        except Exception:
+            rows = []
+        progress = goals.tally_verified_zaps(goal, rows)
+        if progress is None:
+            return
+        senders = {
+            r.get("sender")
+            for r in rows
+            if r.get("sender") and (r.get("msat") or 0) > 0
+        }  # a 0-sat receipt is not a supporter
+        supporters = len(senders) or progress.matched
+        head = Gtk.Label(label=goal.summary or "Funding goal")
+        head.add_css_class("heading")
+        head.set_xalign(0)
+        head.set_wrap(True)
+        box.append(head)
+        bar = Gtk.LevelBar()
+        bar.set_min_value(0)
+        bar.set_max_value(goal.amount_msat)
+        bar.set_value(min(progress.sum_msat, goal.amount_msat))
+        bar.set_hexpand(True)
+        box.append(bar)
+        line = (
+            f"{progress.sum_msat // 1000:,} / {goal.amount_msat // 1000:,} sats"
+            f" · {supporters} supporter"
+            f"{'s' if supporters != 1 else ''}"
+        )
+        if goal.closed_at:
+            line += " · ends " + time.strftime(
+                "%Y-%m-%d", time.gmtime(goal.closed_at)
+            )
+        if goal.closed:
+            line += " · closed"
+        lbl = Gtk.Label(label=line)
+        lbl.add_css_class("caption")
+        lbl.add_css_class("dim-label")
+        lbl.set_xalign(0)
+        lbl.set_wrap(True)
+        box.append(lbl)
+
+    def _on_goal_add(self, _btn):
+        from ..zaps.ui import ArticleGoalDialog
+        ArticleGoalDialog(self.main_window, self._create_goal).present()
+
+    def _create_goal(self, sats, closed_at):
+        """Composer callback: build the unsigned 9041 (a-tag = this
+        article's address, relays tag = the author's write relays) and hand
+        it to client.publish_article_goal — the client signs once
+        (sign-then-gate) and fans to write relays ∪ goal relays. This page
+        signs nothing. On accept, render optimistically (comment-composer
+        precedent); the relay echo + later kind-5 delete handle the rest."""
+        try:
+            relays = sorted(self.client._goal_write_relays())
+        except Exception:
+            relays = []
+        if not relays:
+            return False
+        event = goals.build_goal_event(
+            self.card.pubkey,
+            sats * 1000,
+            relays,
+            content="Fund this article",
+            closed_at=closed_at,
+            a=self.card.address,
+        )
+        publish = getattr(self.client, "publish_article_goal", None)
+        if publish is None or not publish(event):
+            return False
+        self._render_goal_affordance(goals.parse_goal(event))
+        return True
+
+    def _on_goal_remove(self, _btn):
+        goal = getattr(self, "_goal_card", None)
+        if goal is None:
+            return
+        delete = getattr(self.client, "delete_article_goal", None)
+        if delete is None or not delete(goal.id, goal.goal_relays):
+            return
+        self._render_goal_affordance(None)
 
     def _on_body_toggle(self, _btn):
         """House collapse toggle (post_widget.py:529-541 / thread_view hero):
