@@ -511,6 +511,10 @@ class MainWindow(Adw.ApplicationWindow):
         view = FindPeopleView(self)
         page = Adw.NavigationPage(title=vocab.text("fyp_title"), child=view)
         self.content_nav.push(page)
+        # Close the collapsed sidebar so the page is actually visible when
+        # this is invoked outside on_menu_selected (which closes it for menu
+        # taps). Harmless no-op when content is already shown.
+        self.split_view.set_show_content(True)
 
     def show_dm_inbox(self):
         """Open the DM inbox (Messages page)."""
