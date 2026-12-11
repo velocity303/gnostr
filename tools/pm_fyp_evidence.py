@@ -231,7 +231,8 @@ def scroll_into(widget):
                 # no-ops — measured on the phone); use the get_y() method.
                 # rect.get_y() is the widget top relative to the viewport
                 # top, so adding it to the current value lands the widget
-                # at the viewport top (minus 8px breathing room).
+                # at the viewport top (minus 8px breathing room; the
+                # adjustment clamps at max scroll on its own).
                 adj = sw.get_vadjustment()
                 adj.set_value(adj.get_value() + rect.get_y() - 8)
                 return False
