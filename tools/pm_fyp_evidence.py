@@ -208,16 +208,25 @@ def step_packs(win):
 
 
 def scroll_into(widget):
-    """GTK 4.10 scroll_to with a grab_focus fallback (phosh viewport)."""
+    """Scroll a widget to the top of its ScrolledWindow ancestor by driving
+    the vadjustment directly. GtkWidget.scroll_to is ABSENT from the phone's
+    bindings (measured: hasattr False on the flatpak runtime), so the old
+    scroll_to call always fell through to grab_focus and frames came back
+    byte-identical."""
+    sw = widget.get_parent()
+    while sw is not None and not isinstance(sw, Gtk.ScrolledWindow):
+        sw = sw.get_parent()
+    if sw is None:
+        return
     try:
-        widget.scroll_to(
-            None, Gtk.ScrollType.MAKE_VISIBLE, 0.0, 0.0, 0.0, 0.0
-        )
+        bounds = widget.compute_bounds(sw)
     except Exception:
-        try:
-            widget.grab_focus()
-        except Exception:
-            pass
+        bounds = None
+    if bounds is None:
+        return
+    adj = sw.get_vadjustment()
+    # bounds.y is relative to the scroller's CURRENT viewport top
+    adj.set_value(adj.get_value() + bounds.y - 8)
 
 
 def after_packs(win):
