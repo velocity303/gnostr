@@ -250,6 +250,11 @@ class CreateAccountWindow(Adw.Window):
         dlg = EditProfileDialog(self.client, self.main_window)
         dlg.present()
 
+        # H1 (spec nipw-welcome-wizard-v1 §3.2): arm the welcome wizard —
+        # MainWindow presents it when the profile dialog above closes
+        # (the arm entry locates the dialog via the toplevel list itself).
+        getattr(self.main_window, "arm_welcome", lambda: None)()
+
         def _surface_share_card(*_):
             # First launch after key creation: surface the share card once
             # (spec nipw-find-your-people-v1 §5.6) — right after the profile

@@ -422,7 +422,10 @@ class MainWindow(Adw.ApplicationWindow):
             # Missing-schema probe before Settings.new: an absent compiled
             # schema aborts GLib fatally, not catchable (see util/collapse).
             source = Gio.SettingsSchemaSource.get_default()
-            if source is None or source.lookup("tech.livingonlinux.gnostr", True) is None:
+            if (
+                source is None
+                or source.lookup("tech.livingonlinux.gnostr", True) is None
+            ):
                 return True  # same hard fallback as the except branch
             return Gio.Settings.new("tech.livingonlinux.gnostr").get_boolean(
                 "groups-enabled"
@@ -515,9 +518,7 @@ class MainWindow(Adw.ApplicationWindow):
         if not self.client.sync_followers():
             self.add_toast(Adw.Toast(title="Follow Sync: not logged in"))
         else:
-            self.add_toast(
-                Adw.Toast(title=vocab.text("follow_sync_toast"))
-            )
+            self.add_toast(Adw.Toast(title=vocab.text("follow_sync_toast")))
 
     def show_follows(self, owner_pubkey):
         """Open the Follows list for any owner (own or foreign profile)."""
@@ -732,10 +733,111 @@ class MainWindow(Adw.ApplicationWindow):
 
     def on_logout_clicked(self):
         KeyManager.delete_key()
+        # spec nipw-welcome-wizard-v1 §2.1: deleting the account resets the
+        # wizard sentinel so a fresh create on this install is offered again.
+        try:
+            from .ui.welcome import welcome_set
+
+            welcome_set("welcome-stage", 0)
+        except Exception:
+            pass
         self.main_stack.set_visible_child_name("login")
         self.client.set_keys(None, None)
         self._stop_appdata_sync()
         self._refresh_key_banner()
+
+    # -- welcome wizard + reveal (spec nipw-welcome-wizard-v1 §3.2) ----------
+
+    def arm_welcome(self):
+        """H1+H2 entry: called by CreateAccountWindow._finish right after the
+        profile bootstrap dialog is presented. H1 sets the runtime flag +
+        stage sentinel (stage bookkeeping runs even when the kill switch is
+        off, §2.3); H2 arms the wizard for the profile dialog's close."""
+        self.created_this_launch = True
+        self._welcome_pending = False
+        try:
+            from .ui.welcome import welcome_get, welcome_set, wizard_should_show
+
+            stage_before = welcome_get("welcome-stage")
+            enabled = welcome_get("welcome-wizard-enabled")
+            welcome_set("welcome-stage", 1)
+            self._welcome_pending = wizard_should_show(stage_before, True, enabled)
+        except Exception:
+            pass
+        dlg = self._find_profile_dialog()
+        if dlg is not None:
+            # EditProfileDialog is an Adw.Window: its Save button calls
+            # close(), which HIDES it (emits close-request, never destroy).
+            # A destroy-only connect meant the wizard never presented in
+            # production — device evidence phase A caught this. Deferred via
+            # idle_add so the wizard presents after the close completes;
+            # _welcome_present's pending flag makes double-fire a no-op.
+            # The handler MUST return False: a truthy close-request return
+            # would veto the close (GLib.idle_add returns a truthy source id).
+            def _defer_present(*_a):
+                GLib.idle_add(self._welcome_present)
+                return False
+
+            dlg.connect("destroy", _defer_present)
+            dlg.connect("close-request", _defer_present)
+        else:
+            self._welcome_present()
+
+    def _find_profile_dialog(self):
+        """The EditProfileDialog CreateAccountWindow._finish just presented:
+        a modal transient of this window. Located via the toplevel list so
+        onboarding.py needs no change beyond its single appended line."""
+        try:
+            from .dialogs import EditProfileDialog
+
+            # PyGObject returns a plain Python list here (not a Gio.ListModel)
+            tops = Gtk.Window.list_toplevels()
+            for w in tops:
+                if isinstance(w, EditProfileDialog) and w.get_transient_for() is self:
+                    return w
+        except Exception:
+            pass
+        return None
+
+    def _welcome_present(self):
+        """H2: present the wizard only when the V1 predicate passed at arm
+        time. When wizard_should_show is False nothing is constructed."""
+        if not getattr(self, "_welcome_pending", False):
+            return
+        self._welcome_pending = False
+        try:
+            from .ui import welcome as welcome_mod
+
+            win = welcome_mod.WelcomeWizard(self)
+            win.present()
+        except Exception:
+            pass
+
+    def _evaluate_reveal(self):
+        """H4 (one-shot, ~60 s after login): the reveal card, at most once
+        per install. Counters are client-side only (events/following tables,
+        no network). Returns False so the timer never repeats."""
+        try:
+            from .ui.welcome import RevealWindow, reveal_eligible, welcome_get
+
+            if welcome_get("reveal-shown"):
+                return False
+            db = getattr(self, "db", None)
+            pub_key = getattr(self, "pub_key", None)
+            if db is None or not pub_key:
+                return False
+            follows = len(db.get_following_list(pub_key))
+            posts = db.count_own_posts(pub_key)
+            replies = db.count_replies_to_mine(pub_key)
+            if not reveal_eligible(
+                welcome_get("session-count"), follows, posts, replies, False
+            ):
+                return False
+            win = RevealWindow(self.client, self)
+            win.present()
+        except Exception:
+            pass
+        return False
 
     def on_export_key_clicked(self):
         from .dialogs import ExportKeyDialog
@@ -918,7 +1020,11 @@ class MainWindow(Adw.ApplicationWindow):
                 w = TrustStubWidget(self, pubkey, content, eid)
             else:
                 w = PostWidget(
-                    self, pubkey, content, eid, tags,
+                    self,
+                    pubkey,
+                    content,
+                    eid,
+                    tags,
                     collapse_cap=collapse_util.collapse_chars(),
                 )
             # Slot into the correct time position (newest-at-top), not a blind
@@ -1348,9 +1454,7 @@ class MainWindow(Adw.ApplicationWindow):
             # Re-arm the skip toast for the next DOWN episode (A.2.4).
             self._tor_toast_shown = False
             if n:
-                self.add_toast(
-                    Adw.Toast(title=vocab.text("tor_toast_conn"), timeout=5)
-                )
+                self.add_toast(Adw.Toast(title=vocab.text("tor_toast_conn"), timeout=5))
         elif state in ("down", "disabled") and n:
             # One-time toast per episode: never per-relay, never per-probe.
             if not self._tor_toast_shown:
@@ -1442,6 +1546,26 @@ class MainWindow(Adw.ApplicationWindow):
         refresh_goals = getattr(self, "_refresh_goals_row", None)
         if callable(refresh_goals):
             GLib.idle_add(refresh_goals)
+        # H3 (spec nipw-welcome-wizard-v1 §3.2): one meaningful session per
+        # login; the counter resets when the signed-in account changes.
+        try:
+            from .ui.welcome import welcome_get, welcome_set
+
+            if welcome_get("session-account") != self.pub_key:
+                welcome_set("session-account", self.pub_key)
+                welcome_set("session-count", 1)
+            else:
+                welcome_set("session-count", welcome_get("session-count") + 1)
+        except Exception:
+            pass
+        # H4 (spec §3.2): one-shot reveal evaluation ~60 s after login, armed
+        # once per app start (re-evaluated on the next start if it misses).
+        if not getattr(self, "_reveal_timer_armed", False):
+            self._reveal_timer_armed = True
+            try:
+                GLib.timeout_add_seconds(60, self._evaluate_reveal)
+            except Exception:
+                pass
 
     def switch_feed(self, feed_type):
         self.active_feed_type = feed_type
@@ -1522,9 +1646,7 @@ class MainWindow(Adw.ApplicationWindow):
                 ordered += [friends[lid] for lid in sorted(friends)]
             active, _dropped, _total = nip51.overlay_sets(ordered, disabled)
             self._shield_signature = signature
-            self._shield_state = (
-                (self.db.get_mute_state(), active) if active else None
-            )
+            self._shield_state = (self.db.get_mute_state(), active) if active else None
         return self._shield_state
 
     def shield_feed_filter(self):

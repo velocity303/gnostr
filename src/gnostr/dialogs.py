@@ -31,6 +31,9 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.set_modal(True)
         self.set_title("Settings")
         self.client = nostr_client
+        # H5 (spec nipw-welcome-wizard-v1): the Welcome rows route to the
+        # main window (wizard + reveal are main-window surfaces).
+        self.parent_window = parent_window
         # url -> {"row": ExpanderRow, "switches": {...}, "details": {...}}
         self.relay_rows = {}
         self._log_lines = collections.deque(maxlen=200)
@@ -59,6 +62,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.add(self.network_page)
 
         self._build_account_group()
+        self._build_welcome_group()
         self._build_relay_page()
         self._build_upload_group(self.media_page)
         self._build_feed_display_group(self.media_page)
@@ -152,6 +156,33 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         if parent is not None and hasattr(parent, "on_export_key_clicked"):
             parent.on_export_key_clicked()
         self._refresh_key_health()
+
+    # -- Welcome group (spec nipw-welcome-wizard-v1 §3.2 H5) ------------------
+
+    def _build_welcome_group(self):
+        """Manual re-run + reveal re-view. The wizard is allowed here
+        regardless of welcome-stage (explicit user request); closing it
+        still persists stage=2 (the wizard owns that bookkeeping)."""
+        from .ui.welcome import WELCOME_STRINGS
+
+        g = Adw.PreferencesGroup(title="Welcome")
+        self.account_page.add(g)
+        r1 = Adw.ActionRow(title=WELCOME_STRINGS["settings_rerun"])
+        r1.connect("activated", self._on_rerun_welcome)
+        g.add(r1)
+        r2 = Adw.ActionRow(title=WELCOME_STRINGS["settings_reveal"])
+        r2.connect("activated", self._on_show_reveal)
+        g.add(r2)
+
+    def _on_rerun_welcome(self, *_a):
+        from .ui.welcome import WelcomeWizard
+
+        WelcomeWizard(self.parent_window).present()
+
+    def _on_show_reveal(self, *_a):
+        from .ui.welcome import RevealWindow
+
+        RevealWindow(self.client, self.parent_window).present()
 
     # -- Relays page (spec §B.2) ---------------------------------------------
 
