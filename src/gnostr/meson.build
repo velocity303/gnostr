@@ -17,6 +17,7 @@ install_data(
     'media_resolver.py',
     'video_probe.py',
     'debug_resize.py',
+    'proxy_env.py',
     'key_manager.py',
     'nip49.py',
     'nostr_utils.py',
