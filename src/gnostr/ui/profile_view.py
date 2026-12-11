@@ -2,12 +2,13 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gtk, Adw, Gdk, GLib, Pango
-from .post_widget import PostWidget, TrustStubWidget
-from ..renderer import ContentRenderer, ImageLoader, VideoPlayer
+from gi.repository import Adw, Gdk, GLib, Gtk, Pango
+
+from .. import profile_nips, vocab
 from ..nostr_utils import hex_to_npub
-from .. import profile_nips
+from ..renderer import ContentRenderer, ImageLoader, VideoPlayer
 from ..util import collapse as collapse_util
+from .post_widget import PostWidget, TrustStubWidget
 
 
 class ProfileView(Adw.Bin):
@@ -125,7 +126,7 @@ class ProfileView(Adw.Bin):
         npub_box.append(lbl_npub)
 
         btn_copy = Gtk.Button(icon_name="edit-copy-symbolic", css_classes=["flat"])
-        btn_copy.set_tooltip_text("Copy npub")
+        btn_copy.set_tooltip_text(vocab.text("copy_npub_tip"))
         btn_copy.connect("clicked", lambda b: self.copy_to_clipboard(npub))
         npub_box.append(btn_copy)
 
@@ -230,7 +231,10 @@ class ProfileView(Adw.Bin):
                 from ..zaps.lnurl import zapable_profile
 
                 if zapable_profile(prof):
-                    self.btn_zap = Gtk.Button(label="Zap", css_classes=["pill"])
+                    self.btn_zap = Gtk.Button(
+                        label=vocab.text("zap_btn_label"), css_classes=["pill"]
+                    )
+                    vocab.attach(self.btn_zap, "zap_btn_label")
                     self.btn_zap.connect(
                         "clicked",
                         lambda b: self._on_zap(),
@@ -252,7 +256,7 @@ class ProfileView(Adw.Bin):
 
             btn_sync = Gtk.Button(label="Sync Follows", css_classes=["pill"])
             btn_sync.set_halign(Gtk.Align.CENTER)
-            btn_sync.set_tooltip_text("Push follows to relays")
+            btn_sync.set_tooltip_text(vocab.text("sync_follows_tip"))
             btn_sync.connect("clicked", lambda b: self.main_window.sync_follows())
             header.append(btn_sync)
 
@@ -270,7 +274,7 @@ class ProfileView(Adw.Bin):
         for ev in posts:
             # trust-shield-v1 §3.2: profile posts collapse per policy (same
             # ladder as the feed; flag off => always normal). The event rides
-            # along for the nipw-bot-guard-v1 reply-timing rung.
+            # along for the nipw-bot-guard-v1 + spam-rungs-v1 rungs.
             if self.main_window.client.trust_shield_decide(
                 ev["pubkey"], event=ev
             ) == "collapse":
@@ -377,7 +381,7 @@ class ProfileView(Adw.Bin):
             return
         provider = Gdk.ContentProvider.new_for_value(text)
         clipboard.set_content(provider)
-        toast = Adw.Toast(title="Copied npub")
+        toast = Adw.Toast(title=vocab.text("copied_npub_toast"))
         self.main_window.toast_overlay.add_toast(toast)
 
     def _on_zap(self):

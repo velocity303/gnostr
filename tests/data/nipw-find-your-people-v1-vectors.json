@@ -1,0 +1,397 @@
+{
+ "spec_id": "nipw-find-your-people-v1",
+ "generated_from": "gnostr origin/main f74e547 worktree gt/",
+ "keys": {
+  "curator_pubkey": "eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd",
+  "newcomer_pubkey": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+  "member1": "402c1a9aecc3846c2a524aeacdbe1ec9470b59020bae0bcee4206932e92f909b",
+  "member2": "52a16cdc6558b23b2c19c76162f49ee48ebaa0042b0ec64f43b3b26632d564b8",
+  "member3": "aac9bcb794d18acf98e9191da39bc761491dcd7a15497f2456c3df46ea64f6ea",
+  "friend1": "7d88d3509252c31372423bc320d12238ec0967c0473c931f0eaf1ed3c9fffa6e",
+  "derivation": "pubkey = secp256k1(sha256('gnostr-fyp-v1|<label>'))"
+ },
+ "V0_canonical_nip19": {
+  "npub_decode": {
+   "input": "npub10elfcs4fr0l0r8af98jlmgdh9c8tcxjvz9qkw038js35mp4dma8qzvjptg",
+   "expected_hex": "7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e",
+   "got_hex": "7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d86addf4e",
+   "pass": true
+  },
+  "nprofile_decode": {
+   "input": "nprofile1qqsrhuxx8l9ex335q7he0f09aej04zpazpl0ne2cgukyawd24mayt8gpp4mhxue69uhhytnc9e3k7mgpz4mhxue69uhkg6nzv9ejuumpv34kytnrdaksjlyr9p",
+   "expected": [
+    "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d",
+    [
+     "wss://r.x.com",
+     "wss://djbas.sadkb.com"
+    ]
+   ],
+   "got": [
+    "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d",
+    [
+     "wss://r.x.com",
+     "wss://djbas.sadkb.com"
+    ]
+   ],
+   "pass": true
+  },
+  "nprofile_encode_roundtrip": {
+   "expected_string": "nprofile1qqsrhuxx8l9ex335q7he0f09aej04zpazpl0ne2cgukyawd24mayt8gpp4mhxue69uhhytnc9e3k7mgpz4mhxue69uhkg6nzv9ejuumpv34kytnrdaksjlyr9p",
+   "got_string": "nprofile1qqsrhuxx8l9ex335q7he0f09aej04zpazpl0ne2cgukyawd24mayt8gpp4mhxue69uhhytnc9e3k7mgpz4mhxue69uhkg6nzv9ejuumpv34kytnrdaksjlyr9p",
+   "pass": true
+  }
+ },
+ "V1_pack_event_39089": {
+  "event": {
+   "pubkey": "eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd",
+   "created_at": 1800000000,
+   "kind": 39089,
+   "tags": [
+    [
+     "d",
+     "gnostr-pack/seed-crypto-curious"
+    ],
+    [
+     "title",
+     "Crypto-Curious Starter Pack"
+    ],
+    [
+     "description",
+     "A gentle first follow set for people curious about crypto."
+    ],
+    [
+     "p",
+     "402c1a9aecc3846c2a524aeacdbe1ec9470b59020bae0bcee4206932e92f909b"
+    ],
+    [
+     "p",
+     "52a16cdc6558b23b2c19c76162f49ee48ebaa0042b0ec64f43b3b26632d564b8"
+    ],
+    [
+     "p",
+     "aac9bcb794d18acf98e9191da39bc761491dcd7a15497f2456c3df46ea64f6ea"
+    ]
+   ],
+   "content": "",
+   "id": "3536175d19b37ae3d165381a7d048e18f484c233277f13d3e61c8cbe2373faaf",
+   "sig": "6165d9e15cb46926fd8bf8359586245ea6dcc11049e757c1698679c50d238144c52c16154a07ee6e3e7cc189cb5abd607e2c0546929d0fe2fcd8bf40a0b5c8c3"
+  },
+  "sig_verify": true,
+  "event_id_recomputed_matches": true,
+  "address": "39089:eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd:gnostr-pack/seed-crypto-curious",
+  "discovery_filter": {
+   "kinds": [
+    39089
+   ],
+   "authors": [
+    "eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd"
+   ]
+  },
+  "direct_filter": {
+   "kinds": [
+    39089
+   ],
+   "authors": [
+    "eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd"
+   ],
+   "#d": [
+    "gnostr-pack/seed-crypto-curious"
+   ]
+  }
+ },
+ "V2_pack_apply_kind3": {
+  "input_existing_tags": [
+   [
+    "p",
+    "7d88d3509252c31372423bc320d12238ec0967c0473c931f0eaf1ed3c9fffa6e",
+    "",
+    "Pal"
+   ]
+  ],
+  "pack_members": [
+   "402c1a9aecc3846c2a524aeacdbe1ec9470b59020bae0bcee4206932e92f909b",
+   "52a16cdc6558b23b2c19c76162f49ee48ebaa0042b0ec64f43b3b26632d564b8",
+   "aac9bcb794d18acf98e9191da39bc761491dcd7a15497f2456c3df46ea64f6ea"
+  ],
+  "expected_merged_tags": [
+   [
+    "p",
+    "7d88d3509252c31372423bc320d12238ec0967c0473c931f0eaf1ed3c9fffa6e",
+    "",
+    "Pal"
+   ],
+   [
+    "p",
+    "402c1a9aecc3846c2a524aeacdbe1ec9470b59020bae0bcee4206932e92f909b",
+    "",
+    ""
+   ],
+   [
+    "p",
+    "52a16cdc6558b23b2c19c76162f49ee48ebaa0042b0ec64f43b3b26632d564b8",
+    "",
+    ""
+   ],
+   [
+    "p",
+    "aac9bcb794d18acf98e9191da39bc761491dcd7a15497f2456c3df46ea64f6ea",
+    "",
+    ""
+   ]
+  ],
+  "idempotent_reapply_tags": [
+   [
+    "p",
+    "7d88d3509252c31372423bc320d12238ec0967c0473c931f0eaf1ed3c9fffa6e",
+    "",
+    "Pal"
+   ],
+   [
+    "p",
+    "402c1a9aecc3846c2a524aeacdbe1ec9470b59020bae0bcee4206932e92f909b",
+    "",
+    ""
+   ],
+   [
+    "p",
+    "52a16cdc6558b23b2c19c76162f49ee48ebaa0042b0ec64f43b3b26632d564b8",
+    "",
+    ""
+   ],
+   [
+    "p",
+    "aac9bcb794d18acf98e9191da39bc761491dcd7a15497f2456c3df46ea64f6ea",
+    "",
+    ""
+   ]
+  ],
+  "idempotency_pass": true,
+  "signed_replaceable_kind3": {
+   "pubkey": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "created_at": 1800000001,
+   "kind": 3,
+   "tags": [
+    [
+     "p",
+     "7d88d3509252c31372423bc320d12238ec0967c0473c931f0eaf1ed3c9fffa6e",
+     "",
+     "Pal"
+    ],
+    [
+     "p",
+     "402c1a9aecc3846c2a524aeacdbe1ec9470b59020bae0bcee4206932e92f909b",
+     "",
+     ""
+    ],
+    [
+     "p",
+     "52a16cdc6558b23b2c19c76162f49ee48ebaa0042b0ec64f43b3b26632d564b8",
+     "",
+     ""
+    ],
+    [
+     "p",
+     "aac9bcb794d18acf98e9191da39bc761491dcd7a15497f2456c3df46ea64f6ea",
+     "",
+     ""
+    ]
+   ],
+   "content": "",
+   "id": "d43247d18ef9c7a1699876cf7f826dfca243bf97b73a803835f8e4c4e46b2dff",
+   "sig": "b74e4e69221dfd253b488aed32b4cb3c3429c053c5ca15ffcb9033de87200c407b7aa072b20d6ab645e6f14e51f295d9a879c4303ce90d5548739012a0507e5a"
+  },
+  "sig_verify": true,
+  "whole_pack_removal_expected_tags": [
+   [
+    "p",
+    "7d88d3509252c31372423bc320d12238ec0967c0473c931f0eaf1ed3c9fffa6e",
+    "",
+    "Pal"
+   ]
+  ],
+  "provenance_local_fixture": {
+   "pack_address": "39089:eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd:gnostr-pack/seed-crypto-curious",
+   "pack_author": "eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd",
+   "members": [
+    "402c1a9aecc3846c2a524aeacdbe1ec9470b59020bae0bcee4206932e92f909b",
+    "52a16cdc6558b23b2c19c76162f49ee48ebaa0042b0ec64f43b3b26632d564b8",
+    "aac9bcb794d18acf98e9191da39bc761491dcd7a15497f2456c3df46ea64f6ea"
+   ],
+   "applied_at": 1800000001
+  }
+ },
+ "V3_share_card_qr": {
+  "qr_payload": "nostr:nprofile1qqsp3mh9fgl2fy27e4aye9vg9scty9ze3v9n3qc7hhewrdvqqcuwvrcpp4mhxue69uhkummn9ekx7mqprpmhxue69uhhyetvv9ujuumwdae8gtnnda3kjctv2v5fgz",
+  "npub_fallback": "nostr:npub1rrhw2j375jg4ant6fj2cstpskg29nzct8zp3a00jux6cqp3cuc8sfzefld",
+  "nprofile": "nprofile1qqsp3mh9fgl2fy27e4aye9vg9scty9ze3v9n3qc7hhewrdvqqcuwvrcpp4mhxue69uhkummn9ekx7mqprpmhxue69uhhyetvv9ujuumwdae8gtnnda3kjctv2v5fgz",
+  "decode_roundtrip": {
+   "pubkey": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "relays": [
+    "wss://nos.lol",
+    "wss://relay.snort.social"
+   ],
+   "pass": true
+  },
+  "scan_reuse_via_resolve": true
+ },
+ "V4_resolve_table": [
+  {
+   "input": "npub1rrhw2j375jg4ant6fj2cstpskg29nzct8zp3a00jux6cqp3cuc8sfzefld",
+   "expect": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "got": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "pass": true
+  },
+  {
+   "input": "  nostr:npub1rrhw2j375jg4ant6fj2cstpskg29nzct8zp3a00jux6cqp3cuc8sfzefld\n",
+   "expect": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "got": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "pass": true
+  },
+  {
+   "input": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "expect": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "got": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "pass": true
+  },
+  {
+   "input": "nprofile1qqsp3mh9fgl2fy27e4aye9vg9scty9ze3v9n3qc7hhewrdvqqcuwvrcpp4mhxue69uhkummn9ekx7mqprpmhxue69uhhyetvv9ujuumwdae8gtnnda3kjctv2v5fgz",
+   "expect": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "got": "18eee54a3ea4915ecd7a4c95882c30b214598b0b38831ebdf2e1b5800638e60f",
+   "pass": true
+  },
+  {
+   "input": "nprofile1qqsrhuxx8l9ex335q7he0f09aej04zpazpl0ne2cgukyawd24mayt8gpp4mhxue69uhhytnc9e3k7mgpz4mhxue69uhkg6nzv9ejuumpv34kytnrdaksjlyr9p",
+   "expect": "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d",
+   "got": "3bf0c63fcb93463407af97a5e5ee64fa883d107ef9e558472c4eb9aaaefa459d",
+   "pass": true
+  },
+  {
+   "input": "npub1qq0notarealkeyqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+   "expect": null,
+   "got": null,
+   "pass": true
+  },
+  {
+   "input": "",
+   "expect": null,
+   "got": null,
+   "pass": true
+  },
+  {
+   "input": "alice@example.com",
+   "expect": null,
+   "got": null,
+   "pass": true
+  }
+ ],
+ "V5_live_corroboration": {
+  "counts_by_relay_kind": {
+   "wss://nos.lol": {
+    "3": 100,
+    "30000": 100,
+    "39089": 64
+   },
+   "wss://nostr.wine": {
+    "3": 100,
+    "30000": 7,
+    "39089": 10
+   },
+   "wss://relay.primal.net": {
+    "3": 100,
+    "30000": 100,
+    "39089": 73
+   },
+   "wss://nostr.land": {
+    "3": 39,
+    "30000": 7,
+    "39089": 3
+   },
+   "wss://relay.snort.social": {
+    "3": 100,
+    "30000": 27,
+    "39089": 5
+   }
+  },
+  "samples": [
+   {
+    "relay": "wss://nos.lol",
+    "id": "2d76a4736024fc4c8e8ebd3ed7098491d98c10fb323a6fd80c2ec9e047e2dfb9",
+    "pubkey": "5983bbb5da1c94d2",
+    "d": "starter-ar",
+    "title": "Kyrn Regional Starter Pack (starter-ar)",
+    "p_count": 1,
+    "created_at": 1796330763
+   },
+   {
+    "relay": "wss://nos.lol",
+    "id": "f9668f26e38afa35a0a6a6daab904b650ebc21386fc340759e2470dc49aacb9f",
+    "pubkey": "5983bbb5da1c94d2",
+    "d": "starter-ja",
+    "title": "Kyrn Regional Starter Pack (starter-ja)",
+    "p_count": 2,
+    "created_at": 1796330763
+   },
+   {
+    "relay": "wss://nostr.wine",
+    "id": "214a9137b0a271283de01fad522c0d855b24aa527e0ad0f6f66f42fb0a1736b9",
+    "pubkey": "c1e9ab3a56a2ab6c",
+    "d": "2bf825f4-7ea0-4567-9145-70b80f9345ad",
+    "title": "News",
+    "p_count": 103,
+    "created_at": 1796134531
+   },
+   {
+    "relay": "wss://nostr.wine",
+    "id": "b8727a2912ce30853e8f172cb6364012da27f7f70559a1f1c2689ba2dda68aa8",
+    "pubkey": "dace63b00c42e6e0",
+    "d": "jzdtt8cv2cfe",
+    "title": "Following Jesus \u271d\ufe0f\ud80c\udd66\ud80c\udd66\ud80c\udd66",
+    "p_count": 192,
+    "created_at": 1795720100
+   },
+   {
+    "relay": "wss://relay.primal.net",
+    "id": "7eb9c571a6575a0161baa59c3136da5f178c8020c9e1833efcce81c7d3d2e861",
+    "pubkey": "5983bbb5da1c94d2",
+    "d": "starter-global",
+    "title": "Kyrn Global Starter Pack",
+    "p_count": 25,
+    "created_at": 1796335263
+   },
+   {
+    "relay": "wss://relay.primal.net",
+    "id": "2d76a4736024fc4c8e8ebd3ed7098491d98c10fb323a6fd80c2ec9e047e2dfb9",
+    "pubkey": "5983bbb5da1c94d2",
+    "d": "starter-ar",
+    "title": "Kyrn Regional Starter Pack (starter-ar)",
+    "p_count": 1,
+    "created_at": 1796330763
+   }
+  ]
+ },
+ "V6_pack_share_naddr": {
+  "coord": {
+   "kind": 39089,
+   "pubkey": "eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd",
+   "d": "gnostr-pack/seed-crypto-curious"
+  },
+  "relays": [
+   "wss://nos.lol",
+   "wss://relay.primal.net"
+  ],
+  "tlv_bytes_hex": "001f676e6f7374722d7061636b2f736565642d63727970746f2d637572696f7573010d7773733a2f2f6e6f732e6c6f6c01167773733a2f2f72656c61792e7072696d616c2e6e65740220eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd0304000098b1",
+  "naddr": "naddr1qq0kwmn0wd68yttsv93kktmnv4jkgttrwfuhqar0943h2unfda6hxqgdwaehxw309ahx7uewd3hkcqgkwaehxw309aex2mrp0yh8qunfd4skctnwv46qyg8tznrzawy2ef2tsqhudc9g9mmp2egzezkf0p372c6d22lhrffal5psgqqqnzcshy85fp",
+  "decode_via_gnostr_decode_naddr": [
+   39089,
+   "eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd",
+   "gnostr-pack/seed-crypto-curious",
+   [
+    "wss://nos.lol",
+    "wss://relay.primal.net"
+   ]
+  ],
+  "resolve_profile_identifier_nostr_prefixed": "eb14c62eb88aca54b802fc6e0a82ef6156502c8ac97863e5634d52bf71a53dfd",
+  "pass": true,
+  "note": "TLV per canonical NIP-19: t0=identifier(d-tag) for naddr, t1=relay ascii repeatable, t2=author pubkey, t3=kind u32 BE. Order fixed here; decoders must accept any order and ignore unknown TLVs per NIP-19. Built from V1's byte-exact event; verified against merged-main decode_naddr + resolve_profile_identifier."
+ }
+}

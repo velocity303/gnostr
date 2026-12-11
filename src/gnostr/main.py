@@ -9,12 +9,12 @@ import gi
 
 import gnostr
 
+from . import media_resolver, vocab
 from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
 from .key_manager import KeyManager, load_key_async
 from .renderer import ContentRenderer, ImageLoader
-from . import media_resolver
 from .ui.feed_view import FeedView
 from .ui.post_widget import PostWidget, TrustStubWidget
 from .ui.sidebar import Sidebar
@@ -280,6 +280,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._freshness_pulled = False
 
     def detect_display_metrics(self):
+        is_phone = False
         try:
             display = Gdk.Display.get_default()
             monitors = display.get_monitors()
@@ -288,6 +289,7 @@ class MainWindow(Adw.ApplicationWindow):
                 geo = monitor.get_geometry()
                 scale = monitor.get_scale_factor()
                 if geo.width < 600:
+                    is_phone = True
                     target_width = geo.width * scale
                     ImageLoader.MAX_WIDTH = int(target_width)
                     # Phone form factor (phosh): the 950x700 default gets
@@ -299,6 +301,9 @@ class MainWindow(Adw.ApplicationWindow):
                     ImageLoader.MAX_WIDTH = 800
         except Exception:
             ImageLoader.MAX_WIDTH = 800
+        # NIPW-UA vocabulary pass: first-run form-factor defaults
+        # (desktop ON / mobile OFF), applied exactly once per install.
+        vocab.ensure_defaults(is_phone=is_phone)
 
     def on_settings_clicked(self):
         win = RelayPreferencesWindow(self.client, self)
@@ -359,6 +364,8 @@ class MainWindow(Adw.ApplicationWindow):
         elif r_id == "profile":
             if self.pub_key:
                 self.show_profile(self.pub_key)
+        elif r_id == "find_people":
+            self.show_find_people()
         elif r_id == "search":
             self.show_search_dialog()
         elif r_id == "followers":
@@ -477,7 +484,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.add_toast(Adw.Toast(title="Follow Sync: not logged in"))
         else:
             self.add_toast(
-                Adw.Toast(title="Follow Sync published — watch Relay Activity")
+                Adw.Toast(title=vocab.text("follow_sync_toast"))
             )
 
     def show_follows(self, owner_pubkey):
@@ -491,6 +498,23 @@ class MainWindow(Adw.ApplicationWindow):
         view = FollowersListView(self, owner_pubkey, is_own=is_own)
         page = Adw.NavigationPage(title="Follows", child=view)
         self.content_nav.push(page)
+
+    def show_find_people(self):
+        """Find your people (spec nipw-find-your-people-v1 §9): share card +
+        friend-add + opt-in interest packs, one NavigationPage (phosh
+        posture — never a modal)."""
+        try:
+            from gnostr.ui.find_people import FindPeopleView
+        except ImportError:
+            from .ui.find_people import FindPeopleView
+
+        view = FindPeopleView(self)
+        page = Adw.NavigationPage(title=vocab.text("fyp_title"), child=view)
+        self.content_nav.push(page)
+        # Close the collapsed sidebar so the page is actually visible when
+        # this is invoked outside on_menu_selected (which closes it for menu
+        # taps). Harmless no-op when content is already shown.
+        self.split_view.set_show_content(True)
 
     def show_dm_inbox(self):
         """Open the DM inbox (Messages page)."""
@@ -848,8 +872,9 @@ class MainWindow(Adw.ApplicationWindow):
                     return
                 child = child.get_next_sibling()
             # trust-shield-v1 §3.1: live-inserted posts obey the same policy.
-            # nipw-bot-guard-v1: pass the row so a fast unfollowed reply
-            # collapses too (the client persisted it before emitting).
+            # nipw-bot-guard-v1 + spam-rungs-v1: pass the persisted row (the
+            # client persisted it before emitting) so both the reply-timing
+            # and duplicate rungs see its content.
             if (
                 self.client.trust_shield_decide(
                     pubkey, event=self.db.get_event_by_id(eid)
@@ -1279,7 +1304,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._tor_toast_shown = False
             if n:
                 self.add_toast(
-                    Adw.Toast(title="Tor connected — onion relays enabled", timeout=5)
+                    Adw.Toast(title=vocab.text("tor_toast_conn"), timeout=5)
                 )
         elif state in ("down", "disabled") and n:
             # One-time toast per episode: never per-relay, never per-probe.
@@ -1287,10 +1312,7 @@ class MainWindow(Adw.ApplicationWindow):
                 self._tor_toast_shown = True
                 self.add_toast(
                     Adw.Toast(
-                        title=(
-                            f"Tor proxy not reachable — {n} onion relay(s) "
-                            "inactive until Tor connects"
-                        ),
+                        title=vocab.text("tor_toast_down", n=n),
                         timeout=5,
                     )
                 )
@@ -1548,6 +1570,7 @@ class GnostrApp(Adw.Application):
         except Exception as e:
             print(f"GStreamer init failed: {e}")
         from . import debug_resize
+
         # Register CSS BEFORE presenting so the first window layout pass sees
         # the toast rule: narrow phones (e.g. Librem 5: 720 px panel at scale
         # 2 = 360 logical px) cannot fit libadwaita's fixed 368 px toast
@@ -1586,6 +1609,15 @@ class GnostrApp(Adw.Application):
             # (@text_color), dimmed so it reads as a note, not an error shout.
             ".video-unsupported { color: alpha(@text_color, 0.75);"
             " padding: 8px 12px; font-size: 0.95em; }"
+            # DRAFTS-ACCENT: libadwaita flattens headerbar buttons
+            # (button.flat), so a bare .suggested-action there renders
+            # white-on-transparent (measured on Librem 5). Re-assert the
+            # accent with the higher-specificity headerbar selector. Named
+            # theme colors only — follows the user accent picker, light/
+            # dark, and high-contrast; a hardcoded hex is off-convention.
+            "headerbar button.suggested-action { background-image: none;"
+            " background-color: @accent_bg_color;"
+            " color: @accent_fg_color; }"
         )
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION

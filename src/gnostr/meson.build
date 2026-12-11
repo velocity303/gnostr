@@ -20,6 +20,7 @@ install_data(
     'key_manager.py',
     'nip49.py',
     'nostr_utils.py',
+    'vocab.py',
     # NIPW1126-P1: relay capability sentinel + NIP-51 pure planner (gi-free)
     'nip51.py',
     'relay_sentinel.py',
@@ -27,6 +28,8 @@ install_data(
     'groups.py',
     'longform.py',
     'goals.py',
+    # spam-rungs-v1 (NIPW-1210-P3): shield text normalizer (gi-free)
+    'textnorm.py',
     'profile_nips.py',
     'trust_shield.py',
     'trust_settings.py',
@@ -39,6 +42,7 @@ install_data(
     'nip06.py',
     'key_health.py',
     'appdata.py',
+    'packs.py',
     'failure_copy.py',
     'bip39_wordlist_english.txt',
   ],

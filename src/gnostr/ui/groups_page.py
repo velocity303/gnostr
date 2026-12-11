@@ -23,9 +23,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk, GObject, Pango
+from gi.repository import Adw, GLib, GObject, Gtk, Pango
 
-from .. import groups, nostr_utils, proxy_opener
+from .. import groups, nostr_utils, proxy_opener, vocab
 
 AdwClamp = Adw.Clamp
 
@@ -94,7 +94,8 @@ class GroupsPage(Gtk.Box):
         add_row = Gtk.Box(spacing=6, margin_start=12, margin_end=12, margin_bottom=6)
         self.add_entry = Gtk.Entry()
         self.add_entry.set_hexpand(True)
-        self.add_entry.set_placeholder_text("Add group — naddr… or wss://relay group-id")
+        self.add_entry.set_placeholder_text(vocab.text("add_group_placeholder"))
+        vocab.attach(self.add_entry, "add_group_placeholder")
         self.add_entry.connect("activate", self._on_add)
         add_row.append(self.add_entry)
         btn_add = Gtk.Button(label="Add")
@@ -192,7 +193,9 @@ class GroupsPage(Gtk.Box):
             r.set_activatable(True)
             if not ref.valid:
                 r.add_css_class("dim-label")
-                r.set_tooltip_text(f"invalid relay hint: {ref.relay}")
+                r.set_tooltip_text(
+                    vocab.text("invalid_relay_hint", relay=ref.relay)
+                )
             r._group_key = (relay, gid)
             r._group_name = ref.name
             self.list_box.append(r)
@@ -219,7 +222,9 @@ class GroupsPage(Gtk.Box):
             if parsed:
                 target = (parsed[0], parsed[1], None)
         if target is None:
-            self.main_window.add_toast(Adw.Toast(title="Not a valid naddr or relay + group id"))
+            self.main_window.add_toast(
+                Adw.Toast(title=vocab.text("not_valid_group_input"))
+            )
             return
         self.add_entry.set_text("")
         self.main_window.show_group_detail(target[0], target[1], invite=target[2])
@@ -532,7 +537,7 @@ class GroupDetailPage(Gtk.Box):
         if self._meta is not None or self.machine.state != "resolving":
             _diag("sub_meta", "empty", self.relay)
             return
-        self.machine.on_resolve_failed("relay returned no group metadata")
+        self.machine.on_resolve_failed(vocab.text("resolve_no_metadata"))
         _diag("sub_meta", "fail", self.relay)
         self._show_resolve_failed()
 
@@ -574,7 +579,7 @@ class GroupDetailPage(Gtk.Box):
     def _on_resolve_deadline(self):
         self._resolve_deadline_id = None
         if self.machine.state == "resolving":
-            self.machine.on_resolve_failed("group metadata not found on relay")
+            self.machine.on_resolve_failed(vocab.text("resolve_deadline"))
             _diag("sub_meta", "fail", self.relay)
             self._show_resolve_failed()
         return False
@@ -753,7 +758,7 @@ class GroupDetailPage(Gtk.Box):
         _diag("join_ok", "fail", self.relay)
         self._render_status()
         self.main_window.add_toast(
-            Adw.Toast(title="Join not confirmed by relay — try again")
+            Adw.Toast(title=vocab.text("join_unconfirmed"))
         )
         return False
 
@@ -820,7 +825,7 @@ class GroupDetailPage(Gtk.Box):
         self._leave_event_id = None
         _diag("leave_ok", "fail", self.relay)
         self.main_window.add_toast(
-            Adw.Toast(title="Leave not confirmed by relay — try again")
+            Adw.Toast(title=vocab.text("leave_unconfirmed"))
         )
         return False
 
@@ -882,7 +887,9 @@ class GroupDetailPage(Gtk.Box):
                 # member UI while the relay still lists us.
                 _diag("leave_ok", "fail", self.relay)
                 self.main_window.add_toast(
-                    Adw.Toast(title=f"Leave rejected: {message or 'relay refused'}")
+                    Adw.Toast(
+                        title=f"Leave rejected: {message or vocab.text('relay_refused_suffix')}"
+                    )
                 )
             return
         if event_id in self._post_ids:
@@ -894,7 +901,9 @@ class GroupDetailPage(Gtk.Box):
             else:
                 _diag("post_ok", "fail", relay_url)
                 self.main_window.add_toast(
-                    Adw.Toast(title=f"Post rejected: {message or 'relay refused'}")
+                    Adw.Toast(
+                        title=f"Post rejected: {message or vocab.text('relay_refused_suffix')}"
+                    )
                 )
             return
         if event_id != self.machine.join_event_id:
@@ -974,7 +983,7 @@ class GroupDetailPage(Gtk.Box):
             "resolve_failed": getattr(self.machine, "resolve_reason", None),
         }
         text = {
-            "idle": "", "resolving": "Checking relay…",
+            "idle": "", "resolving": vocab.text("checking_relay"),
             "preview": "", "join_sent": "Join requested…",
             "member": "✓ Member",
             # NIPW-P3-FIX-3 (Bug C): accepted != confirmed. The pending text
@@ -1040,7 +1049,7 @@ class GroupDetailPage(Gtk.Box):
             # Zap request: content is a BOLT11 invoice — never echo it,
             # just the act (receipts 9735 live on the payee's outbox, not
             # the group relay).
-            return "⚡ zapped", ""
+            return vocab.text("zapped_chip"), ""
         return "activity", content[:500]
 
     def _append_timeline_event(self, ev):

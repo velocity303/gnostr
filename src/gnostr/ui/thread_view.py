@@ -117,7 +117,7 @@ class ThreadView(Adw.Bin):
         for ev in replies:
             # trust-shield-v1 §3.2: replies collapse per policy; the thread
             # hero and context-chain ancestors never collapse. The event
-            # rides along for the nipw-bot-guard-v1 reply-timing rung.
+            # rides along for the nipw-bot-guard-v1 + spam-rungs-v1 rungs.
             if self.main_window.client.trust_shield_decide(
                 ev["pubkey"], event=ev
             ) == "collapse":

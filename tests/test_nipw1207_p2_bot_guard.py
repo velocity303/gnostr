@@ -188,6 +188,7 @@ def _extract(name):
     ns = {
         "trust_shield": trust_shield,
         "trust_settings": trust_settings,
+        "textnorm": __import__("gnostr.textnorm", fromlist=["textnorm"]),
         "time": __import__("time"),
         "GLib": GLib,
     }
@@ -237,6 +238,7 @@ class FakeClient:
         self._trust_no_rank = set()
         self._trust_batch_inflight = False
         self._trust_flush_source = None
+        self._trust_dup_window = trust_shield.DuplicateWindow()
 
     def _trust_flush(self):  # batching plumbing is not under test here
         self._trust_pending_batch = set(self._trust_pending)

@@ -14,6 +14,8 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
+from gnostr import vocab
+
 _MAIN_PATH = os.path.normpath(
     os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "src", "gnostr", "main.py"
@@ -35,6 +37,7 @@ def _detect_metrics_fn():
     code = compile(ast.Module(body=[fn], type_ignores=[]), _MAIN_PATH, "exec")
     ns = {}
     exec(code, ns)
+    ns.setdefault("vocab", vocab)
     return ns["detect_display_metrics"]
 
 

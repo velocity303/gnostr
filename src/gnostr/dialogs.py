@@ -9,6 +9,7 @@ from gi.repository import Adw, Gtk, Pango
 import gnostr.nostr_utils as nostr_utils
 from gnostr.key_manager import KeyManager
 
+from . import vocab
 from .util import collapse as collapse_util
 
 
@@ -40,7 +41,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             title="Account", icon_name="avatar-default-symbolic"
         )
         self.relays_page = Adw.PreferencesPage(
-            title="Relays", icon_name="network-server-symbolic"
+            title=vocab.text("relays_page_title"), icon_name="network-server-symbolic"
         )
         self.media_page = Adw.PreferencesPage(
             title="Media", icon_name="image-x-generic-symbolic"
@@ -66,6 +67,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self._build_tor_group(self.network_page)
         self._build_trust_group(self.network_page)
         self._build_shield_group(self.network_page)
+        self._build_advanced_group(self.network_page)
         self.refresh()
         self.client.connect("relay-list-updated", self.refresh)
         self.client.connect("relay-log-updated", self.on_relay_log_line)
@@ -153,12 +155,14 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
     # -- Relays page (spec §B.2) ---------------------------------------------
 
     def _build_relay_page(self):
-        self.relay_group = Adw.PreferencesGroup(title="Relays")
+        self.relay_group = Adw.PreferencesGroup(title=vocab.text("relays_page_title"))
+        vocab.attach(self.relay_group, "relays_page_title")
         self.relays_page.add(self.relay_group)
         # "Add New Relay" is kept as a member and re-appended after every
         # rebuild so it always stays at the bottom (AdwPreferencesGroup has
         # no positional insert).
-        r2 = Adw.ActionRow(title="Add New Relay")
+        r2 = Adw.ActionRow(title=vocab.text("add_relay_row"))
+        vocab.attach(r2, "add_relay_row")
         self.add_relay_row = r2
         self.entry = Gtk.Entry(placeholder_text="wss://...")
         b2 = Gtk.Button(icon_name="list-add-symbolic")
@@ -173,7 +177,8 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         # already maxlen=200; the local deque mirrors it).
         g3 = Adw.PreferencesGroup()
         self.relays_page.add(g3)
-        self.activity_expander = Adw.ExpanderRow(title="Relay Activity")
+        self.activity_expander = Adw.ExpanderRow(title=vocab.text("relay_activity_title"))
+        vocab.attach(self.activity_expander, "relay_activity_title")
         # collapsed by default; the enable-switch stays hidden (Adw default:
         # show-enable-expansion is off, and it doesn't exist on the Librem 5
         # runtime's older Adw — do not reach for it).
@@ -183,7 +188,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         # The ScrolledWindow keeps an AUTOMATIC hpolicy per tux Q2, but the
         # wrap means the page itself never scrolls horizontally.
         self.relay_log_label = Gtk.Label(
-            label="No relay activity yet",
+            label=vocab.text("no_relay_activity"),
             css_classes=["monospace", "dim-label"],
             xalign=0,
             halign=Gtk.Align.START,
@@ -210,7 +215,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
     def _render_log(self):
         self.relay_log_label.set_text(
-            "\n".join(self._log_lines) or "No relay activity yet"
+            "\n".join(self._log_lines) or vocab.text("no_relay_activity")
         )
 
     @staticmethod
@@ -269,7 +274,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
         # Park/unpark switch (spec §A enabled flag; the only UI for it).
         en = Adw.SwitchRow(
-            title="Enabled", subtitle="Off parks the relay: kept, never connected"
+            title="Enabled", subtitle=vocab.text("relay_off_desc")
         )
         en.set_active(bool(entry.get("enabled", True)))
         # AdwSwitchRow has no "toggled" (that's GtkSwitch); the house signal
@@ -489,7 +494,8 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(self.nwc_label_row)
 
         self.zap_budget_row = Adw.SpinRow.new_with_range(1000, 10_000_000, 1000)
-        self.zap_budget_row.set_title("Monthly zap budget (sats)")
+        self.zap_budget_row.set_title(vocab.text("zap_budget_row"))
+        vocab.attach(self.zap_budget_row, "zap_budget_row")
         self.zap_budget_row.set_value(
             float(wallet_budget.monthly_budget_sats())
         )
@@ -513,7 +519,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         # can never show a 'maybe zap'.
         self.zap_received_group = Adw.PreferencesGroup(
             title="Received",
-            description="Recent zaps to you (verified receipts only).",
+            description=vocab.text("zaps_received_desc"),
         )
         page.add(self.zap_received_group)
         self._refresh_zap_received()
@@ -561,7 +567,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         my_pk = getattr(self.client, "my_pubkey", None)
         rows = self.client.db.zaps_received(my_pk) if my_pk else []
         if not rows:
-            empty = Adw.ActionRow(title="No zaps received yet", subtitle="")
+            empty = Adw.ActionRow(title=vocab.text("no_zaps_received"), subtitle="")
             group.add(empty)
             self._zap_received_rows.append(empty)
             return
@@ -623,6 +629,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
         def work():
             from gi.repository import GLib
+
             from gnostr.wallet import NWCBackend
             from gnostr.wallet.backend import WalletError
 
@@ -680,7 +687,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             # a bare '&' is a parse error (Gtk-WARNING on every open) and
             # must be escaped.
             title="Tor &amp; Privacy",
-            description="Route relays, LNURL, and media through a local tor SOCKS5 proxy.",
+            description=vocab.text("tor_group_desc"),
         )
         page.add(g)
         row = Adw.ActionRow(
@@ -742,7 +749,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
         g = Adw.PreferencesGroup(
             title="Proxy",
-            description="Route relays, lookups and media through a SOCKS5 proxy (e.g. tor).",
+            description=vocab.text("proxy_group_desc"),
         )
         page.add(g)
 
@@ -766,7 +773,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         # (socks5h), so nothing leaks to a local DNS resolver.
         self.proxy_dns_row = Adw.SwitchRow(
             title="Resolve hostnames through proxy",
-            subtitle="Required for .onion relays",
+            subtitle=vocab.text("proxy_dns_subtitle"),
         )
         self.proxy_dns_row.set_active(ps.proxy_get("proxy-remote-dns"))
         g.add(self.proxy_dns_row)
@@ -879,8 +886,9 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
         save = Adw.ActionRow(
             title="Save provider",
-            subtitle="npub… or wss:// relay URL (manual entry)",
+            subtitle=vocab.text("trust_provider_subtitle"),
         )
+        vocab.attach(save, "trust_provider_subtitle")
         btn = Gtk.Button(label="Save", css_classes=["suggested-action"])
 
         def _save(*_g):
@@ -934,7 +942,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(self.shield_add_row)
         add = Adw.ActionRow(
             title="Paste the set coordinate",
-            subtitle="30029:<npub or hex>:<set name>",
+            subtitle=vocab.subtitle_markup("shield_coord_subtitle"),
         )
         btn_add = Gtk.Button(label="Add")
 
@@ -1054,9 +1062,26 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         if overlay is not None:
             overlay.add_toast(toast)
 
+    def _build_advanced_group(self, page):
+        """NIPW-UA: the single vocabulary switch (settings-freeze posture:
+        GSettings write is instant, the strings flip at next launch)."""
+        g = Adw.PreferencesGroup(title=vocab.text("advanced_group_title"))
+        page.add(g)
+        self.vocab_switch_row = Adw.SwitchRow(
+            title=vocab.text("show_technical_names_row"),
+        )
+        vocab.attach(self.vocab_switch_row, "show_technical_names_row")
+        self.vocab_switch_row.set_active(vocab.show_technical_names())
+        self.vocab_switch_row.connect("notify::active", self._on_vocab_toggled)
+        g.add(self.vocab_switch_row)
+
+    def _on_vocab_toggled(self, row, _ps):
+        vocab.vocab_set("show-technical-names", bool(row.get_active()))
+        self.add_toast(Adw.Toast(title=vocab.text("vocab_apply_toast"), timeout=4))
+
     def on_import(self, b):
         self.client.fetch_user_relays()
-        self.add_toast(Adw.Toast(title="Requesting Relay List..."))
+        self.add_toast(Adw.Toast(title=vocab.text("import_relays_toast")))
 
     def on_add(self, b):
         u = self.entry.get_text().strip()
@@ -1070,10 +1095,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             if not ps.url_allowed(u, ps.proxy_get("proxy-enabled")):
                 self.add_toast(
                     Adw.Toast(
-                        title=(
-                            f"{u} refused: ws:// is only allowed for "
-                            ".onion relays with the proxy enabled"
-                        ),
+                        title=vocab.text("ws_refused_toast", url=u),
                         timeout=5,
                     )
                 )
@@ -1114,9 +1136,11 @@ class LoginDialog(Adw.Window):
         c.set_content(p)
         g = Adw.PreferencesGroup(title="Credentials")
         p.add(g)
-        self.ent = Adw.PasswordEntryRow(title="Private Key")
+        self.ent = Adw.PasswordEntryRow(title=vocab.text("login_key_row"))
+        vocab.attach(self.ent, "login_key_row")
         g.add(self.ent)
-        self.pw_ent = Adw.PasswordEntryRow(title="Password (ncryptsec only)")
+        self.pw_ent = Adw.PasswordEntryRow(title=vocab.text("login_pw_row"))
+        vocab.attach(self.pw_ent, "login_pw_row")
         g.add(self.pw_ent)
         bg = Adw.PreferencesGroup()
         p.add(bg)
@@ -1415,13 +1439,15 @@ class SearchDialog(Adw.Window):
         c.set_content(box)
 
         lbl = Gtk.Label(
-            label="Paste an npub, nprofile, nsec, raw hex pubkey, or nostr: link",
+            label=vocab.text("search_subtitle"),
             xalign=0,
             css_classes=["caption", "dim-label"],
         )
         box.append(lbl)
 
-        self.entry = Gtk.Entry(placeholder_text="npub1... / nprofile1... / hex")
+        self.entry = Gtk.Entry(placeholder_text=vocab.text("search_placeholder"))
+        vocab.attach(lbl, "search_subtitle")
+        vocab.attach(self.entry, "search_placeholder")
         self.entry.set_hexpand(True)
         self.entry.connect("activate", self.on_search)
         box.append(self.entry)
@@ -1490,7 +1516,9 @@ class ConnectSignerWindow(Adw.Window):
         self.qr_area.set_size_request(220, 220)
         self.qr_area.set_visible(False)
         self.qr_area.set_halign(Gtk.Align.CENTER)
-        self.qr_area.connect("draw", self._draw_qr)
+        # GTK4 has no "draw" SIGNAL (connect("draw") raises TypeError on the
+        # Librem 5 runtime); set_draw_func is the only DrawingArea paint path.
+        self.qr_area.set_draw_func(self._draw_qr)
         self._qr_matrix = None
         qr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         qr_box.append(self.qr_area)

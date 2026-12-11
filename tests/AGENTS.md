@@ -28,6 +28,49 @@ Test suite for gnostr — pytest-based with xvfb for GTK rendering. Covers servi
 - `test_dm_thread_back_gtk_real.py` — tier-2 real-GTK DM back-affordance harness (DM-2): pushes the real inbox/thread/recipient views onto a real `Adw.NavigationView` and asserts EXACTLY ONE visible back control in every DM navigation state (inbox, inbox→thread, thread-back-click pops to inbox, new-message flow, thread re-entry). This is the guard against a manual back button coexisting with Adw's automatic NavigationView back button. Same self-skip (exit 77) rule
 - `test_compose_gtk_real.py` — tier-2 real-GTK compose harness (rich editor phase 1): `RichComposeBox` against a real `Gtk.TextBuffer` — selection sensitivity, marker wrap/toggle-off, caret placement, link insert. Loads ONLY markup/icons/compose_box via importlib stub packages: importing the real `gnostr` package runs `__init__` → `main` → `window.ui` (a compiled GResource absent outside an installed build), which fails even under a good Adw. Same self-skip (exit 77) rule; on the Librem 5 run it inside the app flatpak (`flatpak run --command=python3 --filesystem=host tech.livingonlinux.gnostr tests/test_compose_gtk_real.py`) — the device system Adw predates `Adw.NavigationView`
 - `test_dm_composer_gtk_real.py` — tier-2 real-GTK DM composer harness (rich editor phase 2): builds a real `DMThreadView` with a stub main-window/client/db (importlib stub packages, same GResource-avoidance trick) and asserts the composer is a `RichComposeBox`, Send enables only on non-blank text, `_on_send` clears + refocuses and calls `publish_dm(peer, text, extra_tags=[])`. Same self-skip + run-inside-flatpak rules as above
+- `test_longform.py` — tier-1 longform core (NIPW1123-P1): byte-exact canonical
+  vectors — recomputes the pinned spec event ids `559359243e57…c5616` (30023
+  article) and `c283978aa351…33d7` (kind-1111 comment) from fixture events via
+  `nostr_utils.compute_event_id()` (a serialization regression changes the
+  recomputed id and fails here). Covers 30023/1111/31234 parsing (incl. NIP-37
+  self↔self NIP-44 wraps, the NIP-37 empty-wrap deleted-draft signal, and legacy
+  30024), the comment REQ shapes (#E+#A primary — the spec's `#K` filter is
+  probe-killed: khatru relays resolve #K against the K-tag kind slot, 0 results;
+  fallback = client-side K-tag filtering riding an `authors=[article author]` +
+  broad recent-1111 REQ, `fallback_used` surfacing NIP-26-style UPPERCASE binding
+  captions), article/comment/draft dedupe rules, feed filter + stable sub ids
+  (`article_sub_id`/`comments_sub_id`/`drafts_sub_id` — gateway-side sub tracking
+  is not client state), unsigned draft builders, and client relay attribution
+  (`_longform_seen_for`) + signed-then-gated fan-out (`publish_article_comment`;
+  `publish_draft_article` sends the kind-5 draft supersede ONLY after the 30023
+  OK-ack; `delete_draft` kind-5 after OK-ack). Real client functions are extracted
+  via `ast` (NostrClient subclasses GObject, so a real import breaks under the mock
+  conftest). One live-relay test is gated behind `GNOSTR_LIVE=1` (skipped by
+  default). Runs in CI through the wholesale `pytest tests/` step (no per-file
+  meson target).
+- `test_longform_ui.py` — tier-1 longform UI: articles gate (sidebar row hidden
+  until first 30023 evidence — `set_articles_visible` asserted called/not-called
+  per scenario), reader rendering, comments merged by id OLDEST-first with the
+  optimistic signed-then-gated post (the row is inserted only after the client
+  accepted the dispatch) and relay-echo dedup, draft-mode reader (preview banner,
+  comments thread hidden), DraftsPage rows (legacy 30024 label, word counts,
+  View/Publish/Delete handoffs — UI never signs: asserts the UNSIGNED 30023
+  template + wrap id handed to `client.publish_draft_article`, and the wrap id
+  handed to `client.delete_draft`).
+- `test_longform_gtk_real.py` — tier-2 real-GTK longform harness (NIPW1123-P1
+  C1–C4): real reader tree (full fields, ScrolledWindow+Clamp, Adw.NavigationPage
+  docking), real Database→FeedModel→rows end-to-end, 30 fixture comments rendered
+  oldest-first + composer gating + post click through real widgets (30 comments +
+  full article under the 2 s scroll budget), DraftsPage 31234 decrypt through REAL
+  `nip44` parse + a legacy 30024 row labelled 'legacy' + real View/Publish/Delete
+  button clicks (unsigned 30023 rebuild proof signed+verified with the harness key;
+  kind-5 delete proof; confirmation toasts on a real Adw.ToastOverlay), draft-mode
+  reader banner + comments hidden on a real Adw.NavigationView. Registered as a
+  meson test target (`xvfb_run` + `find_program('python3')`); self-skips with exit
+  77 (meson "skip") when gi/GTK4/Adw/display are missing — never a false green.
+  Run standalone: `xvfb-run /usr/bin/python3 tests/test_longform_gtk_real.py` —
+  HOST python has gi + GTK 4.20.4; the Flatpak SDK/venv python may lack gi. Runs
+  on its own sys.path, never inside the mock conftest.
 - `test_markup.py` — tier-1 markdown-lite tests (rich editor phase 1): table-driven `emphasis_to_pango` rules (whitespace hugging, no nesting, no newline crossing, snake_case intra-word guard, code spans consumed atomically), `apply_marker` wrap/toggle/caret semantics, `SUPPORTED_FEATURES` lock (the bar can't offer what the spec forbids), plus a format-INDEPENDENT source-scan guard that every renderer plain-text fragment passes through `emphasis_to_pango(escape(...))` (whitespace-collapsed scan — black's line wrapping defeats naive substring counts)
 - `test_profile_db.py` — profiles table persistence: full NIP-01/NIP-24 field round-trip, deprecated-field handling, schema migration, NIP-39 external identities + NIP-58 badges + badge-definition storage — imports the mocked-GLib Database
 - `test_profile_nips.py` — profile NIP protocol helpers: NIP-05 verification (mocked urllib), NIP-39 external identities, NIP-58 profile badges, LUD-16 resolution — imports real `profile_nips` (GTK-free)

@@ -1,0 +1,15 @@
+[dev3] === dev3 2026-12-10T08:18:34-05:00 ===
+SEEDED
+
+** (process:37572): WARNING **: 08:19:03.599: Error writing credentials to socket: Error sending message: Broken pipe
+[dev3] mode=false
+clicked unnamed button #0
+last frame: 'Settings'
+clicked 'Servers' in last frame
+[dev3] frame A5-friendly-serverstab.png (93364 bytes)
+clicked unnamed button #0
+last frame: 'Settings'
+clicked 'Relays' in last frame
+[dev3] frame B5-technical-relaystab.png (94285 bytes)
+KEY_REMOVED
+[dev3] rig restored; done: 2 frames

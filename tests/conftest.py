@@ -53,7 +53,20 @@ mock_gtk = mock_gi.Gtk
 mock_box_instance = Mock()
 mock_box_instance.get_children.return_value = [Mock()]
 mock_box_instance.append.return_value = None
+# Pre-assign every widget class that any test monkeypatches on this shared
+# mock (test_goals: ProgressBar/Box/Label/Button/ListBoxRow;
+# test_video_decode_overlay: Label). Auto-created children live in
+# _mock_children, not the instance __dict__, so pytest>=9.2 tears them down
+# with delattr and unittest.mock records a permanent deletion: the first
+# monkeypatched-then-removed name poisons every later reader (the video
+# tests' "Mock Gtk has no attribute 'Label'" failures). Names already in
+# __dict__ are restored by setattr instead.
+mock_gtk.Box = Mock()
 mock_gtk.Box.return_value = mock_box_instance
+mock_gtk.Label = Mock()
+mock_gtk.Button = Mock()
+mock_gtk.ProgressBar = Mock()
+mock_gtk.ListBoxRow = Mock()
 mock_gtk.Picture.return_value = Mock()
 mock_gtk.Spinner.return_value = Mock()
 
