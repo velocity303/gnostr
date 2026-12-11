@@ -34,6 +34,10 @@ jobs:
         uses: actions/checkout@v4
         with:
           token: ${{ secrets.TOKEN }}
+          # vocab baseline reproducibility re-scans recorded anchors
+          # (docs/vocab-baseline.json); a shallow checkout cannot resolve
+          # them and the tool fails loudly by design. Full history required.
+          fetch-depth: 0
 
       - name: Secret scan (merge gate)
         run: |
