@@ -21,6 +21,7 @@
     "finish-args": [
         "--socket=pulseaudio",
         "--share=network",
+        "--env=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt",
         "--share=ipc",
         "--socket=fallback-x11",
         "--device=all",

@@ -939,6 +939,58 @@ class Database:
             )
             return [row[0] for row in cursor.fetchall()]
 
+    def count_own_posts(self, pubkey):
+        """Reveal-moment counter (spec nipw-welcome-wizard-v1 §3.2 H4):
+        kind-1 events authored by pubkey in the local store. Client-side
+        only — no network."""
+        if not self.conn:
+            return 0
+        with self.lock:
+            cur = self.conn.execute(
+                "SELECT COUNT(*) FROM events WHERE pubkey = ? AND kind = 1",
+                (pubkey,),
+            )
+            return int(cur.fetchone()[0])
+
+    def count_replies_to_mine(self, pubkey, max_posts=500):
+        """Reveal-moment counter (spec §3.2 H4, orchestrator Q3): count of
+        distinct kind-1 events by others whose tags contain ["e", <one of my
+        event ids>] — root-tolerant by design (a generous count is accepted
+        for a once-only non-modal card). LIKE pre-filters candidates, the
+        e-tag pair is verified in Python against the stored tags JSON."""
+        if not self.conn:
+            return 0
+        with self.lock:
+            my_ids = [
+                r[0]
+                for r in self.conn.execute(
+                    "SELECT id FROM events WHERE pubkey = ? AND kind = 1 "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (pubkey, max_posts),
+                )
+            ]
+            if not my_ids:
+                return 0
+            hits = set()
+            for eid in my_ids:
+                rows = self.conn.execute(
+                    "SELECT id, tags FROM events "
+                    "WHERE kind = 1 AND pubkey != ? AND tags LIKE ?",
+                    (pubkey, f'%"{eid}"%'),
+                )
+                for rid, tags in rows:
+                    try:
+                        tags = json.loads(tags or "[]")
+                    except Exception:
+                        continue
+                    if any(
+                        len(t) >= 2 and t[0] == "e" and t[1] == eid
+                        for t in tags
+                        if isinstance(t, list)
+                    ):
+                        hits.add(rid)
+            return len(hits)
+
     def set_following(self, owner_pubkey, pubkey, following):
         """Add or remove a single followed pubkey for an owner (targeted toggle)."""
         if not self.conn:
@@ -1241,6 +1293,36 @@ class Database:
         if not enabled:
             disabled.add(coord)
         self._kv_set("mute_sets_disabled", json.dumps(sorted(disabled)))
+
+    # --- Mute Carrier Bridge (NIPW-2026-12-07 proposal P3) ------------------
+    # Friend kind-10000 lists keyed by list_id 'friend:<pubkey>' (nip51
+    # parse_friend_mute_list shape). Same replaceable-upsert rule as
+    # set_mute_set: newest created_at wins, a lagging relay's stale copy
+    # never overwrites a fresher list.
+
+    def get_friend_mute_lists(self):
+        try:
+            raw = json.loads(self._kv_get("friend_mute_lists", "{}"))
+        except Exception:
+            return {}
+        return raw if isinstance(raw, dict) else {}
+
+    def set_friend_mute_list(self, record):
+        if not record or not record.get("list_id"):
+            return
+        lists = self.get_friend_mute_lists()
+        old = lists.get(record["list_id"])
+        if old is not None and int(record.get("created_at") or 0) < int(
+            old.get("created_at") or 0
+        ):
+            return
+        stored = dict(record)
+        stored["state"] = {
+            k: sorted((record.get("state") or {}).get(k, ()))
+            for k in ("p", "word", "t", "e")
+        }
+        lists[record["list_id"]] = stored
+        self._kv_set("friend_mute_lists", json.dumps(lists))
     # --- NIPW-UA 3.7 device queue (spec legible-failures-v1 §3) ---
     # The persistence half of "Post saved to this device". Everything here is
     # plain storage: the retry policy (attempt cap, age cap) lives in

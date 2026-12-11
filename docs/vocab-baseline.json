@@ -1,0 +1,515 @@
+{
+ "baseline_commit": "69f6d3345f47df76125ea7f973a28c6039716187",
+ "lineage_baseline_commit": "f2832b17fe5c393802334bef94f7ac1a300e76d5",
+ "methodology": "user-visible string literals in the BASELINE UI-layer files (the tree at baseline_commit), extracted by AST from `git archive <baseline_commit>` (docstrings/icon-names/css-classes/signal-names excluded); counts = case-insensitive term occurrences inside those literals. Anchors are recorded in this file (baseline_commit, lineage_baseline_commit) and move only via an explicit --re-anchor run; default mode re-scans the recorded anchors and reproduces this file byte-identically from any checkout",
+ "ui_files_scanned": 22,
+ "all_files_scanned": 88,
+ "visible_literals_with_terms": 5,
+ "counts": {
+  "relay": 1,
+  "npub": 0,
+  "nsec": 1,
+  "ncryptsec": 0,
+  "zap": 1,
+  "EOSE": 0,
+  "CLOSED": 1,
+  "wss://": 1
+ },
+ "raw_occurrences_all_files": {
+  "relay": 1681,
+  "npub": 119,
+  "nsec": 69,
+  "ncryptsec": 24,
+  "zap": 620,
+  "EOSE": 83,
+  "CLOSED": 130,
+  "wss://": 34
+ },
+ "headline_crosscheck": {
+  "brainstorm_claim": {
+   "relay": 48,
+   "npub": 21,
+   "nsec": 14
+  },
+  "note": "the brainstorm's headline counts do not reproduce at this baseline commit under any counting rule tried (a sweep of file scopes x counting rules, scratch probe3.py, found no match at either f74e547 or 923a703); the measured variants below are the honest inventory",
+  "measured_variants": {
+   "visible_literals_with_terms_per_term": {
+    "relay": 1,
+    "npub": 0,
+    "nsec": 1,
+    "ncryptsec": 0,
+    "zap": 1,
+    "EOSE": 0,
+    "CLOSED": 1,
+    "wss://": 1
+   },
+   "matching_lines_in_ui_files": {
+    "relay": 284,
+    "npub": 64,
+    "nsec": 36,
+    "ncryptsec": 5,
+    "zap": 191,
+    "EOSE": 20,
+    "CLOSED": 18,
+    "wss://": 4
+   },
+   "ui_literals_containing_term": {
+    "relay": 32,
+    "npub": 4,
+    "nsec": 3,
+    "ncryptsec": 1,
+    "zap": 19,
+    "EOSE": 3,
+    "CLOSED": 2,
+    "wss://": 1
+   },
+   "raw_occurrences_all_files": {
+    "relay": 1681,
+    "npub": 119,
+    "nsec": 69,
+    "ncryptsec": 24,
+    "zap": 620,
+    "EOSE": 83,
+    "CLOSED": 130,
+    "wss://": 34
+   }
+  }
+ },
+ "inventory": {
+  "src/gnostr/dialogs.py": [
+   {
+    "line": 167,
+    "s": "wss://...",
+    "terms": [
+     "wss://"
+    ]
+   },
+   {
+    "line": 1469,
+    "s": "Paste the bunker:// URI from your remote signer (Amber, nsec.app, \u2026)",
+    "terms": [
+     "nsec"
+    ]
+   }
+  ],
+  "src/gnostr/ui/groups_page.py": [
+   {
+    "line": 42,
+    "s": " relay=",
+    "terms": [
+     "relay"
+    ]
+   },
+   {
+    "line": 770,
+    "s": "This group is closed \u2014 an invite link is required",
+    "terms": [
+     "CLOSED"
+    ]
+   }
+  ],
+  "src/gnostr/ui/post_widget.py": [
+   {
+    "line": 474,
+    "s": "[scroll-gate] swallowed zap activation",
+    "terms": [
+     "zap"
+    ]
+   }
+  ]
+ },
+ "glossary_lineage": {
+  "relays_page_title": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Relays"
+  },
+  "add_relay_row": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Add New Relay"
+  },
+  "relay_activity_title": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Relay Activity"
+  },
+  "no_relay_activity": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "No relay activity yet"
+  },
+  "relay_off_desc": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Off parks the relay: kept, never connected"
+  },
+  "zap_budget_row": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Monthly zap budget (sats)"
+  },
+  "zaps_received_desc": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Recent zaps to you (verified receipts only)."
+  },
+  "no_zaps_received": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "No zaps received yet"
+  },
+  "tor_group_desc": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Route relays, LNURL, and media through a local tor SOCKS5 proxy."
+  },
+  "proxy_group_desc": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Route relays, lookups and media through a SOCKS5 proxy (e.g. tor)."
+  },
+  "proxy_dns_subtitle": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Required for .onion relays"
+  },
+  "trust_provider_subtitle": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "npub\u2026 or wss:// relay URL (manual entry)"
+  },
+  "import_relays_toast": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Requesting Relay List..."
+  },
+  "ws_refused_toast": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "@@ refused: ws:// is only allowed for .onion relays with the proxy enabled"
+  },
+  "login_key_row": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Private Key"
+  },
+  "login_pw_row": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Password (ncryptsec only)"
+  },
+  "search_subtitle": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "Paste an npub, nprofile, nsec, raw hex pubkey, or nostr: link"
+  },
+  "search_placeholder": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "npub1... / nprofile1... / hex"
+  },
+  "derive_warning": {
+   "file": "src/gnostr/ui/derive_key.py",
+   "literal": "NIP-06 seed-phrase derivation is unrecommended for normal users \u2014 prefer a single nsec. Wallet-tree derivation confuses backup and recovery. Only continue if you know why you need it."
+  },
+  "follow_sync_toast": {
+   "file": "src/gnostr/main.py",
+   "literal": "Follow Sync published \u2014 watch Relay Activity"
+  },
+  "tor_toast_conn": {
+   "file": "src/gnostr/main.py",
+   "literal": "Tor connected \u2014 onion relays enabled"
+  },
+  "tor_toast_down": {
+   "file": "src/gnostr/main.py",
+   "literal": "Tor proxy not reachable \u2014 @@ onion relay(s) inactive until Tor connects"
+  },
+  "net_status": {
+   "file": "src/gnostr/ui/sidebar.py",
+   "literal": "Relays: @@"
+  },
+  "tor_tip_down": {
+   "file": "src/gnostr/ui/sidebar.py",
+   "literal": "Tor proxy not reachable \u2014 onion relays are inactive"
+  },
+  "tor_tip_off": {
+   "file": "src/gnostr/ui/sidebar.py",
+   "literal": "Tor proxy is off \u2014 onion relays are inactive"
+  },
+  "copy_npub_tip": {
+   "file": "src/gnostr/ui/profile_view.py",
+   "literal": "Copy npub"
+  },
+  "copied_npub_toast": {
+   "file": "src/gnostr/ui/profile_view.py",
+   "literal": "Copied npub"
+  },
+  "zap_btn_label": {
+   "file": "src/gnostr/ui/goals_page.py",
+   "literal": "Zap"
+  },
+  "sync_follows_tip": {
+   "file": "src/gnostr/ui/followers_list_view.py",
+   "literal": "Push follows to relays"
+  },
+  "refresh_follows_tip": {
+   "file": "src/gnostr/ui/followers_list_view.py",
+   "literal": "Fetch follows from relays"
+  },
+  "shield_coord_subtitle": {
+   "file": "src/gnostr/dialogs.py",
+   "literal": "30029:<npub or hex>:<set name>"
+  },
+  "dm_placeholder": {
+   "file": "src/gnostr/ui/dm_recipient_view.py",
+   "literal": "Search follows, or paste npub / hex"
+  },
+  "dm_empty_desc": {
+   "file": "src/gnostr/ui/dm_recipient_view.py",
+   "literal": "Follow some people, or paste an npub above to start a conversation."
+  },
+  "onboarding_wrap_reco": {
+   "file": "src/gnostr/ui/onboarding.py",
+   "literal": "Recommended: also encrypt your backup with a password (ncryptsec). The encrypted blob is what you store long-term."
+  },
+  "add_group_placeholder": {
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "Add group \u2014 naddr\u2026 or wss://relay group-id"
+  },
+  "invalid_relay_hint": {
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "invalid relay hint: @@"
+  },
+  "not_valid_group_input": {
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "Not a valid naddr or relay + group id"
+  },
+  "resolve_no_metadata": {
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "relay returned no group metadata"
+  },
+  "resolve_deadline": {
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "group metadata not found on relay"
+  },
+  "join_unconfirmed": {
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "Join not confirmed by relay \u2014 try again"
+  },
+  "leave_unconfirmed": {
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "Leave not confirmed by relay \u2014 try again"
+  },
+  "relay_refused_suffix": {
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "relay refused"
+  },
+  "checking_relay": {
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "Checking relay\u2026"
+  },
+  "zapped_chip": {
+   "file": "src/gnostr/ui/groups_page.py",
+   "literal": "\u26a1 zapped"
+  },
+  "zap_receipts_tip": {
+   "file": "src/gnostr/ui/articles_page.py",
+   "literal": "Zap receipts"
+  },
+  "zap_article_tip": {
+   "file": "src/gnostr/ui/articles_page.py",
+   "literal": "Zap (1000 sats default)"
+  },
+  "draft_fail_toast": {
+   "file": "src/gnostr/ui/articles_page.py",
+   "literal": "Could not publish draft (relays unreachable)"
+  },
+  "vocab_apply_toast": {
+   "file": null,
+   "technical": "Vocabulary setting saved \u2014 applies on next launch",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "advanced_group_title": {
+   "file": null,
+   "technical": "Advanced",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "show_technical_names_row": {
+   "file": null,
+   "technical": "Show technical names",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_title": {
+   "file": null,
+   "technical": "Find your people",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_share_group": {
+   "file": null,
+   "technical": "Your npub share card",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_handle_row": {
+   "file": "src/gnostr/renderer.py",
+   "literal": "npub"
+  },
+  "fyp_copy_id": {
+   "file": null,
+   "technical": "Copy full ID",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_fallback_row": {
+   "file": null,
+   "technical": "Plain-text fallback (nostr:npub\u2026)",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_add_group": {
+   "file": null,
+   "technical": "Add a friend",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_add_placeholder": {
+   "file": null,
+   "technical": "npub1\u2026 / nprofile1\u2026 / nostr: link",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_add_bad": {
+   "file": null,
+   "technical": "Not a valid npub / nprofile / hex identifier",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_add_preview": {
+   "file": null,
+   "technical": "Follow {name}?",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_added": {
+   "file": null,
+   "technical": "Added {name}",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_already": {
+   "file": null,
+   "technical": "Already in your contacts",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_packs_group": {
+   "file": null,
+   "technical": "Interest packs",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_packs_load": {
+   "file": null,
+   "technical": "Load packs",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_packs_loading": {
+   "file": null,
+   "technical": "Loading packs\u2026",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_packs_empty": {
+   "file": null,
+   "technical": "No 39089 packs found on your relays yet",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_packs_failed": {
+   "file": null,
+   "technical": "Couldn't load packs \u2014 check your relays and try again",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_pack_curated": {
+   "file": null,
+   "technical": "Curated by {name}",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_pack_naddr_row": {
+   "file": null,
+   "technical": "Pack address (naddr)",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_pack_members": {
+   "file": null,
+   "technical": "{n} accounts",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_pack_apply": {
+   "file": null,
+   "technical": "Follow this pack",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_pack_remove": {
+   "file": null,
+   "technical": "Remove pack",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_pack_applied_toast": {
+   "file": null,
+   "technical": "Following {n} new accounts",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_pack_removed_toast": {
+   "file": null,
+   "technical": "Pack removed",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "fyp_pack_size": {
+   "file": null,
+   "technical": "This pack follows {n} accounts \u2014 a big feed change",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  }
+ },
+ "friendly_token_scan": {
+  "tokens_scanned": [
+   "npub",
+   "nsec",
+   "ncryptsec",
+   "relay",
+   "zap"
+  ],
+  "excluded_by_decision": [
+   "wss://",
+   "EOSE",
+   "CLOSED"
+  ],
+  "friendly_forms_scanned": 97,
+  "parenthetical_mentions_allowed": [
+   {
+    "key": "net_status",
+    "form": "desktop",
+    "term": "relay"
+   },
+   {
+    "key": "tor_tip_down",
+    "form": "desktop",
+    "term": "relay"
+   },
+   {
+    "key": "tor_tip_off",
+    "form": "desktop",
+    "term": "relay"
+   },
+   {
+    "key": "copy_npub_tip",
+    "form": "desktop",
+    "term": "npub"
+   },
+   {
+    "key": "sync_follows_tip",
+    "form": "desktop",
+    "term": "relay"
+   },
+   {
+    "key": "refresh_follows_tip",
+    "form": "desktop",
+    "term": "relay"
+   },
+   {
+    "key": "shield_coord_subtitle",
+    "form": "desktop",
+    "term": "npub"
+   },
+   {
+    "key": "shield_coord_subtitle",
+    "form": "mobile",
+    "term": "npub"
+   },
+   {
+    "key": "zap_receipts_tip",
+    "form": "desktop",
+    "term": "zap"
+   },
+   {
+    "key": "zap_article_tip",
+    "form": "desktop",
+    "term": "zap"
+   }
+  ],
+  "violations": [],
+  "violation_count": 0
+ },
+ "lineage_methodology": "For every non-doc glossary key: the technical string was matched (byte-exact, or with f-string placeholder gaps anchored as `@@`) against a literal in the tree at lineage_baseline_commit (the pre-pass anchor, pinned so this proof stays live). That proves technical mode reproduces the exact pre-pass copy."
+}

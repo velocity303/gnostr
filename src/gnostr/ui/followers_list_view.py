@@ -17,6 +17,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
+from .. import vocab
 from ..nostr_utils import hex_to_npub
 from .icons import resolve_icon
 
@@ -46,7 +47,7 @@ class FollowersListView(Gtk.Box):
         self.btn_refresh = Gtk.Button(
             icon_name="view-refresh-symbolic", css_classes=["flat"]
         )
-        self.btn_refresh.set_tooltip_text("Fetch follows from relays")
+        self.btn_refresh.set_tooltip_text(vocab.text("refresh_follows_tip"))
         self.btn_refresh.connect("clicked", lambda b: self.refresh())
         back_row.append(self.btn_refresh)
 
@@ -55,7 +56,7 @@ class FollowersListView(Gtk.Box):
             self.btn_sync = Gtk.Button(
                 icon_name="network-transmit-receive-symbolic", css_classes=["flat"]
             )
-            self.btn_sync.set_tooltip_text("Push follows to relays")
+            self.btn_sync.set_tooltip_text(vocab.text("sync_follows_tip"))
             self.btn_sync.connect("clicked", lambda b: main_window.sync_follows())
             back_row.append(self.btn_sync)
 

@@ -20,11 +20,23 @@ from . import relay_entries
 # ast-extraction harness, whose namespace carries `gnostr` only.
 from . import failure_copy
 
+# spam-rungs-v1 (NIPW-1210-P3): the shield text normalizer is stdlib-only
+# (unicodedata + hashlib) and must be a package attribute BEFORE nip51 (its
+# normalized mute pass imports it) and before client.py's duplicate rung runs
+# under the ast-extraction harness, whose namespace carries `gnostr` only.
+from . import textnorm
+
 # NIPW1126-P1: relay capability sentinel + NIP-51 pure planner are stdlib-only
 # (gi-free by contract) and follow the same rule: package attributes before
 # client.py's seams execute, including under the ast-extraction harness.
 from . import nip51
 from . import relay_sentinel
+
+# NIPW1210-P2: the NIP-42 AUTH helper is stdlib-only (gi-free by contract)
+# and must be a package attribute before client.py's relay seams run —
+# including under the ast-extraction harness, whose namespace carries
+# `gnostr` only.
+from . import auth42
 
 # Import submodules to make them available as package attributes
 # This ensures that `from gnostr.gateway import gateway` works

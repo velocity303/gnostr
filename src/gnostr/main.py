@@ -9,13 +9,12 @@ import gi
 
 import gnostr
 
-from . import proxy_env
+from . import media_resolver, proxy_env, vocab
 from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
 from .key_manager import KeyManager, load_key_async
 from .renderer import ContentRenderer, ImageLoader
-from . import media_resolver
 from .ui.feed_view import FeedView
 from .ui.post_widget import PostWidget, TrustStubWidget
 from .ui.sidebar import Sidebar
@@ -31,6 +30,35 @@ if __name__ == "__main__":
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+
+
+class _GlibTimer:
+    """AppDataStore timer_factory handle (NIPW1207-P1): wraps a GLib timeout
+    so the store's timer.cancel() actually cancels — a raw source id has no
+    .cancel(), and a stale debounce timer would fire publish_now early and
+    then again when its replacement fires (duplicate publish)."""
+
+    def __init__(self, delay, callback):
+        self._callback = callback
+        self._id = GLib.timeout_add(max(1, int(delay * 1000)), self._fire)
+
+    def _fire(self):
+        self._id = None
+        cb, self._callback = self._callback, None
+        if cb is not None:
+            cb()
+        return False
+
+    def cancel(self):
+        if self._id is not None:
+            GLib.source_remove(self._id)
+            self._id = None
+        self._callback = None
+
+
+def _glib_timer(delay, callback):
+    """GLib-based timer factory: appdata publishes land on the main loop."""
+    return _GlibTimer(delay, callback)
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -94,6 +122,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._shield_rebind_pending = False
         self.client.connect("mute-list-updated", self._on_mute_sets_signal)
         self.client.connect("mute-sets-updated", self._on_mute_sets_signal)
+        # Mute Carrier Bridge (proposal P3): friend 10000 landings rebind the
+        # same feed filter path (flag-gated inside the handler).
+        self.client.connect("friend-lists-updated", self._on_mute_sets_signal)
         # Toast dedup flag (A.2.4): one toast per DOWN/DISABLED episode,
         # re-armed only by a transition back to REACHABLE.
         self._tor_toast_shown = False
@@ -281,6 +312,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._freshness_pulled = False
 
     def detect_display_metrics(self):
+        is_phone = False
         try:
             display = Gdk.Display.get_default()
             monitors = display.get_monitors()
@@ -289,6 +321,7 @@ class MainWindow(Adw.ApplicationWindow):
                 geo = monitor.get_geometry()
                 scale = monitor.get_scale_factor()
                 if geo.width < 600:
+                    is_phone = True
                     target_width = geo.width * scale
                     ImageLoader.MAX_WIDTH = int(target_width)
                     # Phone form factor (phosh): the 950x700 default gets
@@ -300,6 +333,9 @@ class MainWindow(Adw.ApplicationWindow):
                     ImageLoader.MAX_WIDTH = 800
         except Exception:
             ImageLoader.MAX_WIDTH = 800
+        # NIPW-UA vocabulary pass: first-run form-factor defaults
+        # (desktop ON / mobile OFF), applied exactly once per install.
+        vocab.ensure_defaults(is_phone=is_phone)
 
     def on_settings_clicked(self):
         win = RelayPreferencesWindow(self.client, self)
@@ -360,6 +396,8 @@ class MainWindow(Adw.ApplicationWindow):
         elif r_id == "profile":
             if self.pub_key:
                 self.show_profile(self.pub_key)
+        elif r_id == "find_people":
+            self.show_find_people()
         elif r_id == "search":
             self.show_search_dialog()
         elif r_id == "followers":
@@ -384,7 +422,10 @@ class MainWindow(Adw.ApplicationWindow):
             # Missing-schema probe before Settings.new: an absent compiled
             # schema aborts GLib fatally, not catchable (see util/collapse).
             source = Gio.SettingsSchemaSource.get_default()
-            if source is None or source.lookup("tech.livingonlinux.gnostr", True) is None:
+            if (
+                source is None
+                or source.lookup("tech.livingonlinux.gnostr", True) is None
+            ):
                 return True  # same hard fallback as the except branch
             return Gio.Settings.new("tech.livingonlinux.gnostr").get_boolean(
                 "groups-enabled"
@@ -477,9 +518,7 @@ class MainWindow(Adw.ApplicationWindow):
         if not self.client.sync_followers():
             self.add_toast(Adw.Toast(title="Follow Sync: not logged in"))
         else:
-            self.add_toast(
-                Adw.Toast(title="Follow Sync published — watch Relay Activity")
-            )
+            self.add_toast(Adw.Toast(title=vocab.text("follow_sync_toast")))
 
     def show_follows(self, owner_pubkey):
         """Open the Follows list for any owner (own or foreign profile)."""
@@ -492,6 +531,23 @@ class MainWindow(Adw.ApplicationWindow):
         view = FollowersListView(self, owner_pubkey, is_own=is_own)
         page = Adw.NavigationPage(title="Follows", child=view)
         self.content_nav.push(page)
+
+    def show_find_people(self):
+        """Find your people (spec nipw-find-your-people-v1 §9): share card +
+        friend-add + opt-in interest packs, one NavigationPage (phosh
+        posture — never a modal)."""
+        try:
+            from gnostr.ui.find_people import FindPeopleView
+        except ImportError:
+            from .ui.find_people import FindPeopleView
+
+        view = FindPeopleView(self)
+        page = Adw.NavigationPage(title=vocab.text("fyp_title"), child=view)
+        self.content_nav.push(page)
+        # Close the collapsed sidebar so the page is actually visible when
+        # this is invoked outside on_menu_selected (which closes it for menu
+        # taps). Harmless no-op when content is already shown.
+        self.split_view.set_show_content(True)
 
     def show_dm_inbox(self):
         """Open the DM inbox (Messages page)."""
@@ -629,6 +685,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         BunkerSessionManager.delete_session()
         self.client.set_keys(None, None)
+        self._stop_appdata_sync()
         self.priv_key = None
         self.pub_key = None
         self.sidebar.set_signer_status(None)
@@ -676,9 +733,111 @@ class MainWindow(Adw.ApplicationWindow):
 
     def on_logout_clicked(self):
         KeyManager.delete_key()
+        # spec nipw-welcome-wizard-v1 §2.1: deleting the account resets the
+        # wizard sentinel so a fresh create on this install is offered again.
+        try:
+            from .ui.welcome import welcome_set
+
+            welcome_set("welcome-stage", 0)
+        except Exception:
+            pass
         self.main_stack.set_visible_child_name("login")
         self.client.set_keys(None, None)
+        self._stop_appdata_sync()
         self._refresh_key_banner()
+
+    # -- welcome wizard + reveal (spec nipw-welcome-wizard-v1 §3.2) ----------
+
+    def arm_welcome(self):
+        """H1+H2 entry: called by CreateAccountWindow._finish right after the
+        profile bootstrap dialog is presented. H1 sets the runtime flag +
+        stage sentinel (stage bookkeeping runs even when the kill switch is
+        off, §2.3); H2 arms the wizard for the profile dialog's close."""
+        self.created_this_launch = True
+        self._welcome_pending = False
+        try:
+            from .ui.welcome import welcome_get, welcome_set, wizard_should_show
+
+            stage_before = welcome_get("welcome-stage")
+            enabled = welcome_get("welcome-wizard-enabled")
+            welcome_set("welcome-stage", 1)
+            self._welcome_pending = wizard_should_show(stage_before, True, enabled)
+        except Exception:
+            pass
+        dlg = self._find_profile_dialog()
+        if dlg is not None:
+            # EditProfileDialog is an Adw.Window: its Save button calls
+            # close(), which HIDES it (emits close-request, never destroy).
+            # A destroy-only connect meant the wizard never presented in
+            # production — device evidence phase A caught this. Deferred via
+            # idle_add so the wizard presents after the close completes;
+            # _welcome_present's pending flag makes double-fire a no-op.
+            # The handler MUST return False: a truthy close-request return
+            # would veto the close (GLib.idle_add returns a truthy source id).
+            def _defer_present(*_a):
+                GLib.idle_add(self._welcome_present)
+                return False
+
+            dlg.connect("destroy", _defer_present)
+            dlg.connect("close-request", _defer_present)
+        else:
+            self._welcome_present()
+
+    def _find_profile_dialog(self):
+        """The EditProfileDialog CreateAccountWindow._finish just presented:
+        a modal transient of this window. Located via the toplevel list so
+        onboarding.py needs no change beyond its single appended line."""
+        try:
+            from .dialogs import EditProfileDialog
+
+            # PyGObject returns a plain Python list here (not a Gio.ListModel)
+            tops = Gtk.Window.list_toplevels()
+            for w in tops:
+                if isinstance(w, EditProfileDialog) and w.get_transient_for() is self:
+                    return w
+        except Exception:
+            pass
+        return None
+
+    def _welcome_present(self):
+        """H2: present the wizard only when the V1 predicate passed at arm
+        time. When wizard_should_show is False nothing is constructed."""
+        if not getattr(self, "_welcome_pending", False):
+            return
+        self._welcome_pending = False
+        try:
+            from .ui import welcome as welcome_mod
+
+            win = welcome_mod.WelcomeWizard(self)
+            win.present()
+        except Exception:
+            pass
+
+    def _evaluate_reveal(self):
+        """H4 (one-shot, ~60 s after login): the reveal card, at most once
+        per install. Counters are client-side only (events/following tables,
+        no network). Returns False so the timer never repeats."""
+        try:
+            from .ui.welcome import RevealWindow, reveal_eligible, welcome_get
+
+            if welcome_get("reveal-shown"):
+                return False
+            db = getattr(self, "db", None)
+            pub_key = getattr(self, "pub_key", None)
+            if db is None or not pub_key:
+                return False
+            follows = len(db.get_following_list(pub_key))
+            posts = db.count_own_posts(pub_key)
+            replies = db.count_replies_to_mine(pub_key)
+            if not reveal_eligible(
+                welcome_get("session-count"), follows, posts, replies, False
+            ):
+                return False
+            win = RevealWindow(self.client, self)
+            win.present()
+        except Exception:
+            pass
+        return False
 
     def on_export_key_clicked(self):
         from .dialogs import ExportKeyDialog
@@ -849,11 +1008,23 @@ class MainWindow(Adw.ApplicationWindow):
                     return
                 child = child.get_next_sibling()
             # trust-shield-v1 §3.1: live-inserted posts obey the same policy.
-            if self.client.trust_shield_decide(pubkey) == "collapse":
+            # nipw-bot-guard-v1 + spam-rungs-v1: pass the persisted row (the
+            # client persisted it before emitting) so both the reply-timing
+            # and duplicate rungs see its content.
+            if (
+                self.client.trust_shield_decide(
+                    pubkey, event=self.db.get_event_by_id(eid)
+                )
+                == "collapse"
+            ):
                 w = TrustStubWidget(self, pubkey, content, eid)
             else:
                 w = PostWidget(
-                    self, pubkey, content, eid, tags,
+                    self,
+                    pubkey,
+                    content,
+                    eid,
+                    tags,
                     collapse_cap=collapse_util.collapse_chars(),
                 )
             # Slot into the correct time position (newest-at-top), not a blind
@@ -937,6 +1108,13 @@ class MainWindow(Adw.ApplicationWindow):
             # as it was before the feature.
             if self.pub_key:
                 GLib.idle_add(self.client.fetch_subscribed_mute_sets)
+            # Mute Carrier Bridge (P3): per-friend kind-10000 snapshot REQs
+            # at first connect. Inert unless friend-mute-bridge is ON —
+            # NostrClient.fetch_friend_mute_lists short-circuits on a
+            # friend-mute-bridge OFF read (flag-off stays byte-for-byte the
+            # pre-feature app).
+            if self.pub_key:
+                GLib.idle_add(self.client.fetch_friend_mute_lists)
             # Startup feed-freshness (spec Phase B1): exactly one bounded
             # freshness REQ for the following feed, chained AFTER the
             # switch_feed idle hop (GLib runs idle handlers in add order)
@@ -1065,6 +1243,10 @@ class MainWindow(Adw.ApplicationWindow):
             self.client.subscribe_zaps(
                 self.db.get_following_list(self.pub_key) + [self.pub_key]
             )
+            # Mute Carrier Bridge (P3): the follow set just churned — refresh
+            # the per-friend 10000 snapshot REQs (#77 refresh machinery;
+            # flag-gated + debounced inside, inert when the bridge is off).
+            GLib.idle_add(self.client.fetch_friend_mute_lists)
             # NIPW P1 C2: the follow set just changed — re-evaluate the
             # opt-in Articles row gate (DB evidence only, no new REQ).
             refresh = getattr(self, "_refresh_articles_row", None)
@@ -1272,22 +1454,62 @@ class MainWindow(Adw.ApplicationWindow):
             # Re-arm the skip toast for the next DOWN episode (A.2.4).
             self._tor_toast_shown = False
             if n:
-                self.add_toast(
-                    Adw.Toast(title="Tor connected — onion relays enabled", timeout=5)
-                )
+                self.add_toast(Adw.Toast(title=vocab.text("tor_toast_conn"), timeout=5))
         elif state in ("down", "disabled") and n:
             # One-time toast per episode: never per-relay, never per-probe.
             if not self._tor_toast_shown:
                 self._tor_toast_shown = True
                 self.add_toast(
                     Adw.Toast(
-                        title=(
-                            f"Tor proxy not reachable — {n} onion relay(s) "
-                            "inactive until Tor connects"
-                        ),
+                        title=vocab.text("tor_toast_down", n=n),
                         timeout=5,
                     )
                 )
+
+    def _start_appdata_sync(self):
+        """NIPW1207-P1 (nipw-shield-sync-v1): NIP-78 app-data sync for the
+        shield namespace. Needs the LOCAL privkey (NIP-44 self-encryption) —
+        a NIP-46-only signer keeps sync off (hard-fallback: no coordinator,
+        settings still work locally)."""
+        if not self.priv_key or not self.pub_key:
+            return
+        from gnostr.appdata import AppDataStore
+        from gnostr.shield_sync import ShieldSync
+
+        try:
+            store = AppDataStore(
+                self.client,
+                self.pub_key,
+                self.priv_key,
+                db=self.db,
+                timer_factory=_glib_timer,
+            )
+        except ValueError as e:
+            print(f"⚠️ appdata sync unavailable: {e}")
+            return
+        self._shield_sync = ShieldSync(store)
+        # client hook: _handle_event routes own kind-30078 here (getattr'd,
+        # invisible to ast-bound fakes); dialogs' write callbacks publish
+        # through it too.
+        self.client._shield_sync = self._shield_sync
+        store.hydrate_from_db()
+        store.start()
+        # Apply what survived from the last session (restart path); fresh
+        # relay state lands via ingest -> apply on the main thread.
+        try:
+            self._shield_sync.apply()
+        except Exception as e:
+            print(f"⚠️ shield sync apply failed: {e}")
+
+    def _stop_appdata_sync(self):
+        ss = getattr(self, "_shield_sync", None)
+        if ss is not None:
+            try:
+                ss.store.close()
+            except Exception:
+                pass
+        self._shield_sync = None
+        self.client._shield_sync = None
 
     def perform_login(self, priv_hex):
         # The keyring stores the nsec (see KeyManager.save_key) and the startup
@@ -1305,6 +1527,9 @@ class MainWindow(Adw.ApplicationWindow):
         # login (not lazily on first rumor) so the inbox/thread views can
         # connect to dm-decrypted immediately.
         self.client.ensure_dm()
+        # NIPW1207-P1: NIP-78 app-data sync (shield namespace) — subscribe +
+        # hydrate + apply after keys are live.
+        self._start_appdata_sync()
         self.main_stack.set_visible_child_name("app")
         self.sidebar.update_status("CONNECTED")
         self._refresh_key_banner()
@@ -1321,6 +1546,26 @@ class MainWindow(Adw.ApplicationWindow):
         refresh_goals = getattr(self, "_refresh_goals_row", None)
         if callable(refresh_goals):
             GLib.idle_add(refresh_goals)
+        # H3 (spec nipw-welcome-wizard-v1 §3.2): one meaningful session per
+        # login; the counter resets when the signed-in account changes.
+        try:
+            from .ui.welcome import welcome_get, welcome_set
+
+            if welcome_get("session-account") != self.pub_key:
+                welcome_set("session-account", self.pub_key)
+                welcome_set("session-count", 1)
+            else:
+                welcome_set("session-count", welcome_get("session-count") + 1)
+        except Exception:
+            pass
+        # H4 (spec §3.2): one-shot reveal evaluation ~60 s after login, armed
+        # once per app start (re-evaluated on the next start if it misses).
+        if not getattr(self, "_reveal_timer_armed", False):
+            self._reveal_timer_armed = True
+            try:
+                GLib.timeout_add_seconds(60, self._evaluate_reveal)
+            except Exception:
+                pass
 
     def switch_feed(self, feed_type):
         self.active_feed_type = feed_type
@@ -1361,32 +1606,47 @@ class MainWindow(Adw.ApplicationWindow):
         """Return (own_mute_state, active_set_records) for the current local
         state, or None when nothing is applied.
 
-        None means "no overlay": the flag is off, or no subscribed set has
-        resolved/enabled yet — graceful degradation, an unresolvable set
-        never hides the feed. Memoised on the applied-membership signature
-        (subscription order, disabled toggles, each set's created_at) so
-        FeedModel's per-row filter does not re-parse JSON state per row.
+        None means "no overlay": both flags are off, or no subscribed set and
+        no friend list has resolved/enabled yet — graceful degradation, an
+        unresolvable set never hides the feed. Memoised on the
+        applied-membership signature (subscription order, disabled toggles,
+        each set's created_at, each friend list's id) so FeedModel's per-row
+        filter does not re-parse JSON state per row.
+
+        Mute Carrier Bridge (proposal P3): friend kind-10000 lists
+        ('friend:<pubkey>' list_ids) join the same overlay list AFTER the
+        subscribed sets, so the house priority order (own list first) and the
+        total-cap guard (overlay_sets) apply unchanged.
         """
         from gnostr import nip51
         from gnostr import shield_settings as cs
 
-        if not cs.shield_get("community-shield"):
+        shield_on = cs.shield_get("community-shield")
+        bridge_on = cs.shield_get("friend-mute-bridge")
+        if not shield_on and not bridge_on:
             return None
-        coords = self.db.get_subscribed_mute_sets()
-        records = self.db.get_mute_sets()
-        disabled = self.db.get_disabled_mute_sets()
+        coords = self.db.get_subscribed_mute_sets() if shield_on else []
+        records = self.db.get_mute_sets() if shield_on else {}
+        disabled = self.db.get_disabled_mute_sets() if shield_on else []
+        friends = self.db.get_friend_mute_lists() if bridge_on else {}
         signature = (
             tuple(coords),
             tuple(sorted(disabled)),
             tuple(records.get(c, {}).get("created_at", 0) for c in coords),
+            tuple(
+                sorted(
+                    (lid, r.get("created_at", 0), r.get("id", ""))
+                    for lid, r in friends.items()
+                )
+            ),
         )
         if signature != self._shield_signature:
             ordered = [records[c] for c in coords if c in records]
+            if friends:
+                ordered += [friends[lid] for lid in sorted(friends)]
             active, _dropped, _total = nip51.overlay_sets(ordered, disabled)
             self._shield_signature = signature
-            self._shield_state = (
-                (self.db.get_mute_state(), active) if active else None
-            )
+            self._shield_state = (self.db.get_mute_state(), active) if active else None
         return self._shield_state
 
     def shield_feed_filter(self):
@@ -1409,13 +1669,16 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_mute_sets_signal(self, _client=None, coord=None):
         """own 10026 landed / a subscribed set resolved / a local add-remove-
-        toggle happened. Recompute the applied membership and rebind the
-        current feed only when it actually changed (a set landing that is not
-        subscribed, or a content-only edit, does not churn the feed). Flag
-        off: return before any db read — the signal is inert."""
+        toggle happened / a friend 10000 landed (P3). Recompute the applied
+        membership and rebind the current feed only when it actually changed
+        (a set landing that is not subscribed, or a content-only edit, does
+        not churn the feed). Both flags off: return before any db read — the
+        signal is inert."""
         from gnostr import shield_settings as cs
 
-        if not cs.shield_get("community-shield"):
+        if not (
+            cs.shield_get("community-shield") or cs.shield_get("friend-mute-bridge")
+        ):
             return
         before = (
             tuple(r.get("coord") for r in self._shield_state[1])
@@ -1428,19 +1691,46 @@ class MainWindow(Adw.ApplicationWindow):
             self._schedule_shield_rebind()
 
     def _on_shield_flag_changed(self, key=None):
-        """community-shield switch flipped in Settings. ON: pull the own
-        10026 now (client-side, flag-gated inside) and rebind so already
-        loaded rows get filtered. OFF: drop the cached overlay and rebind to
-        the plain feed."""
+        """community-shield / friend-mute-bridge switch flipped in Settings.
+        ON: pull the own 10026 / friend lists now (client-side, flag-gated
+        inside) and rebind so already loaded rows get filtered. OFF: drop the
+        cached overlay and rebind to the plain feed."""
         from gnostr import shield_settings as cs
 
-        if key != "community-shield":
+        if key not in ("community-shield", "friend-mute-bridge"):
             return
         self._shield_state = None
         self._shield_signature = None
-        if cs.shield_get("community-shield"):
+        if cs.shield_get(key):
             GLib.idle_add(self.client.on_shield_setting_changed, key)
         self._schedule_shield_rebind()
+
+    def shield_hidden_reason(self, row):
+        """Hidden-reason attribution label for a feed row ('' when visible).
+
+        Mute Carrier Bridge (proposal P3): the pinned copy is \"hidden by
+        word '...' from @petname's mute list\" — friend matches name the
+        friend (profile display_name/name, hex prefix fallback), own matches
+        stay plain, subscribed sets name the set. Shares #77's ShieldMatch
+        provenance so the attribution can never drift from what actually
+        hid the row."""
+        from gnostr import nip51
+
+        state = self._shield_active_sets()
+        if state is None:
+            return ""
+        own, active = state
+        match = nip51.mute_set_match(own, active, nip51.event_from_feed_row(row))
+        if match is None:
+            return ""
+        petname = ""
+        if match.origin == "friend":
+            try:
+                prof = self.db.get_profile(match.set_author) or {}
+            except Exception:
+                prof = {}
+            petname = prof.get("display_name") or prof.get("name") or ""
+        return nip51.hidden_reason_label(match, petname)
 
     def _schedule_shield_rebind(self):
         """Coalesce rebinds: one 10026 plus N resolved sets fire N+1
@@ -1470,7 +1760,8 @@ class MainWindow(Adw.ApplicationWindow):
             return
         # trust-shield-v1 §3.1: low-rank authors render as a collapsed stub.
         # Flag off (default) => decide() is always 'normal' => untouched path.
-        if self.client.trust_shield_decide(ev["pubkey"]) == "collapse":
+        # nipw-bot-guard-v1: the event rides along for the reply-timing rung.
+        if self.client.trust_shield_decide(ev["pubkey"], event=ev) == "collapse":
             TrustStubWidget(
                 self,
                 ev["pubkey"],
@@ -1550,6 +1841,7 @@ class GnostrApp(Adw.Application):
         except Exception as e:
             print(f"GStreamer init failed: {e}")
         from . import debug_resize
+
         # Register CSS BEFORE presenting so the first window layout pass sees
         # the toast rule: narrow phones (e.g. Librem 5: 720 px panel at scale
         # 2 = 360 logical px) cannot fit libadwaita's fixed 368 px toast
@@ -1588,6 +1880,15 @@ class GnostrApp(Adw.Application):
             # (@text_color), dimmed so it reads as a note, not an error shout.
             ".video-unsupported { color: alpha(@text_color, 0.75);"
             " padding: 8px 12px; font-size: 0.95em; }"
+            # DRAFTS-ACCENT: libadwaita flattens headerbar buttons
+            # (button.flat), so a bare .suggested-action there renders
+            # white-on-transparent (measured on Librem 5). Re-assert the
+            # accent with the higher-specificity headerbar selector. Named
+            # theme colors only — follows the user accent picker, light/
+            # dark, and high-contrast; a hardcoded hex is off-convention.
+            "headerbar button.suggested-action { background-image: none;"
+            " background-color: @accent_bg_color;"
+            " color: @accent_fg_color; }"
         )
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION

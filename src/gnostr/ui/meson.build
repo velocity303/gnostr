@@ -4,6 +4,7 @@ install_data(
     '__init__.py',
     'sidebar.py',
     'onboarding.py',
+    'welcome.py',
     'feed_view.py',
     'post_widget.py',
     'profile_view.py',
@@ -19,6 +20,7 @@ install_data(
     'derive_key.py',
     'compose_box.py',
     'failure_card.py',
+    'find_people.py',
   ],
   install_dir: pkgdatadir / pkg_name / 'ui'
 )

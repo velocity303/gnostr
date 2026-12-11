@@ -14,6 +14,28 @@ Core application layer — GTK4 window, app lifecycle, Nostr client wiring, and 
 - `nip06.py` — NIP-06 seed-phrase key derivation: BIP-39 (validate + PBKDF2 seed, vendored `bip39_wordlist_english.txt`) + BIP-32 CKDpriv + `derive_keypair()` at m/44'/1237'/<account>'/0/0 (SLIP-0044 Nostr entry). Pure functions, stdlib + ecdsa only, no GTK — same testability contract as nip49.py/nip44.py. NIP-06 is `unrecommended` by its own NIP: expose it ONLY as an explicit power-user option with the warning visible
 - `key_health.py` — last-backup-verified timestamp store (`key_health.json` beside gnostr.db). Stores NO key material — only a unix ts written by ExportKeyDialog when a backup artifact is produced; Settings/sidebar renders it via `format_last_backup`
 - `nostr_utils.py` — bech32 encode/decode, key derivation, event signing
+- `longform.py` — NIPW1123-P1 longform data layer (GTK-free, zero UI imports):
+  30023 article parsing (`d` required to be addressable; title/summary/
+  `published_at`→`created_at` fallback; https-only image policy; content→markdown)
+  + NIP-33 `article_address`; kind-1111 comments (canonical `e`/`a`/`k` tags via
+  `build_comment_event`; REQ = #E+#A primary — the spec's `#K` filter is
+  probe-killed, so fallback is client-side K-tag filtering riding an
+  `authors=[article author]` + broad recent-1111 REQ, `fallback_used` surfacing
+  NIP-26-style UPPERCASE binding captions in the UI). NIP-37 31234 draft wraps
+  (self↔self NIP-44; content = the UNSIGNED 30023 template; empty wrap content ==
+  the NIP-37 deleted-draft signal) + legacy 30024 (`legacy=True`, now surfaced;
+  NOTE: `main.py`/`articles_page.py` docstrings say 'NIP-63' for 31234 — NIP-37 is
+  the correct number, docstring fix tracked as a follow-up card). Builders
+  `build_article_from_draft`/`build_draft_deletion` are UNSIGNED — signing is
+  client-side only (`client._sign` once); draft supersede carries NIP-37 `k` + `d`.
+  `articles` is a separate feed source: 30023/1111/31234/30024 are never injected
+  into the kind-1 feed sub (agentic-flood posture; article feed cap 30 =
+  `ARTICLE_FEED_LIMIT`, comment fetch 100/relay + 200 fallback). Client hooks
+  (`open_article_section`/`fetch_article_comments`/`fetch_drafts`/
+  `publish_draft_article` — kind-5 supersede ONLY after the 30023 OK-ack —
+  /`delete_draft`) live in client.py. Canonical event vectors pinned byte-exact in
+  tests. Listed in `src/gnostr/meson.build` install_data. Tests:
+  tests/test_longform.py + test_longform_ui.py + test_longform_gtk_real.py.
 - `profile_nips.py` — profile NIP helpers (NIP-05 verify, NIP-39 identities, NIP-58 badges, LUD-16)
 - `proxy_settings.py` — SOCKS5 proxy GSettings access (spec gnostr-tor-onion-support-v1 §4): `proxy_get(key)` / `proxy_set(key, value)` over `proxy-enabled`(b,false) / `proxy-host`(s,'127.0.0.1') / `proxy-port`(i,9050) / `proxy-remote-dns`(b,true). Same hard-fallback contract as uploader.settings_get: missing schema ⇒ reads return defaults, writes return False. Consumers (tor-v1-ws/tor-v1-http) read through this module; the Settings dialog writes through it. Tests: `tests/test_proxy_settings.py`
 - `proxy_env.py` — media egress env for GStreamer/libsoup3 (spec VID-PROXY-MEDIA): GStreamer's C network elements (souphttpsrc, playbin3) bypass proxy_opener, so `apply_proxy_env()` forces glib-networking's environment resolver (`GIO_USE_PROXY_RESOLVER=environment` — the registered extension name, NOT `env`; the GNOME runtime ships no environment module so the Flatpak vendors it: manifest module `glib-env-proxy-resolver` builds `flatpak/envmod/` → `/app/lib/gio/modules/libgioenvironmentproxy.so` + `http_proxy=socks5://host:port` — NOT `all_proxy`, which the env module ignores; NOT `socks5h`, which GSimpleProxyResolver rejects — remote DNS is intrinsic to libsoup's SOCKS5 connect). Called from `main.GnostrApp.do_activate` BEFORE `Gst.init` (flatpak injects `GIO_USE_PROXY_RESOLVER=portal`; GLib pins the first resolver per-process, so startup-apply wins the pin — in-app probe verified the rebind to `GEnvironmentProxyResolver`) and re-applied from `renderer._build_and_deliver` before `Gst.parse_launch` (ON→OFF is instant; OFF→ON mid-session needs a restart, renderer warns when the live resolver is not the environment module — `type(...).__name__`, PyGObject has no `get_type()`); disabled ⇒ vars cleared ⇒ direct egress. `socks_dl_url()` emits the curl dialect (`socks5h`) for yt-dlp `--proxy`. Tests: `tests/test_media_proxy_env.py`
@@ -22,7 +44,7 @@ Core application layer — GTK4 window, app lifecycle, Nostr client wiring, and 
 - `renderer.py` — ContentRenderer, ImageLoader, VideoPlayer, VideoLoader
 
 ## Local Contracts
-- `main.py` owns app startup and window construction. All widget instantiation happens here
+- `main.py` owns app startup and window construction. All widget instantiation happens here. The app CSS provider (`Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION`) holds every app-wide rule; headerbar-scoped accents must re-assert over libadwaita's `button.flat` flattening with named theme colors (`@accent_bg_color`/`@accent_fg_color`), never hex — see DRAFTS-ACCENT.
 - **FAB compose icon:** `main.py` `_resolve_fab_icon()` picks the new-post FAB glyph against the active icon theme (document-edit-symbolic -> document-new-symbolic -> list-add-symbolic, first `has_icon()` hit wins). Do NOT hard-code `edit-create-symbolic` — it does not exist in Adwaita/Phosh and rendered the FAB blank/wrong (same class of bug as the footer `chat-bubble-symbolic` fix in PostWidget; same resolution pattern as `PostWidget._resolve_icon_name`)
 - Window layout: Adw.ToastOverlay → Adw.ViewStack → split_view. FAB floats on content-area Gtk.Overlay, not a global overlay — toast overlay stays constrained to window size
 - **Toast width vs narrow screens**: libadwaita's `.toast` node has a fixed 368 px width (+margins ≈ 384 px min). A 360 logical px window (Librem 5: 720 px panel at scale-factor 2) cannot fit it — AdwToastOverlay warns `exceeds MainWindow width` and clips. Fix lives in the GnostrApp CSS provider (`.toast { min-width: 0; }` + `@media (max-width: 400px)` cap to 320 px); keep toasts window-constrained, do NOT restructure the overlay tree to work around it

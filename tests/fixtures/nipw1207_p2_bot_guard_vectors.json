@@ -1,0 +1,63 @@
+{
+  "spec_id": "nipw-bot-guard-v1",
+  "source": "vectors_20261207.json v2 (evidence bundle on t_4f0f1e10, artifact 187); parent created_at per spec body",
+  "parent_created_at": 1764900000,
+  "window_default_s": 5,
+  "window_clamp": [
+    0,
+    60
+  ],
+  "cases": [
+    {
+      "case": "bot_guard_fast_reply_unfollowed",
+      "delta": 3,
+      "followed": false,
+      "kind": 1,
+      "parent_resolved": true,
+      "window_s": 5,
+      "expect_collapse": true
+    },
+    {
+      "case": "bot_guard_followed",
+      "delta": 3,
+      "followed": true,
+      "kind": 1,
+      "parent_resolved": true,
+      "window_s": 5,
+      "expect_collapse": false
+    },
+    {
+      "case": "bot_guard_window_clamp",
+      "delta": 61,
+      "followed": false,
+      "kind": 1,
+      "parent_resolved": true,
+      "window_s": 60,
+      "expect_collapse": false
+    },
+    {
+      "case": "bot_guard_dm_kind44",
+      "delta": 3,
+      "followed": false,
+      "kind": 44,
+      "parent_resolved": true,
+      "window_s": 5,
+      "expect_collapse": false
+    },
+    {
+      "case": "bot_guard_parent_unresolvable",
+      "delta": 3,
+      "followed": false,
+      "kind": 1,
+      "parent_resolved": false,
+      "window_s": 5,
+      "expect_collapse": false
+    }
+  ],
+  "rung_precedence": {
+    "rank": null,
+    "bot_candidate": true,
+    "decision": "collapse"
+  },
+  "flag_off": "ladder identity: with trust-shield-bot-guard false (or no event), decide(event=...) must equal decide() for every ladder input"
+}

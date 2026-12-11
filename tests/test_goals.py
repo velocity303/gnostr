@@ -9,8 +9,9 @@ Byte-exact bindings to the spec's test vectors:
 
 Opt-in posture is asserted too: the goals section is its own 9041 sub
 (never a broadened kind-1 feed), the sidebar row gate reveals only on
-followed-author 9041 evidence, and the progress tally stays behind the
-GNOSTR_GOALS_TALLY flag until the live goal-zap E2E settles (report).
+followed-author 9041 evidence, and the progress tally defaults ON since the
+live goal-zap E2E settled 2026-12-10 (goals.py evidence block);
+GNOSTR_GOALS_TALLY survives as the kill-switch.
 """
 
 import ast
@@ -313,13 +314,17 @@ def test_tally_met_goal_caps_at_100_and_malformed_none():
     assert goals.tally_goal_progress(malformed, []) is None
 
 
-def test_tally_behind_flag(monkeypatch):
+def test_tally_flag_defaults_on_kill_switch_off(monkeypatch):
+    """Default flipped ON 2026-12-10 when the live goal-zap E2E settled
+    (goals.py evidence block, nipw2026-1210-article-goals-v1); the env var
+    survives as the kill-switch (0|false|no|off)."""
     monkeypatch.delenv(goals.TALLY_ENV_VAR, raising=False)
-    assert goals.tally_enabled() is False
+    assert goals.tally_enabled() is True
     monkeypatch.setenv(goals.TALLY_ENV_VAR, "1")
     assert goals.tally_enabled() is True
-    monkeypatch.setenv(goals.TALLY_ENV_VAR, "off")
-    assert goals.tally_enabled() is False
+    for off in ("0", "false", "no", "off"):
+        monkeypatch.setenv(goals.TALLY_ENV_VAR, off)
+        assert goals.tally_enabled() is False
 
 
 # --- F1 tally wiring: verified-zaps table is the candidate source ----------
@@ -438,6 +443,9 @@ def test_render_card_bar_wired_to_verified_zaps(monkeypatch):
         "__package__": "gnostr.ui",
         "goals": goals,
         "nostr_utils": __import__("gnostr.nostr_utils", fromlist=["x"]),
+        # REBASE-78: _render_card now resolves the Zap label through the
+        # vocabulary layer (technical default = byte-identical "Zap").
+        "vocab": __import__("gnostr.vocab", fromlist=["x"]),
         "Gtk": gp.Gtk,
         "Adw": gp.Adw,
         "_ago": lambda ts: "",

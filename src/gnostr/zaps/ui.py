@@ -9,6 +9,9 @@ profile-header zap buttons (threading + GLib.idle_add, dialogs.py
 on_test_nwc pattern).
 """
 
+import calendar
+import time
+
 import gi
 
 gi.require_version("Gtk", "4.0")
@@ -67,6 +70,80 @@ class ZapReceiptsDialog(Adw.Dialog):
             amt.add_css_class("dim-label")
             row.add_suffix(amt)
             outer.append(row)
+
+
+class ArticleGoalDialog(Adw.Dialog):
+    """Composer for "Add funding goal" (nipw2026-1210-article-goals-v1):
+    a sats target + optional end date (YYYY-MM-DD). The dialog validates
+    and hands (sats, closed_at_epoch_or_None) to the caller's on_create —
+    the caller builds and publishes the 9041; nothing is signed or sent
+    here. on_create returning False keeps the dialog open with the error
+    shown (DraftsPage error-label precedent)."""
+
+    def __init__(self, parent, on_create):
+        super().__init__()
+        self._on_create = on_create
+        self.set_title("Add funding goal")
+        self.set_content_width(360)
+        self.set_content_height(320)
+
+        toolbar = Adw.ToolbarView()
+        toolbar.add_top_bar(Adw.HeaderBar())
+        self.set_child(toolbar)
+
+        clamp = Adw.Clamp(maximum_size=360)
+        toolbar.set_content(clamp)
+        page = Adw.PreferencesPage()
+        clamp.set_child(page)
+        group = Adw.PreferencesGroup()
+        page.add(group)
+
+        self.amount_row = Adw.EntryRow(title="Goal amount (sats)")
+        group.add(self.amount_row)
+        self.date_row = Adw.EntryRow(title="Ends (YYYY-MM-DD, optional)")
+        group.add(self.date_row)
+        self.error_label = Gtk.Label(label="")
+        self.error_label.add_css_class("error-label")
+        self.error_label.add_css_class("caption")
+        self.error_label.set_wrap(True)
+        self.error_label.set_xalign(0)
+        group.add(self.error_label)
+
+        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        actions.set_homogeneous(True)
+        actions.set_margin_top(12)
+        cancel = Gtk.Button(label="Cancel")
+        cancel.add_css_class("flat")
+        cancel.connect("clicked", lambda _b: self.close())
+        create = Gtk.Button(label="Create goal")
+        create.add_css_class("suggested-action")
+        create.connect("clicked", self._on_create_clicked)
+        actions.append(cancel)
+        actions.append(create)
+        group.add(actions)
+
+    def _on_create_clicked(self, _btn):
+        raw = self.amount_row.get_text().strip().replace(",", "")
+        try:
+            sats = int(raw)
+        except ValueError:
+            sats = 0
+        if sats <= 0:
+            self.error_label.set_text("Enter the goal amount in sats.")
+            return
+        closed_at = None
+        date_text = self.date_row.get_text().strip()
+        if date_text:
+            try:
+                closed_at = calendar.timegm(time.strptime(date_text, "%Y-%m-%d"))
+            except ValueError:
+                self.error_label.set_text("End date must look like 2026-12-31.")
+                return
+        self.error_label.set_text("")
+        if self._on_create(sats, closed_at) is False:
+            self.error_label.set_text("Could not publish the goal.")
+            return
+        self.close()
 
 
 def _spent(db):

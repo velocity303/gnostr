@@ -14,10 +14,13 @@ import gnostr
 
 from . import proxy_settings
 from .proxy_settings import proxy_get, url_allowed
+from . import appdata
 from . import groups
+from . import packs
 from . import longform as gnostr_longform
 from . import goals as gnostr_goals
 from . import trust_settings, trust_shield
+from . import textnorm
 from . import shield_settings
 from .util.connection_state import ConnectionState
 from .util.tor_state import (TorState, host_is_onion, onion_inert,
@@ -81,6 +84,16 @@ REQ_DEDUP_WINDOW = 2.0  # s; same sub_id enqueued twice inside this window = 1 R
 # socket drops. Every sub_id passes through nip01_sub_id() at the client and
 # relay entry points, so REQ and CLOSE always carry the same legal id.
 SUB_ID_MAX_LEN = 63  # NIP-01 "<64" bound
+
+# --- NIP-42 AUTH client (spec nipw2026-1210-nip42-auth-v1) ---
+# A gated relay answers a REQ with CLOSED/OK "auth-required: ..." and a
+# NOTICE "Challenge: <kind-22242 JSON>". The client solicits that challenge
+# with one empty-filter REQ (limit 1 so a NON-gated relay answering with
+# real events cannot flood us). Bounded per CONNECTION: the challenge token
+# is single-use, so the counter resets on reconnect with the auth state.
+AUTH_MAX_SOLICITS = 3
+AUTH_EVENT_MEMORY = 64  # recently-sent EVENTs remembered for auth-required OK
+AUTH_SOLICIT_SUB = "nip42" + "_auth"  # snapshot-registered: auto-CLOSEd at its EOSE
 
 
 def nip01_sub_id(sub_id, max_len=63):  # literal == SUB_ID_MAX_LEN: AST-bound
@@ -239,6 +252,7 @@ class NostrRelay(GObject.Object):
         on_eose=None,
         on_connect_error=None,
         on_sub_closed=None,
+        sign_auth=None,
     ):
         super().__init__()
         self.url = url
@@ -299,6 +313,20 @@ class NostrRelay(GObject.Object):
         # read-role fan-out skips this relay for the session instead of
         # re-failing on every communities visit.
         self._auth_required = False
+        # NIP-42 AUTH client (spec nipw2026-1210-nip42-auth-v1). sign_auth is
+        # the owning client's signing funnel (callable unsigned_event ->
+        # signed event, or None); None = this relay can never AUTH and the
+        # skip-gated-relay fallback above stands. All state below is PER
+        # CONNECTION — the challenge token is single-use, so on_open resets
+        # it and a gated refusal re-triggers the cycle.
+        self._sign_auth = sign_auth
+        self._authenticated = False  # AUTH OK'd on THIS connection
+        self._auth_event_id = None  # id of the AUTH event awaiting OK
+        self._auth_inflight = False  # AUTH sent, ack not yet seen
+        self._auth_pending_events = []  # EVENTs rejected auth-required (§4)
+        self._auth_pending_reqs = {}  # base sub_id -> filters, same (§4)
+        self._auth_solicits = 0  # challenge REQs sent this connection
+        self._recent_events = []  # [(id, event)] recently sent EVENTs
 
     def _refill_tokens(self):
         now = time.monotonic()
@@ -327,8 +355,29 @@ class NostrRelay(GObject.Object):
                 elif d[0] == "OK":
                     # NIP-01: ["OK", <event_id>, <true|false>, <message>]
                     ok = gnostr.nostr_utils.parse_ok_message(d)
-                    if ok:
-                        self.on_ok(ok[0], ok[1], ok[2], self.url)
+                    if not ok:
+                        pass
+                    elif ok[0] == getattr(self, "_auth_event_id", None):
+                        # NIP-42 §4: the OK for our own AUTH event settles
+                        # the auth state machine; it is not publish
+                        # bookkeeping and never reaches on_ok. getattr guard:
+                        # ast-extracted fakes in older suites predate this
+                        # seam (their auth id is always None anyway).
+                        h = getattr(self, "_handle_auth_ok", None)
+                        if callable(h):
+                            h(ok[1], ok[2])
+                    else:
+                        parked = False
+                        if not ok[1] and gnostr.auth42.auth_required_reason(ok[2]):
+                            # NIP-42 §4: an EVENT we just sent was rejected
+                            # auth-required — park it for re-publish after
+                            # AUTH (returns False when auth is impossible,
+                            # and the honest failure surfaces via on_ok).
+                            d2 = getattr(self, "_defer_event_for_auth", None)
+                            if callable(d2):
+                                parked = bool(d2(ok[0]))
+                        if not parked:
+                            self.on_ok(ok[0], ok[1], ok[2], self.url)
                 elif d[0] == "EOSE":
                     sub_id = d[1]
                     if sub_id in self.snapshot_ids:
@@ -357,6 +406,21 @@ class NostrRelay(GObject.Object):
                     self.handle_sub_closed(sub_id, reason)
                 elif d[0] == "NOTICE":
                     print(f"NOTICE [{self.url}]: {d[1]}")
+                    # NIP-42 §1: a NOTICE starting 'Challenge: ' carries the
+                    # kind-22242 challenge event. getattr guard: ast-extracted
+                    # fakes in older suites predate this seam.
+                    h = getattr(self, "_maybe_handle_challenge", None)
+                    if callable(h):
+                        h(d[1] if len(d) > 1 else "")
+                elif d[0] == "AUTH":
+                    # NIP-42: a relay may carry the challenge event in an
+                    # AUTH frame instead of a NOTICE. Non-standard relays
+                    # also send bare tokens here (aggr.nostr.land sends
+                    # ["AUTH", <uuid>]); those fail validation and are
+                    # ignored — we never answer a non-challenge.
+                    h = getattr(self, "_maybe_handle_auth_frame", None)
+                    if callable(h):
+                        h(d[1] if len(d) > 1 else None)
             except Exception:
                 print(f"❌ ERROR [{self.url}] Message Handler Failed:")
                 print(f"   Msg: {m[:100]}...")
@@ -376,6 +440,14 @@ class NostrRelay(GObject.Object):
                 self._enqueue(sid, filters)
             self.process_queue()
             self._flush_publish_queue()
+            # NIP-42: the challenge token is single-use, so auth state is PER
+            # CONNECTION — reset it here. If this relay is known-gated (live
+            # refusal from a previous connection, or cached NIP-11
+            # limits.auth_required), solicit a challenge up front so the
+            # first REQ round does not have to fail first (spec OQ-b).
+            reset = getattr(self, "_reset_auth_state", None)
+            if callable(reset):
+                reset()
 
         def on_err(ws, e):
             self.is_connected = False
@@ -613,17 +685,31 @@ class NostrRelay(GObject.Object):
             )
         if "auth" in (reason or "").lower():
             # NIPW-P3-FIX-3 (Bug B): a CLOSED 'auth-required' (NIP-42) is a
-            # policy refusal gnostr cannot satisfy (v1 never sends AUTH), and
+            # policy refusal. Without a signer gnostr cannot satisfy it and
             # re-REQ'ing just re-bounces forever (FLX1: glist_self failing on
-            # aggr.nostr.land every communities visit). Remember it — the
-            # client's read-role routing skips this relay for the session.
+            # aggr.nostr.land every communities visit) — remember it, the
+            # client's routing skips this relay. WITH a signer
+            # (nipw2026-1210-nip42-auth-v1 §4) the live sub is PARKED and a
+            # challenge solicited; the AUTH OK re-REQs it on this socket.
             if not self._auth_required:
                 self._auth_required = True
-                print(
-                    f"[relay] {self.url} demands NIP-42 AUTH: read REQs "
-                    "skipped for this session"
-                )
+                if callable(getattr(self, "_sign_auth", None)):
+                    print(
+                        f"[relay] {self.url} demands NIP-42 AUTH: soliciting challenge"
+                    )
+                else:
+                    print(
+                        "[relay] " + self.url + " demands NIP-42 AUTH: read REQs "
+                        "skipped for this session"
+                    )
+            parked = False
             if dropped_live is not None:
+                pend = getattr(self, "_auth_pending_reqs", None)
+                sol = getattr(self, "_solicit_challenge", None)
+                if pend is not None and callable(sol) and sol():
+                    pend[base] = dropped_live
+                    parked = True
+            if dropped_live is not None and not parked:
                 _notify()
             return False
         if dropped_live is not None and sub_closed_reopenable(reason):
@@ -647,6 +733,208 @@ class NostrRelay(GObject.Object):
         # so the ONLY honest remaining move is to surface it.
         _notify()
         return False
+
+    # --- NIP-42 AUTH state machine (spec nipw2026-1210-nip42-auth-v1) ---
+    # Challenge parse/build lives in the pure gnostr.auth42 module; these
+    # methods own the per-connection state: solicit -> challenge -> AUTH ->
+    # OK -> replay. Every entry point is getattr-guarded at its call sites so
+    # ast-extracted fakes in older suites run the pre-AUTH path untouched.
+
+    def _nip11_cached_doc(self):
+        """Cached-only NIP-11 doc for this relay (never fetches on the hot
+        path — groups.peek_nip11 is cache-only by contract)."""
+        try:
+            hit = gnostr.groups.peek_nip11(self.url)
+            return hit[0] if hit else None
+        except Exception:
+            return None
+
+    def _nip11_relay_pk(self):
+        """The relay's own pubkey from cached NIP-11, or None. Feeds the
+        auth42 phishing guard: a challenge signed by anyone else is dropped
+        (spec §5)."""
+        try:
+            return gnostr.groups.nip11_self_pk(self._nip11_cached_doc())
+        except Exception:
+            return None
+
+    def _nip11_auth_required(self):
+        """NIP-11 limits.auth_required from cache (spec OQ-b pre-warm input:
+        a known-gated relay gets a challenge solicited before the first
+        real REQ instead of failing once)."""
+        doc = self._nip11_cached_doc()
+        if not isinstance(doc, dict):
+            return False
+        limits = doc.get("limits") or {}
+        return bool(limits.get("auth_required"))
+
+    def _solicit_challenge(self):
+        """Ask a gated relay for its NIP-42 challenge: REQ with an empty
+        filter (a gated relay answers with NOTICE 'Challenge: ...'; a
+        non-gated one answers with <=1 event + EOSE, harmless). Bounded per
+        connection; snapshot-registered so its EOSE auto-CLOSEs it.
+        Returns True when the REQ went out."""
+        if not callable(getattr(self, "_sign_auth", None)):
+            return False
+        if self._authenticated or self._auth_inflight:
+            return False
+        if not getattr(self, "is_connected", False) or not self.ws:
+            return False
+        if getattr(self, "_auth_solicits", 0) >= AUTH_MAX_SOLICITS:
+            return False
+        self._auth_solicits += 1
+        try:
+            self.snapshot_ids.add(AUTH_SOLICIT_SUB)
+            self.ws.send(json.dumps(["REQ", AUTH_SOLICIT_SUB, {"limit": 1}]))
+            return True
+        except Exception:
+            return False
+
+    def _maybe_handle_challenge(self, text):
+        """NOTICE handler: 'Challenge: <kind-22242 JSON>' -> verify (auth42
+        enforces kind/relay-tag/sig/NIP-11-key guards), sign our own
+        kind-22242 through the client funnel, send ["AUTH", event] on THIS
+        connection (spec §2-3)."""
+        if not isinstance(text, str) or not text.startswith(
+            gnostr.auth42.CHALLENGE_PREFIX
+        ):
+            return False
+        try:
+            event = json.loads(text[len(gnostr.auth42.CHALLENGE_PREFIX) :])
+        except (ValueError, TypeError):
+            return False
+        return self._answer_challenge(event)
+
+    def _maybe_handle_auth_frame(self, raw):
+        """AUTH-frame handler (NIP-42: the relay may send the challenge
+        event in an AUTH message). Anything that is not a valid kind-22242
+        challenge for THIS connection — e.g. aggr.nostr.land's non-standard
+        bare-UUID token — is ignored, never answered (spec §5)."""
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except (ValueError, TypeError):
+                return False
+        return self._answer_challenge(raw)
+
+    def _answer_challenge(self, challenge_event):
+        """Shared NOTICE/AUTH-frame answer path: verify via auth42, sign,
+        send ["AUTH", signed] on THIS connection (spec §2-3)."""
+        signer = getattr(self, "_sign_auth", None)
+        if not callable(signer):
+            print(f"[relay] {self.url} sent a NIP-42 challenge but no key to sign AUTH")
+            return False
+        challenge = gnostr.auth42.parse_challenge_event(
+            challenge_event, self.url, expected_pk=self._nip11_relay_pk()
+        )
+        if challenge is None:
+            # Invalid or foreign challenge — do not log the payload (it may
+            # carry attacker-controlled text).
+            print(f"[relay] {self.url} REJECTED invalid NIP-42 challenge")
+            return False
+        unsigned = gnostr.auth42.build_auth_event(challenge, self.url)
+        if unsigned is None:
+            return False
+        try:
+            signed = signer(unsigned)
+        except Exception:
+            signed = None
+        if not isinstance(signed, dict) or not signed.get("sig"):
+            print(f"[relay] {self.url} NIP-42 AUTH signing failed")
+            return False
+        try:
+            self.ws.send(json.dumps(["AUTH", signed]))
+        except Exception:
+            return False
+        self._auth_event_id = signed.get("id")
+        self._auth_inflight = True
+        print(f"[relay] {self.url} NIP-42 AUTH sent (waiting for OK)")
+        return True
+
+    def _remember_event(self, event_json):
+        """Bounded (id -> event) memory of EVENTs sent on this connection so
+        an auth-required OK can park the right one for re-publish (§4)."""
+        eid = event_json.get("id") if isinstance(event_json, dict) else None
+        if not eid:
+            return
+        mem = getattr(self, "_recent_events", None)
+        if mem is None:
+            return
+        mem[:] = [(i, e) for (i, e) in mem if i != eid] + [(eid, event_json)]
+        if len(mem) > AUTH_EVENT_MEMORY:
+            mem.pop(0)
+
+    def _defer_event_for_auth(self, event_id):
+        """OK 'auth-required:' for a just-sent EVENT: park it and solicit a
+        challenge (spec §4). Returns True only when the event was actually
+        parked (signer present + remembered) — otherwise the caller surfaces
+        the rejection honestly via on_ok."""
+        if not callable(getattr(self, "_sign_auth", None)):
+            return False
+        pend = getattr(self, "_auth_pending_events", None)
+        if pend is None:
+            return False
+        for i, ev in getattr(self, "_recent_events", None) or []:
+            if i == event_id and ev not in pend:
+                pend.append(ev)
+                self._solicit_challenge()
+                return True
+        return False
+
+    def _handle_auth_ok(self, accepted, message):
+        """OK for our own AUTH event settles the state machine (spec §4):
+        accepted -> replay parked EVENTs and re-REQ parked subs on THIS
+        connection; rejected -> surface the parked subs as subscribe-failed
+        (no silent dead feeds)."""
+        self._auth_inflight = False
+        self._auth_event_id = None
+        if not accepted:
+            print(f"[relay] {self.url} NIP-42 AUTH rejected: {message}")
+            self._fail_auth(message)
+            return
+        self._authenticated = True
+        self._auth_required = False
+        print(f"[relay] {self.url} NIP-42 AUTH accepted")
+        while (
+            getattr(self, "_auth_pending_events", None)
+            and self.is_connected
+            and self.ws
+        ):
+            event = self._auth_pending_events[0]
+            try:
+                self.ws.send(json.dumps(["EVENT", event]))
+                self._auth_pending_events.pop(0)
+            except Exception:
+                break
+        for sid, filters in list(getattr(self, "_auth_pending_reqs", {}).items()):
+            self._auth_pending_reqs.pop(sid, None)
+            # Rejoin live_subs so a later flap still replays the sub, then
+            # go through the rate-limited queue like any other REQ.
+            self.live_subs[sid] = filters
+            self._enqueue(sid, filters)
+
+    def _fail_auth(self, message):
+        """AUTH was rejected: parked subs get the honest subscribe-failed
+        signal (their filters ride along so the Retry card works)."""
+        cb = getattr(self, "on_sub_closed", None)
+        for sid, filters in list(getattr(self, "_auth_pending_reqs", {}).items()):
+            self._auth_pending_reqs.pop(sid, None)
+            if callable(cb):
+                try:
+                    cb(self.url, sid, "auth-required: " + str(message), filters)
+                except Exception:
+                    pass
+
+    def _reset_auth_state(self):
+        """Per-connection reset at on_open (challenge tokens are single-use)
+        + OQ-b pre-warm: a relay already known-gated (live refusal or cached
+        NIP-11 limits.auth_required) gets its challenge solicited up front."""
+        self._authenticated = False
+        self._auth_event_id = None
+        self._auth_inflight = False
+        self._auth_solicits = 0
+        if getattr(self, "_auth_required", False) or self._nip11_auth_required():
+            self._solicit_challenge()
 
     def request_once(self, sub_id, filters):
         # Register the sub_id for EOSE auto-close (spec Phase B2a): the on_msg
@@ -689,6 +977,11 @@ class NostrRelay(GObject.Object):
             return False
         try:
             self.ws.send(json.dumps(["EVENT", event_json]))
+            # NIP-42 §4: remember what we just sent so an auth-required OK
+            # can park the right event for re-publish after AUTH.
+            rem = getattr(self, "_remember_event", None)
+            if callable(rem):
+                rem(event_json)
             return True
         except Exception as e:
             print(f"❌ [{self.url}] publish send failed: {e}")
@@ -731,6 +1024,10 @@ class NostrClient(GObject.Object):
         # and local add/remove/toggle all announce through this (carries the
         # coord, or own pubkey for list-level changes).
         "mute-sets-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # Mute Carrier Bridge (proposal P3): a followed friend's kind-10000
+        # list landed (carries the friend pubkey). State lives in
+        # db.get_friend_mute_lists() keyed by 'friend:<pubkey>'.
+        "friend-lists-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "status-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         # relay-connected: (url:str) — one relay reached CONNECTED (main
         # thread). NIPW-P3-HARDEN: pages that queued subs for a not-yet-up
@@ -764,6 +1061,12 @@ class NostrClient(GObject.Object):
         # (author's Blossom server list) arrived; media_resolver caches it
         # for read-side recovery of dead content-addressed media (NIPW-P1).
         "blossom-servers-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # pack-event-received: (event_json:str, source_relay:str) — a
+        # VERIFIED kind-39089 interest pack (nipw-find-your-people-v1
+        # §5.2/§6.5). Discovery REQs (fetch_interest_packs / fetch_pack_*)
+        # deliver here; events failing the id-recompute + BIP-340 gate are
+        # dropped at the gate and never emitted.
+        "pack-event-received": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
         # dm-conversations-updated: (peer_pk:str) — the DM gateway persisted a
         # rumor (inbound or our outbound self-copy); inbox/thread views refresh.
         "dm-conversations-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
@@ -909,6 +1212,10 @@ class NostrClient(GObject.Object):
         self._trust_flush_source = None  # 30 s coalescing timer
         self._trust_seq = 0
         self._trust_dead = False  # provider unreachable -> shield inert this session
+        # spam-rungs-v1 rung 2 state: rolling (digest, author) window of
+        # rendered feed events for the cross-account duplicate detector.
+        # In-memory like the rest of the session trust state.
+        self._trust_dup_window = trust_shield.DuplicateWindow()
         self._trust_zero_rounds = 0  # consecutive #d-empty EOSE answers (Q1)
         self._trust_fallback_used = False  # limit:500 fallback fires once
         self._trust_follows = None  # follows cache; contacts-updated invalidates
@@ -1270,6 +1577,12 @@ class NostrClient(GObject.Object):
             # tor-state / tor-ws-proxy suites predate the hook and pass None
             # -> the relay's no-op default keeps their assertions intact.
             on_sub_closed=getattr(self, "_handle_sub_closed", None),
+            # NIP-42 (nipw2026-1210-nip42-auth-v1): hand the relay the
+            # client's signing funnel so it can answer AUTH challenges.
+            # getattr guard (house rule): ast-extracted FakeClients predate
+            # _sign and must keep constructing relays unchanged (None = the
+            # pre-AUTH skip path stands).
+            sign_auth=getattr(self, "_sign", None),
             on_connect_error=(
                 (lambda err, u=url: self._on_relay_connect_error(u, err))
                 if host_is_onion(url)
@@ -1604,6 +1917,13 @@ class NostrClient(GObject.Object):
             sentinel = getattr(gnostr, "relay_sentinel", None)
             keep = {}
             for u, r in out.items():
+                if getattr(r, "_authenticated", False):
+                    # NIP-42 (nipw2026-1210-nip42-auth-v1): AUTH was OK'd on
+                    # THIS connection — the gate is proven passable, so the
+                    # relay reads again (the skip below only stands while
+                    # unauthenticated).
+                    keep[u] = r
+                    continue
                 if getattr(r, "_auth_required", False):
                     continue
                 if sentinel is not None:
@@ -2421,11 +2741,42 @@ class NostrClient(GObject.Object):
         GLib.idle_add(self.emit, "mute-sets-updated", coord)
 
     def on_shield_setting_changed(self, key=None):
-        """community-shield GSettings change (MainWindow holds the watch ref).
-        Flag ON: run the startup pull now. Flag OFF: nothing — the feed is
-        byte-for-byte the pre-feature app."""
+        """community-shield / friend-mute-bridge GSettings change (MainWindow
+        holds the watch ref). Flag ON: run the startup pull now. Flag OFF:
+        nothing — the feed is byte-for-byte the pre-feature app."""
         if key == "community-shield" and self.my_pubkey and self._shield_on():
             GLib.idle_add(self.fetch_subscribed_mute_sets)
+        if key == "friend-mute-bridge" and self.my_pubkey and self._friend_bridge_on():
+            GLib.idle_add(self.fetch_friend_mute_lists, True)
+
+    # --- Mute Carrier Bridge (proposal P3: friend kind-10000 second carrier)
+    # Every entry point is flag-gated: friend-mute-bridge OFF (the gschema
+    # default) makes this section inert — zero REQs, zero emits, zero state.
+
+    def _friend_bridge_on(self):
+        return bool(shield_settings.shield_get("friend-mute-bridge"))
+
+    def fetch_friend_mute_lists(self, force=False):
+        """Bridge pull pass: one follow-only snapshot REQ per followed friend
+        (nip51.friend_bridge_reqs — the pinned {"kinds":[10000],
+        "authors":[<friend>],"limit":1} shape). Snapshot REQs auto-close at
+        EOSE; no live sub on friends' 10000 (relay economy: the follow set
+        is the only author set, refreshed on the existing set-refresh
+        cadence — first connect, flag flip, own contacts-updated).
+
+        Debounced at 60 s (login fires first-connect AND own
+        contacts-updated back to back); force=True bypasses for a flag flip."""
+        if not self.my_pubkey or not self._friend_bridge_on():
+            return
+        now = time.time()
+        if not force and now - getattr(self, "_friend_bridge_ts", 0) < 60:
+            return
+        self._friend_bridge_ts = now
+        follows = self.db.get_following_list(self.my_pubkey) or []
+        for req_seq, filt in enumerate(
+            gnostr.nip51.friend_bridge_reqs(follows, self_pubkey=self.my_pubkey)
+        ):
+            self.request_once(f"friend_list_{req_seq}", filt)
 
     def get_ref_id(self, tags):
         for t in tags:
@@ -2531,6 +2882,43 @@ class NostrClient(GObject.Object):
             return
         self.seen_events.add(eid)
 
+        # Interest packs (nipw-find-your-people-v1 §5.2/§6.5): kind-39089
+        # People lists are pack data, not feed content — same posture as
+        # group metadata. The §7 gate (id recompute + BIP-340, house
+        # verifier) runs BEFORE anything renders: a poisoned pack never
+        # reaches a member list. Invalid events are dropped silently here;
+        # the page layer surfaces a legible failure when a fetch yields
+        # nothing valid. Kind literal + local import are deliberate: tier-1
+        # ast-extract harnesses compile this method without module imports
+        # (NIPW-P3-HARDEN inline-constant rule).
+        if kind == 39089:  # packs.PACK_KIND
+            from . import packs as _packs
+
+            if _packs.validate_pack_event(ev):
+                GLib.idle_add(
+                    self.emit, "pack-event-received", json.dumps(ev), relay_url or ""
+                )
+            return
+
+        # NIPW1207-P1 (nipw-shield-sync-v1): own kind-30078 app-data events
+        # feed the shield-sync coordinator (main.py installs it at login and
+        # clears it at logout). getattr guard (house rule): ast-bound fakes
+        # lack the hook. idle_add because relay callbacks arrive on the
+        # socket thread and apply() touches GSettings + UI reactions; the
+        # wrapper returns False so the idle source is removed.
+        if kind == 30078:
+            _ss = getattr(self, "_shield_sync", None)
+            if _ss is not None:
+
+                def _ingest_appdata(_ev=ev, _ss=_ss):
+                    try:
+                        _ss.ingest(_ev)
+                    except Exception as e:
+                        print(f"❌ appdata ingest failed: {e}")
+                    return False
+
+                GLib.idle_add(_ingest_appdata)
+
         # NIP-29 routing (spec nipw-communities-v1 §3): group traffic is
         # h-tagged or in the 39000-39005 range and belongs to the GROUP page
         # only — it must never leak into the general feed signals or the
@@ -2605,7 +2993,7 @@ class NostrClient(GObject.Object):
         # Literal kinds + getattr: house tests ast-bind _handle_event onto
         # fakes that lack the longform module/attrs — keep this hot-path
         # hook invisible to them.
-        if kind in (1111, 31234, 30024):  # longform KIND_COMMENT/_DRAFT_WRAP/_DRAFT_LEGACY
+        if kind in (1111, 31234, 30024, 9041):  # longform comment/draft/goal kinds
             _lf_note = getattr(self, "_longform_note", None)
             if _lf_note is not None:
                 _lf_note(ev, relay_url)
@@ -2674,6 +3062,21 @@ class NostrClient(GObject.Object):
                     self.db.set_mute_state(state)
                     self.db.set_last_list_ts(ev["created_at"])
                     GLib.idle_add(self.emit, "mute-list-updated", self.my_pubkey)
+
+        elif kind == 10000 and self._friend_bridge_on():
+            # Mute Carrier Bridge (proposal P3): a FOLLOWED friend's kind-10000
+            # as a second carrier (arrives on the per-friend snapshot REQs).
+            # The follow set is the ingest gate — a stranger's 10000 landing
+            # opportunistically is never ingested. PUBLIC tags only: a friend's
+            # private entries are NIP-44-encrypted to the friend, unreadable
+            # by design. Replaceable upsert (newest created_at wins) lives in
+            # db.set_friend_mute_list.
+            follows = self.db.get_following_list(self.my_pubkey or "") or []
+            if pubkey in follows:
+                rec = gnostr.nip51.parse_friend_mute_list(ev)
+                if rec is not None:
+                    self.db.set_friend_mute_list(rec)
+                    GLib.idle_add(self.emit, "friend-lists-updated", pubkey)
 
         elif (
             kind == gnostr.nip51.KIND_SUBSCRIBED_MUTE_LISTS
@@ -3381,6 +3784,134 @@ class NostrClient(GObject.Object):
         )
         return bool(sent)
 
+    # ----- article funding goals (nipw2026-1210-article-goals-v1) -----
+
+    def fetch_article_goals(self, article, callback):
+        """One-shot REQ for goals bound to this article: kind 9041 whose
+        a-tag equals the article address ({"kinds":[9041],"#a":[addr]} —
+        the spec's tiny per-article filter, one REQ per opened article).
+        callback(events, meta) fires exactly once via GLib.idle_add after
+        every connected read relay EOSE'd (or after
+        LONGFORM_FETCH_TIMEOUT_MS); events are raw dicts newest-first,
+        already matched client-side by a-tag. Concurrent calls for the
+        same address JOIN the in-flight fetch (relay courtesy).
+
+        No authors-fallback phase (unlike comments): #a indexing was
+        live-verified on relay.primal.net 2026-12-10, and a relay that
+        accepts-but-ignores the filter is neutralised by the client-side
+        a-tag match in _longform_note."""
+        address = ""
+        if isinstance(article, dict):
+            address = gnostr_longform.article_address(article)
+        else:
+            address = getattr(article, "address", "") or ""
+        if not address:
+            GLib.idle_add(callback, [], {"fallback_used": False})
+            return
+        sub_id = gnostr_goals.article_goal_sub_id(address)
+        st = self._longform_fetches.get(sub_id)
+        if st is not None and not st.get("settled"):
+            st["callbacks"].append(callback)
+            return
+        relays = self._read_relays()
+        st = {
+            "kind": "goals",
+            "address": address,
+            "active_sub": sub_id,
+            "phase": "primary",
+            "relay_count": len(relays),
+            "phase_seen": set(),
+            "events": [],
+            "event_ids": set(),
+            "callbacks": [callback],
+            "settled": False,
+        }
+        self._longform_fetches[sub_id] = st
+        if not relays:
+            self._settle_longform_fetch(sub_id)
+            return
+        self._arm_longform_timeout(sub_id)
+        self.request_once(sub_id, gnostr_goals.article_goal_filter(address))
+
+    def _goal_write_relays(self):
+        """Configured write-role relays (same resolution as
+        comment_target_relays' defaults leg)."""
+        wr = getattr(self, "_write_relays", None)
+        if wr is not None:
+            try:
+                return set(wr().keys())
+            except (AttributeError, TypeError):
+                return set()
+        return set(getattr(self, "relay_urls", None) or set())
+
+    def publish_article_goal(self, event):
+        """Publish an unsigned kind-9041 goal (build with
+        goals.build_goal_event). Fan targets: the author's write relays ∪
+        the goal's own relays tag (spec), values copied verbatim per house
+        rule. Sign-then-gate: nothing unsigned goes on the wire; a bunker
+        signs on a worker thread (same split as _dispatch_signed)."""
+        goal_relays = []
+        for t in event.get("tags") or []:
+            if isinstance(t, list) and len(t) >= 2 and t[0] == "relays":
+                goal_relays.extend(t[1:])
+        targets = self._goal_write_relays()
+        for url in goal_relays:
+            u = str(url).strip().rstrip("/")
+            if u:
+                targets.add(u)
+        if not targets:
+            return False
+        label = "Article goal"
+        backend = getattr(self, "signer", None)
+        if backend is not None and not getattr(backend, "is_local", True):
+
+            def _worker():
+                try:
+                    signed = backend.sign_event(event)
+                except Exception as e:
+                    print(f"❌ bunker goal signing failed: {e}")
+                    return
+                if signed:
+                    self._publish_comment_targets(signed, targets, label)
+
+            threading.Thread(target=_worker, daemon=True).start()
+            return True
+        signed = self._sign(event)
+        if not signed:
+            return False
+        return self._publish_comment_targets(signed, targets, label)
+
+    def delete_article_goal(self, goal_id, goal_relays=()):
+        """Delete a goal via kind 5 ["e", goal_id], ["k", "9041"]
+        (YakiHonne's exact form), fanned to write relays ∪ goal relays."""
+        event = gnostr_goals.build_goal_deletion(goal_id)
+        targets = self._goal_write_relays()
+        for url in goal_relays or ():
+            u = str(url).strip().rstrip("/")
+            if u:
+                targets.add(u)
+        if not targets:
+            return False
+        label = "Goal deletion"
+        backend = getattr(self, "signer", None)
+        if backend is not None and not getattr(backend, "is_local", True):
+
+            def _worker():
+                try:
+                    signed = backend.sign_event(event)
+                except Exception as e:
+                    print(f"❌ bunker goal-deletion signing failed: {e}")
+                    return
+                if signed:
+                    self._publish_comment_targets(signed, targets, label)
+
+            threading.Thread(target=_worker, daemon=True).start()
+            return True
+        signed = self._sign(event)
+        if not signed:
+            return False
+        return self._publish_comment_targets(signed, targets, label)
+
     def fetch_article_comments(self, article, callback):
         """One-shot kind-1111 fetch for one article; callback(events,
         meta) on the main context when all responding relays EOSE'd (or
@@ -3445,7 +3976,7 @@ class NostrClient(GObject.Object):
         composer, no checkpoint replay (kind-1234 stays out of scope).
         Wraps that fail NIP-44 decryption still yield a row
         (wrap_id/target_kind/d known, nevent_id None)."""
-        my_pub = (self.my_keys or {}).get("pubkey") or ""
+        my_pub = getattr(self, "my_pubkey", "") or ""
         if not my_pub:
             GLib.idle_add(callback, [], {"settled_by": "no-key"})
             return
@@ -3517,6 +4048,13 @@ class NostrClient(GObject.Object):
                         drafts_store = getattr(self, "_longform_draft_relays", None)
                         if drafts_store is not None:
                             drafts_store.setdefault(ev_id, set()).add(relay_url)
+            elif kind == gnostr_goals.KIND_GOAL and st["kind"] == "goals":
+                # nipw2026-1210-article-goals-v1: client-side a-tag match —
+                # a relay that accepts-but-ignores the #a REQ filter must
+                # not leak other goals into this article's view.
+                if gnostr_goals.event_goal_address(ev) == st["address"]:
+                    st["event_ids"].add(ev_id)
+                    st["events"].append(dict(ev))
 
     def _longform_eose(self, sub_id, relay_url):
         """EOSE fan-in branch (called from _handle_eose). Only the fetch's
@@ -3567,7 +4105,7 @@ class NostrClient(GObject.Object):
             reverse=True,
         )
         if st["kind"] == "drafts":
-            priv = (self.my_keys or {}).get("privatekey") or ""
+            priv = getattr(self, "my_privkey", "") or ""
             rows = []
             for ev in events:
                 row = gnostr_longform.parse_draft_event(
@@ -3886,6 +4424,162 @@ class NostrClient(GObject.Object):
         if self.my_pubkey:
             self.fetch_contacts_for(self.my_pubkey)
 
+    # --- Interest packs (nipw-find-your-people-v1) ---------------------------
+
+    def share_card_relays(self):
+        """§5.6: the share card lists the user's NIP-65 READ relays (enabled,
+        role 'read'), max 4; when no read role is configured the default
+        connection pool backs the line. Order preserved."""
+        out = []
+        for e in getattr(self, "relay_entries", None) or []:
+            url = e.get("url", "")
+            if (
+                e.get("enabled", True)
+                and "read" in e.get("roles", [])
+                and url.startswith("wss://")
+            ):
+                if url not in out:
+                    out.append(url)
+            if len(out) >= packs.SHARE_RELAY_MAX:
+                break
+        if not out:
+            out = [
+                u for u in getattr(self, "relay_urls", []) if u.startswith("wss://")
+            ][: packs.SHARE_RELAY_MAX]
+        return out
+
+    def fetch_interest_packs(self, limit=50):
+        """§5.2 discovery REQ: kind-39089 People lists across active relays,
+        one-shot (request_once auto-closes on EOSE). Results arrive on
+        pack-event-received after the §7 gate."""
+        sub_id = f"packs_{int(time.time() * 1000)}"
+        for r in self.active_relays.values():
+            r.request_once(sub_id, {"kinds": [packs.PACK_KIND], "limit": limit})
+
+    def fetch_pack_by_id(self, event_id):
+        """Resolve a pack coordinate's id component (§6.2 naddr row / paste)."""
+        sub_id = f"packid_{event_id[:12]}"
+        for r in self.active_relays.values():
+            r.request_once(sub_id, {"ids": [event_id], "limit": 1})
+
+    def fetch_pack_by_author_d(self, author, d_tag):
+        sub_id = f"packd_{author[:12]}"
+        for r in self.active_relays.values():
+            r.request_once(
+                sub_id,
+                {
+                    "kinds": [packs.PACK_KIND],
+                    "authors": [author],
+                    "#d": [d_tag],
+                    "limit": 1,
+                },
+            )
+
+    def get_applied_packs(self):
+        """Local applied-packs registry (§5.3 step 4). Keyed by
+        '<author>:<d>' coord; members are snapshotted at apply time so the
+        §5.4 recompute never needs the pack event again."""
+        return packs.registry_load(self._pack_registry_path())
+
+    def _pack_registry_path(self):
+        return os.path.join(GLib.get_user_data_dir(), "gnostr-applied-packs.json")
+
+    def _save_applied_packs(self, registry):
+        packs.registry_save(self._pack_registry_path(), registry)
+        self._mirror_pack_registry(registry)
+
+    def _mirror_pack_registry(self, registry):
+        """§5.3 step 4: mirror the registry through the shipped 30078
+        self-encrypted app-data channel (NIP-44 self-ECDH). Local-key
+        sessions only — a remote signer never hands its key to the mirror,
+        so the local registry stays the source of truth there."""
+        if not (self.my_pubkey and getattr(self, "my_privkey", None)):
+            return
+        try:
+            store = getattr(self, "_pack_appdata", None)
+            if store is None:
+                store = appdata.AppDataStore(
+                    self, self.my_pubkey, self.my_privkey, db=self.db
+                )
+                self._pack_appdata = store
+            store.put_namespace("applied_packs", {"packs": registry})
+        except Exception as e:
+            print(f"⚠️ pack registry mirror skipped: {e}")
+
+    def apply_interest_pack(self, pack_event, source_relay=""):
+        """§5.3: merge the pack's p+k tags into the USER's own kind-3 via the
+        existing contacts publish path (whole-event republish; sharding is
+        the publish_contacts/nip51 layer's job), then persist + mirror the
+        registry. Idempotent: re-applying publishes nothing new and the
+        registry insert is a no-op. Returns the number of NEW follows
+        (-1 = cannot sign)."""
+        if not self.my_pubkey or not self._can_sign():
+            return -1
+        members = packs.pack_members(pack_event)
+        following = self.db.get_following_list(self.my_pubkey)
+        merged = packs.apply_pack(
+            [["p", pk] for pk in following], members, relay_hint=source_relay or ""
+        )
+        new_following = [t[1] for t in merged if len(t) >= 2 and t[0] == "p"]
+        added = len(set(new_following) - set(following))
+        if added:
+            self._publish_contact_list(new_following, label="Interest pack apply")
+        coord = packs.pack_coord(pack_event)
+        if coord:
+            reg = packs.registry_apply(
+                self.get_applied_packs(), pack_event, time.time(), source_relay
+            )
+            self._save_applied_packs(reg)
+        return added
+
+    def remove_interest_pack(self, coord):
+        """§5.4 one-tap whole-pack removal: follows = manual ∪ ⋃(applied \\
+        {P}) — a member followed manually or by a still-applied pack
+        SURVIVES (recompute_follows is the normative algorithm)."""
+        if not self.my_pubkey or not self._can_sign():
+            return False
+        reg = self.get_applied_packs()
+        if coord not in reg:
+            return False
+        following = self.db.get_following_list(self.my_pubkey)
+        new_following = packs.recompute_follows(following, reg, remove_coord=coord)
+        self._publish_contact_list(new_following, label="Interest pack remove")
+        self._save_applied_packs(packs.registry_remove(reg, coord))
+        return True
+
+    def add_friend(self, target_pubkey):
+        """§5.7 friend-add confirm: merge into the user's own kind-3 via the
+        contacts publish path (same post-#66 pattern as follow_user; kept
+        separate so the pack/friend flows stay traceable). Returns
+        'added' | 'already' | 'failed'."""
+        if not self.my_pubkey or not self._can_sign():
+            return "failed"
+        if target_pubkey == self.my_pubkey:
+            return "already"
+        following = self.db.get_following_list(self.my_pubkey)
+        if target_pubkey in following:
+            return "already"
+        self._publish_contact_list(following + [target_pubkey], label="Friend add")
+        return "added"
+
+    def unfriend(self, target_pubkey):
+        """§5.7 unfriend: unfollow PLUS registry hygiene — a member removed
+        by hand is also stripped from every applied pack's member list so a
+        later whole-pack removal stays consistent with the user's intent."""
+        self.unfollow_user(target_pubkey)
+        reg = self.get_applied_packs()
+        changed = False
+        new_reg = {}
+        for coord, entry in reg.items():
+            if target_pubkey in entry.get("members", []):
+                entry = dict(entry)
+                entry["members"] = [m for m in entry["members"] if m != target_pubkey]
+                changed = True
+            new_reg[coord] = entry
+        if changed:
+            self._save_applied_packs(new_reg)
+
+
     def fetch_contacts_for(self, pubkey):
         """Fetch any user's newest kind-3 contact list (kind-3 is
         replaceable — one event is the whole list)."""
@@ -3995,12 +4689,19 @@ class NostrClient(GObject.Object):
             if provider:
                 self.db.purge_other_trust_ranks(provider)
 
-    def trust_shield_decide(self, author_pk):
+    def trust_shield_decide(self, author_pk, event=None):
         """Feed-pipeline hook (spec §3.1/§3.3): 'normal' | 'collapse'.
         Always 'normal' while the flag is off, unset, or the provider relay
         proved unreachable this session (§1.4). Side effect: a rendered
         author with no fresh rank row joins the pending fetch set (§2 —
-        lazy, rendered authors only, never a bulk pull)."""
+        lazy, rendered authors only, never a bulk pull). `event` (the row
+        being rendered) arms two rungs: the nipw-bot-guard-v1 reply-timing
+        rung (a fast unfollowed reply to a resolvable parent collapses even
+        with no rank) and the spam-rungs-v1 duplicate rung (identical
+        normalized content from >=3 distinct non-followed authors inside
+        the rolling window collapses; DUPLICATE rung, COLLAPSE posture).
+        Without an event (and, for bot-guard, with its flag off) the ladder
+        is byte-for-byte the pre-rung behavior."""
         if self._trust_dead or not self._trust_active():
             return trust_shield.NORMAL
         if author_pk == self.my_pubkey:
@@ -4010,6 +4711,39 @@ class NostrClient(GObject.Object):
             return trust_shield.NORMAL  # E2
         if author_pk in self._trust_revealed:
             return trust_shield.NORMAL  # 'Show post' (session)
+        if event is not None:
+            # spam-rungs-v1 rung 2 (after E1/E2/reveal, before the rank
+            # rungs — a known-good rank does not excuse a blast). Observe
+            # BEFORE the check so the third distinct author's own copy also
+            # collapses; follows never count (E2 returned above).
+            try:
+                content = event.get("content") or ""
+            except AttributeError:
+                content = ""
+            if textnorm.normalize_text(content):
+                # empty/whitespace-only content (kind-6 reposts carry "")
+                # would share one digest across unrelated events — arming
+                # the rung on it is a false-positive class, skip entirely.
+                digest = textnorm.content_digest(content)
+                self._trust_dup_window.observe(digest, author_pk)
+                unfollowed = len(
+                    self._trust_dup_window.distinct_authors(digest) - follows
+                )
+                if trust_shield.duplicate_candidate(unfollowed):
+                    return trust_shield.COLLAPSE  # DUPLICATE rung
+        # nipw-bot-guard-v1 (after E2, before the rank rungs): a fast
+        # unfollowed reply to a resolvable parent collapses even with no
+        # rank. Flag off => zero parent DB lookups, pre-rung ladder.
+        bot_guarded = False
+        if event is not None and trust_settings.trust_get(
+            "trust-shield-bot-guard"
+        ):
+            bot_guarded = trust_shield.bot_candidate(
+                event,
+                self._trust_parent_created_at(event),
+                trust_settings.trust_get("trust-shield-bot-window"),
+                author_pk in follows,
+            )
         provider = trust_settings.trust_get("trust-shield-provider")
         rank = None
         row = self.db.get_trust_rank(provider, author_pk)
@@ -4027,7 +4761,30 @@ class NostrClient(GObject.Object):
             trust_settings.trust_get("trust-shield-threshold"),
             follows,
             self.my_pubkey,
-        ).decide(author_pk, rank)
+        ).decide(author_pk, rank, bot_guarded)
+
+    def _trust_parent_created_at(self, event):
+        """nipw-bot-guard-v1: resolve a reply's parent timestamp through
+        the e-tag chain (last e-tag = direct parent, house NIP-10
+        convention) -> database.get_event_by_id. Unresolvable -> None, and
+        the reply is NOT gated (cost-safe default, v2 vector case 5).
+        Kinds 4/44 and non-replies resolve to None (never gated)."""
+        try:
+            if event.get("kind") != 1:
+                return None
+        except AttributeError:
+            return None
+        parent_id = trust_shield.parent_event_id(event)
+        if not parent_id:
+            return None
+        try:
+            parent = self.db.get_event_by_id(parent_id)
+        except Exception:
+            return None
+        if not isinstance(parent, dict):
+            return None
+        created_at = parent.get("created_at")
+        return created_at if isinstance(created_at, int) else None
 
     def trust_shield_reveal(self, author_pk):
         """'Show post': reveal this author for the session (not persisted —

@@ -32,7 +32,7 @@ import types
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from gnostr import groups, nostr_utils
+from gnostr import groups, nostr_utils, vocab
 
 _PAGE_PATH = os.path.normpath(
     os.path.join(
@@ -121,6 +121,7 @@ def _extract(name, is_method=True):
         # the extracted method name-resolvable, same as Adw/Gtk/GLib.
         ns["Pango"] = MagicMock()
     exec(compile(ast.Module(body=[fn], type_ignores=[]), _PAGE_PATH, "exec"), ns)
+    ns.setdefault("vocab", vocab)
     return ns[name]
 
 

@@ -16,6 +16,31 @@ GTK widget components — all reusable UI elements for displaying Nostr data. Ea
 - `derive_key.py` — DeriveKeyWindow: POWER-USER-ONLY NIP-06 derivation dialog (mnemonic + account index → `nip06.derive_keypair` → KeyManager.save_key → perform_login). The NIP-06 `unrecommended` warning label is always visible above the mnemonic entry; entry point on the login page is labelled 'power user'. Do NOT surface it in normal onboarding
 - `compose_box.py` — RichComposeBox: the one rich composer widget (used by ComposeWindow post box, post reply, and the DM thread bottom bar in compact mode). Gtk.TextView + formatting bar; the bar inserts markdown-lite MARKERS around the selection (`markup.apply_marker` — bold `**`, italic `_`, code `` ` ``) so the wire content stays plain NIP-01 text. Emphasis buttons are insensitive without a non-empty selection (locked decision: no empty `****` insertion); re-clicking a button whose exact marker already wraps the selection toggles it off. Link button = MenuButton popover inserting a BARE URL at the caret (markdown `[t](u)` links are a spec non-goal). Media button (phase 2): Gtk.FileChooser image/video filters → `uploader.upload_file` on a worker thread (inline spinner while busy) → URL inserted at the caret on its own line + NIP-92 `imeta` tag collected in `media_tags` (hosts pass them via publish extra_tags). Phase 3 entry points: Ctrl+V with a `Gdk.FileList` on the clipboard (async read; text paste proceeds untouched when the clipboard holds no file), a pasted media PATH as text (insert-text hook fires only when the whole chunk is one existing image/video path — typing a path keystroke-by-keystroke never trips it; programmatic writes go through `_set_text` which guards the hook), and `Gtk.DropTarget` for drag-drop. Every uploaded URL gets a removable preview chip in a scrollable row above the entry; removing a chip deletes its URL line and its imeta tag. Phase 4: chips carry a 40px thumbnail (images decode the local file async on a worker thread, detached-widget guard (`get_parent()`) before applying — `Gtk.Image.is_valid()` is GTK3-only and raises on 4.22; video gets a static icon), Ctrl+V falls back to raw image BYTES (GdkPixbuf clipboard → temp PNG, uploaded, deleted after the worker reads it, thumb pre-decoded from the pixbuf), and every entry point is multi-file (picker `set_select_multiple`/`get_files`, FileList paste/drop fan out via `_start_uploads`, capped `MAX_ATTACHMENTS=4`) with concurrent uploads tracked by a `_pending` counter that keeps the media button insensitive until the last lands. `apply_marker` unwraps both a caret-adjacent marker pair AND a marker-INCLUSIVE selection (the state right after a wrap re-selects `**x**`). Placeholder is an overlay label (GtkTextView placeholder-text is 4.24+; the phone runtime is 4.22), visible only at `char_count()==0`. The marker set is read from `markup.SUPPORTED_FEATURES` — the bar cannot offer anything the shared spec forbids. Icons via `resolve_icon` candidate lists (format-text-code-symbolic is absent from the GNOME runtime; utilities-terminal-symbolic is the fallback)
 
+- `articles_page.py` — NIPW1123-P1 longform UI: ArticlesPage (opt-in live 30023
+  list — its own REQ, never the kind-1 feed — deduped via `longform.dedupe_articles`
+  on reload plus the `_render_card` rank guard, zap-sat chip from verified 9735
+  receipts only), ArticleReaderPage (full-field render; markdown-as-plaintext with
+  GLib escaping + `**bold**`/`_italic_` mapping; https-only cover; draft mode =
+  'Draft preview — not yet published' banner with the comments thread/composer
+  hidden; comments merged by id OLDEST-first with no UI cap — the caps are the
+  longform fetch limits; composer renders only for a signed-in window and posts via
+  the house signed-then-gated pattern: UI builds the UNSIGNED 1111 with
+  `longform.build_comment_event`, `client.publish_article_comment` signs once, and
+  the optimistic row keyed by `compute_event_id` dedups the relay echo; every async
+  step carries a watchdog + visible failure + Retry), DraftsPage (31234 wraps +
+  legacy 30024 labelled 'legacy'; View/Publish/Delete rows newest-first with
+  kind/age/word counts; UI NEVER signs — publish hands `client.publish_draft_article`
+  the UNSIGNED rebuilt 30023 template + wrap id, delete hands `client.delete_draft`
+  the wrap id; confirmations on the window's `Adw.ToastOverlay`). Sidebar 'Articles'
+  row starts hidden until 30023 evidence (`sidebar.set_articles_visible`, driven
+  from `main.py`); 'Drafts' row → `main.show_drafts` (read-only list in P1 — no
+  draft composer). The Articles headerbar 'Drafts' button carries
+  `.suggested-action`; libadwaita flattens headerbar buttons, so the accent is
+  re-asserted by a `headerbar button.suggested-action` rule in main.py's app CSS
+  (named theme colors only — DRAFTS-ACCENT; guarded in test_longform_ui.py). Listed in `src/gnostr/ui/meson.build` install_data. Tests: tier-1
+  tests/test_longform_ui.py + tier-2 real-GTK `tests/test_longform_gtk_real.py` (do
+  not add GTK display mocking in tier-1, see §Local Contracts).
+
 ## Local Contracts
 - Widgets render data that's already cached; when a needed piece is missing (author profile, reply parent, quote event) they may trigger a fetch via the client — they never decide what to show beyond that
 - FeedView.posts_box mirrors the FeedModel window (newest-first): `_sync_window` hydrates a PostWidget per in-window id via `main_window.make_post_widget`, reuses widgets by event id (content is never re-rendered), drops widgets evicted out of the window, and appends the "You're all caught up" sentinel last. The model owns the bounded window + keyset cursor + live buffer; the view owns only geometry (scroll zones, anchor restore, auto-continuation while pinned at a boundary)

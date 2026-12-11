@@ -12,14 +12,10 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk
 
-from .. import nip06, nostr_utils
+from .. import nip06, nostr_utils, vocab
 from ..key_manager import KeyManager
 
-WARNING_TEXT = (
-    "NIP-06 seed-phrase derivation is unrecommended for normal users — "
-    "prefer a single nsec. Wallet-tree derivation confuses backup and "
-    "recovery. Only continue if you know why you need it."
-)
+WARNING_TEXT = vocab.text("derive_warning")
 
 
 class DeriveKeyDialog(Adw.Window):
