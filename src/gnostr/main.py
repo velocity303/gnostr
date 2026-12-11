@@ -364,6 +364,8 @@ class MainWindow(Adw.ApplicationWindow):
         elif r_id == "profile":
             if self.pub_key:
                 self.show_profile(self.pub_key)
+        elif r_id == "find_people":
+            self.show_find_people()
         elif r_id == "search":
             self.show_search_dialog()
         elif r_id == "followers":
@@ -496,6 +498,23 @@ class MainWindow(Adw.ApplicationWindow):
         view = FollowersListView(self, owner_pubkey, is_own=is_own)
         page = Adw.NavigationPage(title="Follows", child=view)
         self.content_nav.push(page)
+
+    def show_find_people(self):
+        """Find your people (spec nipw-find-your-people-v1 §9): share card +
+        friend-add + opt-in interest packs, one NavigationPage (phosh
+        posture — never a modal)."""
+        try:
+            from gnostr.ui.find_people import FindPeopleView
+        except ImportError:
+            from .ui.find_people import FindPeopleView
+
+        view = FindPeopleView(self)
+        page = Adw.NavigationPage(title=vocab.text("fyp_title"), child=view)
+        self.content_nav.push(page)
+        # Close the collapsed sidebar so the page is actually visible when
+        # this is invoked outside on_menu_selected (which closes it for menu
+        # taps). Harmless no-op when content is already shown.
+        self.split_view.set_show_content(True)
 
     def show_dm_inbox(self):
         """Open the DM inbox (Messages page)."""
