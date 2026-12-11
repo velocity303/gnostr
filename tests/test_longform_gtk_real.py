@@ -1179,23 +1179,29 @@ def main():
           all(len(_row_buttons(r, lbl)) == 1 for r in rows4
               for lbl in ("View", "Publish", "Delete")), repr(texts4))
 
-    # NIPW-LFUX-3 (brief §2.3 verb semantics, asserted on real widgets):
-    # the affirmative verb Publish is suggested-action; the destructive verb
-    # Delete keeps destructive-action; View stays plain flat. One verb
-    # language across the app: Publish == Join == Post == Publish(comment).
-    def _has_class(btn, cls):
-        return cls in btn.get_css_classes()
-
-    check("draft verb semantics (Publish suggested-action, Delete "
-          "destructive-action, View plain)",
-          all(_has_class(b, "suggested-action")
-              and not _has_class(b, "destructive-action")
+    # NIPW-LFUX-3 + brief amendment A1 (card t_9ed68254; §2.3/§6 vector,
+    # asserted on real widgets): the affirmative verb Publish is a NON-FLAT
+    # filled suggested-action + valign CENTER — flat+suggested-action renders
+    # INVISIBLE on the GNOME 50 runtime (button.flat{background:transparent}
+    # wins the equal-specificity adw.css collision; device-verified FAIL on
+    # Phosh rig .236). The destructive verb Delete keeps flat+destructive-action
+    # (device PASS); View is plain flat. One verb language across the app:
+    # Publish == Join == Post == Publish(comment). NOTE: the §6 vector's
+    # literal `css_classes == {"suggested-action"}` is unsatisfiable on real
+    # GTK — GtkButton auto-adds `text-button` to every labeled button — so
+    # the vector is asserted as its intent: suggested-action PRESENT, flat
+    # ABSENT, valign CENTER.
+    check("draft verb semantics A1 (Publish suggested-action non-flat "
+          "+ valign CENTER, Delete flat+destructive-action, View flat only)",
+          all("suggested-action" in b.get_css_classes()
+              and "flat" not in b.get_css_classes()
+              and b.get_valign() == Gtk.Align.CENTER
               for r in rows4 for b in _row_buttons(r, "Publish"))
-          and all(_has_class(b, "destructive-action")
-                  and not _has_class(b, "suggested-action")
+          and all({"destructive-action", "flat"} <= set(b.get_css_classes())
                   for r in rows4 for b in _row_buttons(r, "Delete"))
-          and all(not _has_class(b, "suggested-action")
-                  and not _has_class(b, "destructive-action")
+          and all("flat" in b.get_css_classes()
+                  and "suggested-action" not in b.get_css_classes()
+                  and "destructive-action" not in b.get_css_classes()
                   for r in rows4 for b in _row_buttons(r, "View")),
           repr(texts4))
 
