@@ -273,6 +273,9 @@ def _bind(method_name, fake):
         "Gtk": types.SimpleNamespace(
             Window=types.SimpleNamespace(list_toplevels=lambda: empty_tops)
         ),
+        # idle_add runs the callback inline and returns a truthy source id
+        # exactly like real GLib, so close-request veto bugs are testable
+        "GLib": types.SimpleNamespace(idle_add=lambda f: (f(), 1)[1]),
     }
     exec(compile(ast.Module(body=[fn], type_ignores=[]), MAIN_PY, "exec"), ns)
     return types.MethodType(ns[method_name], fake)
@@ -361,6 +364,40 @@ def test_fresh_create_constructs_wizard_exactly_once(monkeypatch):
     fake.arm_welcome()
     assert len(constructed) == 1
     fake._welcome_present()  # late/duplicate close must not re-open
+    assert len(constructed) == 1
+
+
+def test_h2_presents_on_profile_dialog_close_request(monkeypatch):
+    # EditProfileDialog is an Adw.Window: its Save button calls close(),
+    # which HIDES it — close-request fires, destroy NEVER does. A
+    # destroy-only connect meant the wizard never presented in production
+    # (device evidence phase A caught this). Both signals must be connected,
+    # presentation must not happen while the dialog is still open, and the
+    # pending flag must make the second signal a no-op.
+    monkeypatch.setattr(
+        welcome,
+        "welcome_get",
+        lambda k: {"welcome-stage": 0, "welcome-wizard-enabled": True}[k],
+    )
+    monkeypatch.setattr(welcome, "welcome_set", lambda k, v: True)
+    constructed = _stub_wizard(monkeypatch, [])
+    fake = _fake_window()
+    handlers = {}
+
+    class RecDialog:
+        def connect(self, signal, handler):
+            handlers[signal] = handler
+
+    fake._find_profile_dialog = lambda: RecDialog()
+    fake.arm_welcome()
+    assert constructed == []  # deferred: dialog still open
+    assert "close-request" in handlers
+    assert "destroy" in handlers
+    # a truthy close-request return would VETO the dialog close
+    assert not handlers["close-request"](RecDialog())
+    handlers["close-request"](RecDialog())  # the real Save/X path
+    assert len(constructed) == 1
+    handlers["destroy"](RecDialog())  # teardown later must not re-open
     assert len(constructed) == 1
 
 
@@ -566,9 +603,7 @@ def test_find_profile_dialog_iterates_plain_list():
         for n in cls.body
         if isinstance(n, ast.FunctionDef) and n.name == "_find_profile_dialog"
     )
-    attrs = [
-        n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)
-    ]
+    attrs = [n.attr for n in ast.walk(fn) if isinstance(n, ast.Attribute)]
     assert "get_n_items" not in attrs
     assert "get_item" not in attrs
 
