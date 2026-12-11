@@ -1478,7 +1478,9 @@ class ConnectSignerWindow(Adw.Window):
         self.qr_area.set_size_request(220, 220)
         self.qr_area.set_visible(False)
         self.qr_area.set_halign(Gtk.Align.CENTER)
-        self.qr_area.connect("draw", self._draw_qr)
+        # GTK4 has no "draw" SIGNAL (connect("draw") raises TypeError on the
+        # Librem 5 runtime); set_draw_func is the only DrawingArea paint path.
+        self.qr_area.set_draw_func(self._draw_qr)
         self._qr_matrix = None
         qr_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         qr_box.append(self.qr_area)
