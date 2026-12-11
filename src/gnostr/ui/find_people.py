@@ -103,6 +103,7 @@ class FindPeopleView(Gtk.Box):
         self._pending_pk = None
         self._pending_profile_id = None
         self._pack_timeout_id = None
+        self._pack_refresh_pending = False
 
         scroller = Gtk.ScrolledWindow(vexpand=True, hexpand=True)
         scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -394,7 +395,23 @@ class FindPeopleView(Gtk.Box):
             return
         self._packs[coord] = {"event": ev, "relay": source_relay}
         self.packs_status.set_text("")
-        self._refresh_pack_rows()
+        # One REQ fans out to every active relay, so the same pack lands N
+        # times and packs arrive one per event — rebuilding the list per
+        # event is O(N^2) widget churn and froze the main loop for tens of
+        # seconds on mobile (FLX1 report). Coalesce into one rebuild.
+        self._schedule_pack_refresh()
+
+    def _schedule_pack_refresh(self):
+        if self._pack_refresh_pending:
+            return
+        self._pack_refresh_pending = True
+
+        def _rebuild():
+            self._pack_refresh_pending = False
+            self._refresh_pack_rows()
+            return False
+
+        GLib.idle_add(_rebuild)
 
     def _refresh_pack_rows(self):
         child = self.packs_list.get_first_child()
@@ -420,8 +437,12 @@ class FindPeopleView(Gtk.Box):
             )
             row = Adw.ActionRow(
                 title=packs.pack_title(ev),
-                subtitle=f"{vocab.text('fyp_pack_curated', name=curator)} · "
-                f"{vocab.text('fyp_pack_members', n=len(packs.pack_members(ev)))}",
+                # subtitle is Pango markup — a curator display name with
+                # a bare '&' must not reach it raw.
+                subtitle=GLib.markup_escape_text(
+                    f"{vocab.text('fyp_pack_curated', name=curator)} · "
+                    f"{vocab.text('fyp_pack_members', n=len(packs.pack_members(ev)))}"
+                ),
             )
             row.set_activatable(True)
             if coord in applied:

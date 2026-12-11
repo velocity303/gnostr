@@ -64,7 +64,9 @@ class ZapReceiptsDialog(Adw.Dialog):
             row = Adw.ActionRow()
             row.set_title(recipient_display_name(parent.db, r["sender"]))
             sats = max(r["msat"] // 1000, 1)
-            row.set_subtitle(r["comment"] or "")
+            # Subtitles are Pango markup — escape the comment (spam zaps
+            # carry raw '&' and broke markup on every list rebuild).
+            row.set_subtitle(GLib.markup_escape_text(r["comment"] or ""))
             amt = Gtk.Label(label=f"⚡ {sats:,}")
             amt.add_css_class("caption")
             amt.add_css_class("dim-label")
