@@ -9,12 +9,12 @@ import gi
 
 import gnostr
 
+from . import media_resolver, vocab
 from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
 from .key_manager import KeyManager, load_key_async
 from .renderer import ContentRenderer, ImageLoader
-from . import media_resolver
 from .ui.feed_view import FeedView
 from .ui.post_widget import PostWidget, TrustStubWidget
 from .ui.sidebar import Sidebar
@@ -30,6 +30,35 @@ if __name__ == "__main__":
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+
+
+class _GlibTimer:
+    """AppDataStore timer_factory handle (NIPW1207-P1): wraps a GLib timeout
+    so the store's timer.cancel() actually cancels — a raw source id has no
+    .cancel(), and a stale debounce timer would fire publish_now early and
+    then again when its replacement fires (duplicate publish)."""
+
+    def __init__(self, delay, callback):
+        self._callback = callback
+        self._id = GLib.timeout_add(max(1, int(delay * 1000)), self._fire)
+
+    def _fire(self):
+        self._id = None
+        cb, self._callback = self._callback, None
+        if cb is not None:
+            cb()
+        return False
+
+    def cancel(self):
+        if self._id is not None:
+            GLib.source_remove(self._id)
+            self._id = None
+        self._callback = None
+
+
+def _glib_timer(delay, callback):
+    """GLib-based timer factory: appdata publishes land on the main loop."""
+    return _GlibTimer(delay, callback)
 
 
 class MainWindow(Adw.ApplicationWindow):
@@ -283,6 +312,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._freshness_pulled = False
 
     def detect_display_metrics(self):
+        is_phone = False
         try:
             display = Gdk.Display.get_default()
             monitors = display.get_monitors()
@@ -291,6 +321,7 @@ class MainWindow(Adw.ApplicationWindow):
                 geo = monitor.get_geometry()
                 scale = monitor.get_scale_factor()
                 if geo.width < 600:
+                    is_phone = True
                     target_width = geo.width * scale
                     ImageLoader.MAX_WIDTH = int(target_width)
                     # Phone form factor (phosh): the 950x700 default gets
@@ -302,6 +333,9 @@ class MainWindow(Adw.ApplicationWindow):
                     ImageLoader.MAX_WIDTH = 800
         except Exception:
             ImageLoader.MAX_WIDTH = 800
+        # NIPW-UA vocabulary pass: first-run form-factor defaults
+        # (desktop ON / mobile OFF), applied exactly once per install.
+        vocab.ensure_defaults(is_phone=is_phone)
 
     def on_settings_clicked(self):
         win = RelayPreferencesWindow(self.client, self)
@@ -362,6 +396,8 @@ class MainWindow(Adw.ApplicationWindow):
         elif r_id == "profile":
             if self.pub_key:
                 self.show_profile(self.pub_key)
+        elif r_id == "find_people":
+            self.show_find_people()
         elif r_id == "search":
             self.show_search_dialog()
         elif r_id == "followers":
@@ -480,7 +516,7 @@ class MainWindow(Adw.ApplicationWindow):
             self.add_toast(Adw.Toast(title="Follow Sync: not logged in"))
         else:
             self.add_toast(
-                Adw.Toast(title="Follow Sync published — watch Relay Activity")
+                Adw.Toast(title=vocab.text("follow_sync_toast"))
             )
 
     def show_follows(self, owner_pubkey):
@@ -494,6 +530,23 @@ class MainWindow(Adw.ApplicationWindow):
         view = FollowersListView(self, owner_pubkey, is_own=is_own)
         page = Adw.NavigationPage(title="Follows", child=view)
         self.content_nav.push(page)
+
+    def show_find_people(self):
+        """Find your people (spec nipw-find-your-people-v1 §9): share card +
+        friend-add + opt-in interest packs, one NavigationPage (phosh
+        posture — never a modal)."""
+        try:
+            from gnostr.ui.find_people import FindPeopleView
+        except ImportError:
+            from .ui.find_people import FindPeopleView
+
+        view = FindPeopleView(self)
+        page = Adw.NavigationPage(title=vocab.text("fyp_title"), child=view)
+        self.content_nav.push(page)
+        # Close the collapsed sidebar so the page is actually visible when
+        # this is invoked outside on_menu_selected (which closes it for menu
+        # taps). Harmless no-op when content is already shown.
+        self.split_view.set_show_content(True)
 
     def show_dm_inbox(self):
         """Open the DM inbox (Messages page)."""
@@ -631,6 +684,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         BunkerSessionManager.delete_session()
         self.client.set_keys(None, None)
+        self._stop_appdata_sync()
         self.priv_key = None
         self.pub_key = None
         self.sidebar.set_signer_status(None)
@@ -680,6 +734,7 @@ class MainWindow(Adw.ApplicationWindow):
         KeyManager.delete_key()
         self.main_stack.set_visible_child_name("login")
         self.client.set_keys(None, None)
+        self._stop_appdata_sync()
         self._refresh_key_banner()
 
     def on_export_key_clicked(self):
@@ -851,7 +906,15 @@ class MainWindow(Adw.ApplicationWindow):
                     return
                 child = child.get_next_sibling()
             # trust-shield-v1 §3.1: live-inserted posts obey the same policy.
-            if self.client.trust_shield_decide(pubkey) == "collapse":
+            # nipw-bot-guard-v1 + spam-rungs-v1: pass the persisted row (the
+            # client persisted it before emitting) so both the reply-timing
+            # and duplicate rungs see its content.
+            if (
+                self.client.trust_shield_decide(
+                    pubkey, event=self.db.get_event_by_id(eid)
+                )
+                == "collapse"
+            ):
                 w = TrustStubWidget(self, pubkey, content, eid)
             else:
                 w = PostWidget(
@@ -1286,7 +1349,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._tor_toast_shown = False
             if n:
                 self.add_toast(
-                    Adw.Toast(title="Tor connected — onion relays enabled", timeout=5)
+                    Adw.Toast(title=vocab.text("tor_toast_conn"), timeout=5)
                 )
         elif state in ("down", "disabled") and n:
             # One-time toast per episode: never per-relay, never per-probe.
@@ -1294,13 +1357,55 @@ class MainWindow(Adw.ApplicationWindow):
                 self._tor_toast_shown = True
                 self.add_toast(
                     Adw.Toast(
-                        title=(
-                            f"Tor proxy not reachable — {n} onion relay(s) "
-                            "inactive until Tor connects"
-                        ),
+                        title=vocab.text("tor_toast_down", n=n),
                         timeout=5,
                     )
                 )
+
+    def _start_appdata_sync(self):
+        """NIPW1207-P1 (nipw-shield-sync-v1): NIP-78 app-data sync for the
+        shield namespace. Needs the LOCAL privkey (NIP-44 self-encryption) —
+        a NIP-46-only signer keeps sync off (hard-fallback: no coordinator,
+        settings still work locally)."""
+        if not self.priv_key or not self.pub_key:
+            return
+        from gnostr.appdata import AppDataStore
+        from gnostr.shield_sync import ShieldSync
+
+        try:
+            store = AppDataStore(
+                self.client,
+                self.pub_key,
+                self.priv_key,
+                db=self.db,
+                timer_factory=_glib_timer,
+            )
+        except ValueError as e:
+            print(f"⚠️ appdata sync unavailable: {e}")
+            return
+        self._shield_sync = ShieldSync(store)
+        # client hook: _handle_event routes own kind-30078 here (getattr'd,
+        # invisible to ast-bound fakes); dialogs' write callbacks publish
+        # through it too.
+        self.client._shield_sync = self._shield_sync
+        store.hydrate_from_db()
+        store.start()
+        # Apply what survived from the last session (restart path); fresh
+        # relay state lands via ingest -> apply on the main thread.
+        try:
+            self._shield_sync.apply()
+        except Exception as e:
+            print(f"⚠️ shield sync apply failed: {e}")
+
+    def _stop_appdata_sync(self):
+        ss = getattr(self, "_shield_sync", None)
+        if ss is not None:
+            try:
+                ss.store.close()
+            except Exception:
+                pass
+        self._shield_sync = None
+        self.client._shield_sync = None
 
     def perform_login(self, priv_hex):
         # The keyring stores the nsec (see KeyManager.save_key) and the startup
@@ -1318,6 +1423,9 @@ class MainWindow(Adw.ApplicationWindow):
         # login (not lazily on first rumor) so the inbox/thread views can
         # connect to dm-decrypted immediately.
         self.client.ensure_dm()
+        # NIPW1207-P1: NIP-78 app-data sync (shield namespace) — subscribe +
+        # hydrate + apply after keys are live.
+        self._start_appdata_sync()
         self.main_stack.set_visible_child_name("app")
         self.sidebar.update_status("CONNECTED")
         self._refresh_key_banner()
@@ -1530,7 +1638,8 @@ class MainWindow(Adw.ApplicationWindow):
             return
         # trust-shield-v1 §3.1: low-rank authors render as a collapsed stub.
         # Flag off (default) => decide() is always 'normal' => untouched path.
-        if self.client.trust_shield_decide(ev["pubkey"]) == "collapse":
+        # nipw-bot-guard-v1: the event rides along for the reply-timing rung.
+        if self.client.trust_shield_decide(ev["pubkey"], event=ev) == "collapse":
             TrustStubWidget(
                 self,
                 ev["pubkey"],
@@ -1601,6 +1710,7 @@ class GnostrApp(Adw.Application):
         except Exception as e:
             print(f"GStreamer init failed: {e}")
         from . import debug_resize
+
         # Register CSS BEFORE presenting so the first window layout pass sees
         # the toast rule: narrow phones (e.g. Librem 5: 720 px panel at scale
         # 2 = 360 logical px) cannot fit libadwaita's fixed 368 px toast
@@ -1639,6 +1749,15 @@ class GnostrApp(Adw.Application):
             # (@text_color), dimmed so it reads as a note, not an error shout.
             ".video-unsupported { color: alpha(@text_color, 0.75);"
             " padding: 8px 12px; font-size: 0.95em; }"
+            # DRAFTS-ACCENT: libadwaita flattens headerbar buttons
+            # (button.flat), so a bare .suggested-action there renders
+            # white-on-transparent (measured on Librem 5). Re-assert the
+            # accent with the higher-specificity headerbar selector. Named
+            # theme colors only — follows the user accent picker, light/
+            # dark, and high-contrast; a hardcoded hex is off-convention.
+            "headerbar button.suggested-action { background-image: none;"
+            " background-color: @accent_bg_color;"
+            " color: @accent_fg_color; }"
         )
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION

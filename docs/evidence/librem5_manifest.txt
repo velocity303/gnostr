@@ -1,0 +1,18 @@
+# librem5 device frame manifest — captured 2026-12-10 on purism@192.168.5.236 (Librem 5, PureOS, phosh, 720x1440, grim)
+# branch: feat/nipw-ua-vocabulary; flatpak Origin: gnostr-vocab
+# each run: fresh install (rm -rf ~/.var/app + dconf reset), rig restored after
+
+9ee44c97c3dabfb51102f628ccd2d9cd9b061ef157d71c96cdbb29e1ce40a290  docs/screenshots/librem5-friendly-login.png
+5b1e485fd2b88d96171e987be851aeeca006c82b72c19a51917aae5f53aec857  docs/screenshots/librem5-friendly-menu.png
+1161f90519d8b839aebd5ed508eb3154649bf5020ad674b48684f04502412531  docs/screenshots/librem5-friendly-settings-account.png
+81d973bc70e779a1a06506629d3c3242b746498c7d73b5741f2c5da5916c85fa  docs/screenshots/librem5-friendly-settings-advanced.png
+b16d6ab586abbb553be2694041f2268a13f5b212456c0e95d4986486b07e17db  docs/screenshots/librem5-friendly-settings-network.png
+14af114f1b14a7f7dd02ffefb4220f57cbe816977b5138e74bfba65227ec8b4e  docs/screenshots/librem5-friendly-settings-servers.png
+92732b1478663362786cad4136f22bc1d99c94e368564d324248582ea229858b  docs/screenshots/librem5-friendly-welcome.png
+5f9bca60750bba798f039ec017c1915b81551897da2036df807f3c91973296ab  docs/screenshots/librem5-technical-login.png
+f50f667db623a105774181111299fbfe224586226e6511b855b7bb439f70d35d  docs/screenshots/librem5-technical-menu.png
+6623345f17e7f9ccc6b6e0475d7188d2508368cd4252ae92050c852a34e4983c  docs/screenshots/librem5-technical-settings-account.png
+854bbd2850816e0378881e845cb91818a20d7f798831facd4e71c9260498d4b8  docs/screenshots/librem5-technical-settings-advanced.png
+1909c9ada05b517369ed5624c11a02fd3dcca72c23b51094ff45c5bc9a6cba7c  docs/screenshots/librem5-technical-settings-network.png
+0da050bd5f702e440a24ef1e45aa92ba96b9e8f19bdde4b54f7a6afb2e2e525a  docs/screenshots/librem5-technical-settings-relays.png
+8b0467c798922bdc52175945120a147be2b87b81458ef217f16586a8ca784710  docs/screenshots/librem5-technical-welcome.png

@@ -33,6 +33,7 @@ import types
 import pytest
 
 import gnostr.groups as groups
+from gnostr import vocab
 from gnostr.groups import GroupJoinMachine
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -67,6 +68,7 @@ def _extract(path, target, method_name, extra_ns=None):
     if extra_ns:
         ns.update(extra_ns)
     exec(compile(ast.Module(body=[fn], type_ignores=[]), path, "exec"), ns)
+    ns.setdefault("vocab", vocab)
     return ns[method_name]
 
 

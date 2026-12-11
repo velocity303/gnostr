@@ -127,6 +127,22 @@
 			<summary>Rank staleness in days</summary>
 			<description>Rank rows older than this trigger a background refetch. The stale rank keeps deciding until fresh data lands.</description>
 		</key>
+		<!-- Bot Guard (spec nipw-bot-guard-v1): reply-timing rung inside the
+		     Trust Shield ladder. DEFAULTS TRUE per James 2026-12-08 — it is
+		     a rung INSIDE the shield, so with trust-shield off (default) the
+		     app stays byte-for-byte the pre-feature app; switching this flag
+		     off restores the exact pre-rung ladder. -->
+		<key name="trust-shield-bot-guard" type="b">
+			<default>true</default>
+			<summary>Hide reply bots (fast unfollowed replies collapse)</summary>
+			<description>When true (and Trust Shield is on), a reply from an author you do not follow that lands within the bot window of its parent collapses to a stub. Followed authors and DMs are never gated.</description>
+		</key>
+		<key name="trust-shield-bot-window" type="i">
+			<default>5</default>
+			<range min="0" max="60"/>
+			<summary>Bot window in seconds (0-60)</summary>
+			<description>A reply must land within this many seconds of its parent to be treated as a bot reply.</description>
+		</key>
 		<!-- NIP-29 Communities (spec nipw-communities-v1 §4): additive
 		     feature; groups-enabled defaults TRUE. -->
 		<key name="groups-enabled" type="b">
@@ -138,6 +154,19 @@
 			<default>0</default>
 			<summary>Last group registry sync (unix time)</summary>
 			<description>Timestamp of the last successful kind-10009 registry refresh.</description>
+		</key>
+		<!-- NIPW-UA vocabulary pass: single global switch. Default true on
+		     desktop; the mobile first-run default (false) is applied once by
+		     gnostr itself via vocab-defaults-applied. -->
+		<key name="show-technical-names" type="b">
+			<default>true</default>
+			<summary>Show technical protocol names in the UI</summary>
+			<description>ON (default on desktop): the technical Nostr terms (relay, npub, nsec, ncryptsec, zap) are shown everywhere, exactly as before. OFF (default on phones): friendly names (sync server, handle, recovery key, Support) are shown instead, and each renamed surface keeps its technical name reachable in a tooltip. Flipping applies on next launch.</description>
+		</key>
+		<key name="vocab-defaults-applied" type="i">
+			<default>0</default>
+			<summary>Whether the form-factor vocabulary defaults have been applied</summary>
+			<description>0 until gnostr has applied the first-run vocabulary defaults once per install (desktop ON / mobile OFF); 1 afterwards, so a later form-factor change never silently rewrites the choice.</description>
 		</key>
 	</schema>
 </schemalist>

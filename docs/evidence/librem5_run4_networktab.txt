@@ -1,0 +1,13 @@
+[dev4] === dev4 2026-12-10T08:21:59-05:00 ===
+SEEDED
+[dev4] mode=false
+clicked unnamed button #0
+last frame: 'Settings'
+clicked 'Network' in last frame
+[dev4] frame A6-friendly-networktab.png (132066 bytes)
+clicked unnamed button #0
+last frame: 'Settings'
+clicked 'Network' in last frame
+[dev4] frame B6-technical-networktab.png (128695 bytes)
+KEY_REMOVED
+[dev4] rig restored; done

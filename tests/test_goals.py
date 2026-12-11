@@ -438,6 +438,9 @@ def test_render_card_bar_wired_to_verified_zaps(monkeypatch):
         "__package__": "gnostr.ui",
         "goals": goals,
         "nostr_utils": __import__("gnostr.nostr_utils", fromlist=["x"]),
+        # REBASE-78: _render_card now resolves the Zap label through the
+        # vocabulary layer (technical default = byte-identical "Zap").
+        "vocab": __import__("gnostr.vocab", fromlist=["x"]),
         "Gtk": gp.Gtk,
         "Adw": gp.Adw,
         "_ago": lambda ts: "",

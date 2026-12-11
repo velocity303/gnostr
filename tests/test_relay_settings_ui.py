@@ -63,10 +63,18 @@ def _method(name, cls=None):
 def test_four_pages_in_order():
     src = ast.unparse(_method("__init__"))
     # ast.unparse normalizes string quotes to single
-    for title in ("Account", "Relays", "Media", "Network"):
+    for title in ("Account", "Media", "Network"):
         assert f"title='{title}'" in src, f"missing page: {title}"
+    # NIPW-UA vocabulary pass: the Relays page title is now a vocab key;
+    # technical mode (the default) must still render 'Relays'.
+    from gnostr import vocab as _vocab
+    assert "vocab.text('relays_page_title')" in src, "missing page: Relays"
+    assert _vocab.GLOSSARY["relays_page_title"]["technical"] == "Relays"
     order = [
-        src.index(f"title='{t}'") for t in ("Account", "Relays", "Media", "Network")
+        src.index(
+            "vocab.text('relays_page_title')" if t == "Relays" else f"title='{t}'"
+        )
+        for t in ("Account", "Relays", "Media", "Network")
     ]
     assert order == sorted(order), "pages must be added in Account..Network order"
 
@@ -152,7 +160,11 @@ def test_remove_wiring_uses_entry_api():
 
 def test_activity_log_collapsed_own_scroll_capped():
     body = ast.unparse(_method("_build_relay_page"))
-    assert "Relay Activity" in body
+    # NIPW-UA vocabulary pass: title routed through the vocab key;
+    # technical mode renders the original 'Relay Activity'.
+    from gnostr import vocab as _vocab
+    assert "vocab.text('relay_activity_title')" in body
+    assert _vocab.GLOSSARY["relay_activity_title"]["technical"] == "Relay Activity"
     # no enable-switch on the expander (and no API drift on the phone's
     # older Adw: show-enable-expansion must not be touched)
     assert "show_enable" not in body
