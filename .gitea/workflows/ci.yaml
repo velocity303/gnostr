@@ -70,7 +70,7 @@ jobs:
 
       - name: Install Flatpak SDKs
         run: |
-          flatpak install -y flathub org.gnome.Sdk//50 org.gnome.Platform//50
+          flatpak install -y flathub org.gnome.Sdk//51 org.gnome.Platform//51
 
       - name: Install Python dependencies
         run: |

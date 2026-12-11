@@ -48,6 +48,16 @@ if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src", "gnostr")
 
+# dialogs.py's shield builder calls vocab.text()/attach() (vocab-layer pass);
+# the ast-extracted method runs in a bare namespace, so provide the real
+# vocab module (pure-stdlib, safe to load by path).
+_vocab_spec = importlib.util.spec_from_file_location(
+    "vocab", os.path.join(SRC, "vocab.py")
+)
+assert _vocab_spec is not None and _vocab_spec.loader is not None
+vocab = importlib.util.module_from_spec(_vocab_spec)
+_vocab_spec.loader.exec_module(vocab)
+
 # trust_settings calls recorded by the stub (key, value) in order.
 trust_calls = []
 # Exceptions PyGObject swallowed inside signal handlers.
@@ -92,7 +102,12 @@ def _extract_method(filename, cls, name):
                 if isinstance(sub, ast.FunctionDef) and sub.name == name:
                     mod = ast.Module(body=[sub], type_ignores=[])
                     ast.fix_missing_locations(mod)
-                    ns = {"Gtk": Gtk, "Adw": Adw, "__package__": "gnostr"}
+                    ns = {
+                        "Gtk": Gtk,
+                        "Adw": Adw,
+                        "vocab": vocab,
+                        "__package__": "gnostr",
+                    }
                     exec(compile(mod, filename, "exec"), ns)
                     return ns[name]
     raise AssertionError("%s.%s not found in %s" % (cls, name, filename))

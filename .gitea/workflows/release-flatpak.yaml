@@ -67,7 +67,7 @@ jobs:
           flatpak remote-add --if-not-exists flathub \
             https://flathub.org/repo/flathub.flatpakrepo
           flatpak install -y flathub \
-            org.gnome.Platform/$ARCH/50 org.gnome.Sdk/$ARCH/50
+            org.gnome.Platform/$ARCH/51 org.gnome.Sdk/$ARCH/51
           flatpak-builder --disable-rofiles-fuse --force-clean \
             --arch=$ARCH --repo=repo build_dir \
             tech.livingonlinux.gnostr.json
