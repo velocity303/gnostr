@@ -210,6 +210,9 @@ def step_packs(win):
 def after_packs(win):
     view = VIEW[0]
     check(len(view._packs) >= 1, f"{len(view._packs)} live interest packs listed from relays")
+    row = view.packs_list.get_row_at_index(0)
+    if row is not None:
+        row.grab_focus()  # scroll pack rows into view for the frame
     return shot("packs", lambda: step_friend(win))
 
 
@@ -236,6 +239,7 @@ def step_friend(win):
     view.add_row.set_text(hex_to_npub(target))
     view._on_add_apply()
     check(view._pending_pk == target, "handle paste resolves to a pubkey (preview shown)")
+    view.add_row.grab_focus()  # scroll the friend-add preview into view
     return shot("add-preview", lambda: step_friend_confirm(win, target))
 
 

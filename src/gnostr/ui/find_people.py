@@ -426,7 +426,7 @@ class FindPeopleView(Gtk.Box):
             row.set_activatable(True)
             if coord in applied:
                 row.add_suffix(Gtk.Label(label="✓", css_classes=["success", "heading"]))
-            row.pack_end(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+            row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
             row.coord = coord
             self.packs_list.append(row)
 
