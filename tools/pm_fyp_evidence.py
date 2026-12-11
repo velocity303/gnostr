@@ -207,15 +207,17 @@ def step_packs(win):
     )
 
 
-def scroll_into(widget):
+def scroll_into(widget, then):
     """Scroll a widget to the top of its ScrolledWindow ancestor by driving
-    the vadjustment directly. GtkWidget.scroll_to is ABSENT from the phone's
-    bindings (measured: hasattr False on the flatpak runtime), so the old
-    scroll_to call always fell through to grab_focus and frames came back
-    byte-identical. Retries on a schedule because rows added in the same
-    main-loop iteration are not allocated yet (compute_bounds returns
-    not-ok until then); the host grims ~1.2s after the step marker, so a
-    100ms cadence lands the scroll well before capture. Never raises."""
+    the vadjustment directly, THEN run `then`. GtkWidget.scroll_to is ABSENT
+    from the phone's bindings (measured: hasattr False on the flatpak
+    runtime), so the old scroll_to call always fell through to grab_focus
+    and frames came back byte-identical. Retries on a schedule because rows
+    added in the same main-loop iteration are not allocated yet
+    (compute_bounds returns not-ok until then); the marker is only written
+    after the scroll has actually landed plus a settle beat, so the host's
+    grim (marker + 1.2s) can never capture a pre-scroll frame. Never
+    raises."""
 
     def attempt(n=[0]):
         try:
@@ -223,6 +225,7 @@ def scroll_into(widget):
             while sw is not None and not isinstance(sw, Gtk.ScrolledWindow):
                 sw = sw.get_parent()
             if sw is None:
+                then()
                 return False
             ok, rect = widget.compute_bounds(sw)
             if ok:
@@ -235,11 +238,21 @@ def scroll_into(widget):
                 # adjustment clamps at max scroll on its own).
                 adj = sw.get_vadjustment()
                 adj.set_value(adj.get_value() + rect.get_y() - 8)
+
+                def _settle():
+                    then()
+                    return False
+
+                GLib.timeout_add(150, _settle)
                 return False
         except Exception:
+            then()
             return False
         n[0] += 1
-        return n[0] < 20  # retry up to ~2s
+        if n[0] >= 20:  # ~2s: give up scrolling, still capture
+            then()
+            return False
+        return True
 
     GLib.timeout_add(100, attempt)
 
@@ -248,9 +261,11 @@ def after_packs(win):
     view = VIEW[0]
     check(len(view._packs) >= 1, f"{len(view._packs)} live interest packs listed from relays")
     row = view.packs_list.get_row_at_index(0)
-    if row is not None:
-        scroll_into(row)  # scroll pack rows into view for the frame
-    return shot("packs", lambda: step_friend(win))
+    if row is None:
+        return shot("packs", lambda: step_friend(win))
+    # marker is written only after the scroll lands (see scroll_into)
+    scroll_into(row, lambda: shot("packs", lambda: step_friend(win)))
+    return False
 
 
 def step_friend(win):
@@ -276,8 +291,12 @@ def step_friend(win):
     view.add_row.set_text(hex_to_npub(target))
     view._on_add_apply()
     check(view._pending_pk == target, "handle paste resolves to a pubkey (preview shown)")
-    scroll_into(view.preview)  # scroll the friend-add preview into view
-    return shot("add-preview", lambda: step_friend_confirm(win, target))
+    # marker is written only after the scroll lands (see scroll_into)
+    scroll_into(
+        view.preview,
+        lambda: shot("add-preview", lambda: step_friend_confirm(win, target)),
+    )
+    return False
 
 
 def step_friend_confirm(win, target):
