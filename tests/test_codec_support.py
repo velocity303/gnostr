@@ -129,6 +129,7 @@ class TestVideoPlayer:
         # Unique URL: VideoPlayer._cache is a class-level LRU shared across tests
         url = "http://test.com/lazy-start.mp4"
         VideoPlayer.load_and_play(url, mock_container, None)
+        VideoPlayer.drain_for_test()  # VID-FLX1-FREEZE: build is async now
 
         # Pipeline built with playbin3
         mock_gst.parse_launch.assert_called_once()
@@ -170,6 +171,7 @@ class TestVideoPlayer:
 
         url = "http://test.com/autoplay.gif"
         VideoPlayer.load_and_play(url, mock_container, None, autoplay=True)
+        VideoPlayer.drain_for_test()  # VID-FLX1-FREEZE: build is async now
 
         mock_gst.parse_launch.assert_called_once()
         playing_calls = [
@@ -190,6 +192,7 @@ class TestVideoPlayer:
 
         # Call should not crash
         VideoPlayer.load_and_play("http://test.com/fail.mp4", mock_container, None)
+        VideoPlayer.drain_for_test()  # VID-FLX1-FREEZE: build is async now
 
         # Verify pipeline was attempted
         mock_gst.parse_launch.assert_called_once()

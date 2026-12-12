@@ -37,6 +37,27 @@ def _reset_video_player_state():
         VideoPlayer._cache.clear()
 
 
+@pytest.fixture(scope="function", autouse=True)
+def _sync_video_build(monkeypatch):
+    """VID-FLX1-FREEZE: pipeline builds are async now (executor + idle_add
+    delivery). Keep these tests' synchronous contract: run idle callbacks
+    inline and drain the executor after every load_and_play."""
+    from gi.repository import GLib
+
+    from gnostr.renderer import VideoPlayer
+
+    monkeypatch.setattr(
+        GLib, "idle_add", lambda fn, *a, **k: fn(*a, **k), raising=False
+    )
+    orig = VideoPlayer.load_and_play
+
+    def _sync(*a, **k):
+        orig(*a, **k)
+        VideoPlayer.drain_for_test()
+
+    monkeypatch.setattr(VideoPlayer, "load_and_play", staticmethod(_sync))
+
+
 @pytest.fixture(scope="function")
 def built_video(mock_container):
     """Build a player through the real code path with a mock pipeline/bus and

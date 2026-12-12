@@ -658,12 +658,15 @@ class _RebuildPipeline:
 
 
 def _capture_idle(monkeypatch):
+    # VID-FLX1-FREEZE: _fallback_rebuild now dispatches straight to the
+    # executor via _build_async (no idle_add hop).
     scheduled = []
+
+    def _capture(*a):
+        scheduled.append(a)
+
     monkeypatch.setattr(
-        renderer.GLib,
-        "idle_add",
-        lambda fn, *a: scheduled.append((fn, a)),
-        raising=False,
+        renderer.VideoPlayer, "_build_async", staticmethod(_capture)
     )
     monkeypatch.setattr(renderer.video_probe, "stop_sampler", lambda p, u: None)
     return scheduled
@@ -675,8 +678,7 @@ def test_fallback_rebuild_dmabuf_to_nv12(monkeypatch):
     p = _RebuildPipeline("dmabuf", args)
     assert renderer.VideoPlayer._fallback_rebuild(p, "url") is True
     assert p.states  # old pipeline torn down
-    fn, a = scheduled[0]
-    assert fn is renderer.VideoPlayer._build_and_deliver
+    a = scheduled[0]
     # Rebuild carries the original args + force_tier=nv12 (one step down)
     # + the NIPW-P1 tail (author_pk, blossom_tried) defaulted for short args.
     assert a == ("url", "cb", "orig", True, "key", "nv12", None, False)
@@ -687,7 +689,7 @@ def test_fallback_rebuild_nv12_to_cpu(monkeypatch):
     scheduled = _capture_idle(monkeypatch)
     p = _RebuildPipeline("nv12", ("u", "c", None, False, None))
     assert renderer.VideoPlayer._fallback_rebuild(p, "u") is True
-    assert scheduled[0][1][5] == "cpu"
+    assert scheduled[0][5] == "cpu"
     assert renderer._tier_floor == "cpu"
 
 
@@ -713,7 +715,12 @@ def test_fallback_rebuild_without_args_still_floors(monkeypatch):
 def _build_src():
     import inspect
 
-    return inspect.getsource(renderer.VideoPlayer._build_and_deliver)
+    # VID-FLX1-FREEZE: the build split across _build_pipeline (executor
+    # thread) and _deliver (main loop); scan both halves together.
+    return (
+        inspect.getsource(renderer.VideoPlayer._build_pipeline)
+        + inspect.getsource(renderer.VideoPlayer._deliver)
+    )
 
 
 def test_build_path_wires_tiers():

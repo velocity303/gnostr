@@ -1399,7 +1399,23 @@ class VideoPlayer:
     _cache = OrderedDict()  # bounded LRU of live players
     _lock = threading.Lock()
     _executor = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+    _pending = set()  # in-flight futures; drain_for_test() waits on these
+    _pending_lock = threading.Lock()
     _CACHE_MAX = 6  # tear down decoders once they scroll far out of view
+
+    @staticmethod
+    def _submit(fn, *args):
+        """Tracked executor submit so tests can await in-flight work."""
+        fut = VideoPlayer._executor.submit(fn, *args)
+        with VideoPlayer._pending_lock:
+            VideoPlayer._pending.add(fut)
+
+        def _done(f):
+            with VideoPlayer._pending_lock:
+                VideoPlayer._pending.discard(f)
+
+        fut.add_done_callback(_done)
+        return fut
 
     @staticmethod
     def load_and_play(
@@ -1480,11 +1496,11 @@ class VideoPlayer:
             # YouTube has no stream playbin3 can consume directly on this
             # runtime (see _youtube_download): mux locally off the main
             # thread, then build the pipeline from the file on the main loop.
-            VideoPlayer._executor.submit(
+            VideoPlayer._submit(
                 VideoPlayer._prepare_youtube, url, callback, original_url, autoplay
             )
             return
-        VideoPlayer._build_and_deliver(
+        VideoPlayer._build_async(
             url, callback, original_url, autoplay, None, None, author_pk
         )
 
@@ -1495,8 +1511,9 @@ class VideoPlayer:
         if local_uri is None:
             GLib.idle_add(callback, None)
             return
-        GLib.idle_add(
-            VideoPlayer._build_and_deliver,
+        # VID-FLX1-FREEZE: submit straight to the executor (thread-safe);
+        # no idle_add hop needed since the build left the main loop.
+        VideoPlayer._build_async(
             local_uri,
             callback,
             original_url or url,
@@ -1533,8 +1550,7 @@ class VideoPlayer:
         url, callback, original_url, autoplay, cache_key = args[:5]
         author_pk = args[5] if len(args) > 5 else None
         blossom_tried = args[6] if len(args) > 6 else False
-        GLib.idle_add(
-            VideoPlayer._build_and_deliver,
+        VideoPlayer._build_async(
             url,
             callback,
             original_url,
@@ -1593,7 +1609,7 @@ class VideoPlayer:
         old = getattr(pipeline, "_video", None)
         if old is not None and old.get_parent() is not None:
             old.get_parent().remove(old)
-        VideoPlayer._build_and_deliver(
+        VideoPlayer._build_async(
             alt_url, callback, original_url, autoplay,
             cache_key or original_url, None, author_pk, True,
         )
@@ -1610,7 +1626,65 @@ class VideoPlayer:
         author_pk=None,
         blossom_tried=False,
     ):
-        video = None
+        """Synchronous build + deliver. Production paths dispatch through
+        _build_async (VID-FLX1-FREEZE); this inline form stays available
+        for tests and any caller that must complete before returning."""
+        try:
+            built = VideoPlayer._build_pipeline(url, force_tier)
+        except Exception as e:
+            _vlog(f"🎬 [Video] Pipeline failed: {e}")
+            built = None
+        VideoPlayer._deliver(
+            built, url, callback, original_url, autoplay, cache_key,
+            author_pk, blossom_tried,
+        )
+
+    @staticmethod
+    def _build_async(
+        url,
+        callback,
+        original_url=None,
+        autoplay=False,
+        cache_key=None,
+        force_tier=None,
+        author_pk=None,
+        blossom_tried=False,
+    ):
+        # VID-FLX1-FREEZE: the whole build used to run on the main loop
+        # (every call site reached this via GLib.idle_add). parse_launch +
+        # sink-bin construction + tier probe + decoder io-mode blocked the
+        # GLib loop for 4-10 s per burst on the FLX1; phoc's freeze
+        # detector then disconnected the ping-silent client
+        # ("Lost connection to Wayland compositor"). The build now runs on
+        # the shared executor; only widget creation, bus wiring and the
+        # PAUSED handoff return to the main loop via _deliver.
+        VideoPlayer._submit(
+            VideoPlayer._build_worker,
+            url, callback, original_url, autoplay, cache_key, force_tier,
+            author_pk, blossom_tried,
+        )
+
+    @staticmethod
+    def _build_worker(url, callback, original_url, autoplay, cache_key,
+                      force_tier, author_pk, blossom_tried):
+        """Executor-thread half: build the pipeline, then hand the finished
+        pipeline to the main loop for widget + bus + PAUSED."""
+        try:
+            built = VideoPlayer._build_pipeline(url, force_tier)
+        except Exception as e:
+            _vlog(f"🎬 [Video] Pipeline failed: {e}")
+            built = None
+        GLib.idle_add(
+            VideoPlayer._deliver, built, url, callback, original_url,
+            autoplay, cache_key, author_pk, blossom_tried,
+        )
+
+    @staticmethod
+    def _build_pipeline(url, force_tier):
+        """Executor-thread half of the build: everything up to setting the
+        video-sink. GStreamer objects are thread-safe; nothing here touches
+        GTK widgets. Returns (pipeline, sink, tier)."""
+        pipeline = None
         try:
             _vlog(f"🎬 [Video] Building pipeline for: {url[:80]}...")
             # Issue #18: log (once per session) whether HW decoders are
@@ -1786,16 +1860,36 @@ class VideoPlayer:
 
             # VID-FLX1-DMABUF: remember the tier this pipeline was built at
             # (the PERF tier label stays measured from caps; this is only the
-            # fallback-chain's starting point) plus the build args so the bus
-            # handler can rebuild one tier down on a negotiation failure.
+            # fallback-chain's starting point).
             pipeline._video_tier = tier
+            pipeline.set_property("video-sink", video_sink)
+            _vlog("🎬 [Video] gtk4paintablesink created and set as video-sink OK")
+            return (pipeline, sink, tier)
+        except Exception:
+            if pipeline is not None:
+                try:
+                    pipeline.set_state(Gst.State.NULL)
+                except Exception:
+                    pass
+            raise
+
+    @staticmethod
+    def _deliver(built, url, callback, original_url, autoplay, cache_key,
+                 author_pk, blossom_tried):
+        """Main-loop half: widget, bus wiring, PAUSED, cache insert and the
+        delivery callback. `built` is None when the executor build failed."""
+        if built is None:
+            callback(None)
+            return False
+        video = None
+        try:
+            pipeline, sink, tier = built
+            # The build args the bus handler needs for a tier-down rebuild
+            # (VID-FLX1-DMABUF) or Blossom recovery (NIPW-P1).
             pipeline._tier_rebuild = (
                 url, callback, original_url, autoplay, cache_key, author_pk,
                 blossom_tried,
             )
-            pipeline.set_property("video-sink", video_sink)
-            _vlog("🎬 [Video] gtk4paintablesink created and set as video-sink OK")
-
             # Create a Gtk.Picture and bind the sink's paintable directly — no
             # manual frame loop, no per-frame texture churn. On the direct
             # tiers (nv12, dmabuf) prefer Gtk.GraphicsOffload (GTK 4.20+): it
@@ -1850,7 +1944,7 @@ class VideoPlayer:
                             # author's Blossom servers (NIP-B7/BUD-03) off
                             # the main thread; on a verified hit the pipeline
                             # is rebuilt with the recovered URL.
-                            VideoPlayer._executor.submit(
+                            VideoPlayer._submit(
                                 VideoPlayer._blossom_recovery,
                                 p, media_url, callback, original_url,
                                 autoplay, cache_key, author_pk,
@@ -2056,6 +2150,21 @@ class VideoPlayer:
                         pass
 
         callback(video)
+        return False  # one-shot GLib.idle_add source
+
+    @staticmethod
+    def drain_for_test(timeout=10.0):
+        """Test hook: block until queued executor builds (and their inline
+        delivery) have completed. Production never calls this — the
+        build/deliver split is async by design (VID-FLX1-FREEZE)."""
+        deadline = time.monotonic() + timeout
+        while True:
+            with VideoPlayer._pending_lock:
+                futs = list(VideoPlayer._pending)
+            if not futs:
+                return
+            for f in futs:
+                f.result(timeout=max(0.1, deadline - time.monotonic()))
 
     @staticmethod
     def scan_viewport(scrolled):
