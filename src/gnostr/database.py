@@ -707,6 +707,31 @@ class Database:
             events = self._rows_to_events(rows)
             return events[0] if events else None
 
+    def get_events_by_ids(self, event_ids):
+        """Batch fetch events by id -> {id: event}.
+
+        VID-FLX1-FREEZE: hydration used one get_event_by_id per widget;
+        during the relay write burst every read paid WAL read-side
+        contention, and the FLX1 stall watchdog caught the main loop in
+        fetchall. One IN-query replaces N lock+statement cycles.
+        """
+        out = {}
+        if not self.conn or not event_ids:
+            return out
+        ids = list(event_ids)
+        with self.lock:
+            cursor = self.conn.cursor()
+            # SQLite variable limit is 999; stay well under it.
+            for i in range(0, len(ids), 400):
+                chunk = ids[i : i + 400]
+                marks = ",".join("?" * len(chunk))
+                cursor.execute(
+                    f"SELECT * FROM events WHERE id IN ({marks})", chunk
+                )
+                for ev in self._rows_to_events(cursor.fetchall()):
+                    out[ev["id"]] = ev
+        return out
+
     def get_event_by_a(self, kind, pubkey, d_tag):
         """Fetch the latest addressable event by its 'a'-tag coordinate
         (kind:pubkey:d-tag, NIP-33). Tags are stored as JSON text, so the

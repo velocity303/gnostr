@@ -472,8 +472,10 @@ class FeedView(Adw.NavigationPage):
         # synchronously so the viewport fills immediately; the rest stream
         # in on idle ticks via _hydrate_chunk.
         missing = [eid for eid in ids if eid not in mw.event_widgets]
+        # One batch query instead of one per widget (VID-FLX1-FREEZE).
+        prefetched = mw.db.get_events_by_ids(missing)
         for eid in missing[: self.HYDRATE_BATCH]:
-            mw.make_post_widget(eid)
+            mw.make_post_widget(eid, event=prefetched.get(eid))
         self._hydrate_gen += 1
         if len(missing) > self.HYDRATE_BATCH:
             GLib.idle_add(
@@ -542,8 +544,9 @@ class FeedView(Adw.NavigationPage):
             return False
         batch = remaining[: self.HYDRATE_BATCH]
         rest = remaining[self.HYDRATE_BATCH :]
+        prefetched = mw.db.get_events_by_ids(batch)
         for eid in batch:
-            mw.make_post_widget(eid)
+            mw.make_post_widget(eid, event=prefetched.get(eid))
         for eid in batch:
             w = mw.event_widgets.get(eid)
             if w is None or w.get_parent() is not None:
@@ -616,12 +619,47 @@ class FeedView(Adw.NavigationPage):
         self.flush_new()
 
     def flush_new(self):
-        """Prepend the buffered live events to the window and re-sync."""
+        """Prepend the buffered live events to the top of the feed.
+
+        VID-FLX1-FREEZE: surgical prepend — build only the new widgets
+        and insert them at the box head. The previous full _sync_window
+        here rebuilt every child (remove + re-append ~100 widgets) once
+        PER live event during the startup relay burst, which is where
+        the stall watchdog caught the main loop.
+        """
         m = self.feed_model
         if m is None or not m.new_ids:
             return
-        m.flush_new_at_top()
-        self._sync_window()
+        top = m.flush_new_at_top()
+        if not top:
+            return
+        mw = self.main_window
+        id_set = set(m.event_ids)
+        # Evict widgets the window trim pushed out (model dropped the tail).
+        for eid in list(mw.event_widgets):
+            if eid not in id_set:
+                w = mw.event_widgets.pop(eid)
+                parent = w.get_parent()
+                if parent is not None:
+                    parent.remove(w)
+        # top is newest-first; the box is newest-first too, so build
+        # oldest-first and insert each at the head. Chunk like _sync_window
+        # so a huge pill-tap flush can't block the loop either.
+        fresh = [eid for eid in reversed(top) if eid not in mw.event_widgets]
+        prefetched = mw.db.get_events_by_ids(fresh[: self.HYDRATE_BATCH])
+        for eid in fresh[: self.HYDRATE_BATCH]:
+            mw.make_post_widget(eid, event=prefetched.get(eid))
+            w = mw.event_widgets.get(eid)
+            if w is not None and w.get_parent() is None:
+                self.posts_box.insert_child_after(w, None)
+        self._hydrate_gen += 1
+        if len(fresh) > self.HYDRATE_BATCH:
+            GLib.idle_add(
+                self._hydrate_chunk,
+                self._hydrate_gen,
+                fresh[self.HYDRATE_BATCH :],
+            )
+        self._pill.set_visible(False)
 
     def buffered_new(self, inserted_ids):
         """Live events were buffered while the user is mid-feed: refresh
