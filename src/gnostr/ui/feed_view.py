@@ -52,6 +52,9 @@ class FeedView(Adw.NavigationPage):
         # Set by MainWindow for the "following" feed (None otherwise).
         self.feed_model = None
         self._loading_older = False
+        # VID-FLX1-FREEZE: generation counter for chunked hydration — a
+        # newer _sync_window invalidates any pending _hydrate_chunk tick.
+        self._hydrate_gen = 0
         # sub_id of the in-flight relay backfill REQ (phase 2), else None.
         self._backfill_inflight = None
         self._syncing = False
@@ -463,9 +466,21 @@ class FeedView(Adw.NavigationPage):
         id_set = set(ids)
 
         # 1. Hydrate: ensure a widget exists for every in-window id.
-        for eid in ids:
-            if eid not in mw.event_widgets:
-                mw.make_post_widget(eid)
+        # VID-FLX1-FREEZE: hydrating all 50-100 widgets in one batch froze
+        # the FLX1 main loop for 20-45 s (stall watchdog dumps caught
+        # PostWidget construction mid-batch). Build the first batch
+        # synchronously so the viewport fills immediately; the rest stream
+        # in on idle ticks via _hydrate_chunk.
+        missing = [eid for eid in ids if eid not in mw.event_widgets]
+        for eid in missing[: self.HYDRATE_BATCH]:
+            mw.make_post_widget(eid)
+        self._hydrate_gen += 1
+        if len(missing) > self.HYDRATE_BATCH:
+            GLib.idle_add(
+                self._hydrate_chunk,
+                self._hydrate_gen,
+                missing[self.HYDRATE_BATCH :],
+            )
 
         # 2. Drop widgets evicted out of the window (either end).
         for eid in list(mw.event_widgets):
@@ -507,6 +522,41 @@ class FeedView(Adw.NavigationPage):
             self._scroll_to_top()
         elif anchor_id is not None:
             self._restore_anchor(anchor_id)
+
+    HYDRATE_BATCH = 6
+
+    def _hydrate_chunk(self, gen, remaining):
+        """VID-FLX1-FREEZE: build one hydration batch on an idle tick and
+        insert each new widget at its model-order position. A newer
+        _sync_window bumps _hydrate_gen, which retires pending chunks.
+        Returns True while more batches remain."""
+        if gen != self._hydrate_gen or self.feed_model is None:
+            return False
+        mw = self.main_window
+        ids = self.feed_model.event_ids
+        window = set(ids)
+        remaining = [
+            e for e in remaining if e in window and e not in mw.event_widgets
+        ]
+        if not remaining:
+            return False
+        batch = remaining[: self.HYDRATE_BATCH]
+        rest = remaining[self.HYDRATE_BATCH :]
+        for eid in batch:
+            mw.make_post_widget(eid)
+        for eid in batch:
+            w = mw.event_widgets.get(eid)
+            if w is None or w.get_parent() is not None:
+                continue
+            # Insert after the nearest already-boxed predecessor in model
+            # order (None -> front of the box; the sentinel always trails).
+            prev = None
+            for peid in ids[: ids.index(eid)]:
+                pw = mw.event_widgets.get(peid)
+                if pw is not None and pw.get_parent() is self.posts_box:
+                    prev = pw
+            self.posts_box.insert_child_after(w, prev)
+        return bool(rest)
 
     # ------------------------------------------------------------------
     # Feed lifecycle (called by MainWindow)

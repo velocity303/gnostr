@@ -46,8 +46,22 @@ _DEFAULTS = {
 }
 
 
+_SETTINGS_CACHE = None
+_SETTINGS_PROBED = False
+
+
 def _settings():
-    """Gio.Settings for the app schema, or None when unavailable."""
+    """Gio.Settings for the app schema, or None when unavailable.
+
+    VID-FLX1-FREEZE: the schema probe + Settings.new ran on EVERY read
+    (per footer button, per widget); the FLX1 stall watchdog caught the
+    main loop inside source.lookup. The Settings handle is live and
+    cacheable, so probe exactly once. Tests monkeypatch this function
+    itself, which the cache cannot bypass.
+    """
+    global _SETTINGS_CACHE, _SETTINGS_PROBED
+    if _SETTINGS_PROBED:
+        return _SETTINGS_CACHE
     try:
         import gi
 
@@ -58,10 +72,14 @@ def _settings():
         # see util/collapse._settings.
         source = Gio.SettingsSchemaSource.get_default()
         if source is None or source.lookup(APP_ID, True) is None:
-            return None
-        return Gio.Settings.new(APP_ID)
+            result = None
+        else:
+            result = Gio.Settings.new(APP_ID)
     except Exception:
-        return None
+        result = None
+    _SETTINGS_CACHE = result
+    _SETTINGS_PROBED = True
+    return result
 
 
 def trust_get(key, fallback=None):

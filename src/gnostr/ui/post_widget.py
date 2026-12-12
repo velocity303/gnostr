@@ -371,7 +371,7 @@ class PostWidget(Adw.Bin):
         )
 
     @staticmethod
-    def _resolve_icon_name(name, fallbacks=()):
+    def _resolve_icon_name(name, fallbacks=(), _cache={}):
         """Confirm an icon resolves in the active icon theme; if not, walk a
         caller-supplied fallback list (then the generic star list) so a footer
         button never renders blank. GTK4 Gtk.IconTheme exposes has_icon();
@@ -380,21 +380,35 @@ class PostWidget(Adw.Bin):
         `fallbacks` is a tuple of theme-safe alternates, in preference order —
         each footer button passes its own (the like button relies on the
         default star list below).
+
+        VID-FLX1-FREEZE: memoized — theme availability is static for the
+        process lifetime, and the FLX1 watchdog caught has_icon() lookups
+        stalling the main loop during batch feed hydration. The memo rides
+        in a default arg (not a module global) because source-extraction
+        tests exec this function standalone.
         """
+        key = (name, tuple(fallbacks))
+        cached = _cache.get(key)
+        if cached is not None:
+            return cached
         theme = (
             Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
             if Gdk.Display.get_default()
             else None
         )
         if theme is None:
-            return name
-        if theme.has_icon(name):
-            return name
-        generic = ("emblem-favorite-symbolic", "starred-symbolic", "star-symbolic")
-        for alt in (*fallbacks, *generic):
-            if theme.has_icon(alt):
-                return alt
-        return name
+            result = name
+        elif theme.has_icon(name):
+            result = name
+        else:
+            generic = ("emblem-favorite-symbolic", "starred-symbolic", "star-symbolic")
+            result = name
+            for alt in (*fallbacks, *generic):
+                if theme.has_icon(alt):
+                    result = alt
+                    break
+        _cache[key] = result
+        return result
 
     def _update_like_icon(self):
         self._liked = bool(getattr(self, "_liked", False))
