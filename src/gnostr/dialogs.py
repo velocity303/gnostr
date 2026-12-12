@@ -187,12 +187,20 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
     def _on_rerun_welcome(self, *_a):
         from .ui.welcome import WelcomeWizard
 
-        WelcomeWizard(self.parent_window).present()
+        wizard = WelcomeWizard(self.parent_window)
+        # This settings window is modal (set_modal(True)) and grabs all
+        # input on mobile — a window presented while it stays open cannot
+        # receive touches (FLX1: wizard options only became selectable
+        # after closing settings). Close settings first, then present.
+        self.close()
+        wizard.present()
 
     def _on_show_reveal(self, *_a):
         from .ui.welcome import RevealWindow
 
-        RevealWindow(self.client, self.parent_window).present()
+        reveal = RevealWindow(self.client, self.parent_window)
+        self.close()  # modal settings grabs input — see _on_rerun_welcome
+        reveal.present()
 
     # -- Relays page (spec §B.2) ---------------------------------------------
 
