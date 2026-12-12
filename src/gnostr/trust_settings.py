@@ -77,6 +77,14 @@ def _settings():
             result = Gio.Settings.new(APP_ID)
     except Exception:
         result = None
+    if result is not None:
+        # VID-FLX1-FREEZE: trust_get ran s.list_keys() on every read (per
+        # live event through trust_shield_decide); cache the key set on the
+        # handle once instead.
+        try:
+            result._gnostr_keys = frozenset(result.list_keys())
+        except Exception:
+            pass
     _SETTINGS_CACHE = result
     _SETTINGS_PROBED = True
     return result
@@ -93,7 +101,10 @@ def trust_get(key, fallback=None):
         return fallback
     try:
         # OLD-compiled-schema guard (see proxy_settings.proxy_get).
-        if key not in s.list_keys():
+        keys = getattr(s, "_gnostr_keys", None)
+        if keys is None:
+            keys = s.list_keys()
+        if key not in keys:
             return fallback
         kind = _TRUST_KEYS[key]
         if kind == "b":

@@ -16,6 +16,18 @@ from gnostr.zaps.lnurl import ZapHTTPError, lnurl_to_url
 
 _HTTP_TIMEOUT_S = 10.0
 
+# VID-FLX1-FREEZE: the affine pure-Python path below (a pow() modinv per
+# point add) was the zap worker's hot spot — the stall watchdog caught it
+# starving the main loop for seconds while verifying receipts. ecdsa is
+# already a hard dependency; its Jacobian arithmetic is ~10x faster.
+try:
+    from ecdsa import SECP256k1
+    from ecdsa.ellipticcurve import PointJacobi
+
+    _ECDSA_OK = True
+except ImportError:  # pragma: no cover
+    _ECDSA_OK = False
+
 # BIP-340 / secp256k1 curve params (affine verifier below is stdlib-only).
 _P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
 _N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
@@ -69,12 +81,21 @@ def _lift_x(x):
 
 
 def schnorr_verify(msg, pubkey32, sig64):
-    """BIP-340 verification (pure stdlib). msg/pubkey/sig are bytes."""
+    """BIP-340 verification. msg/pubkey/sig are bytes.
+
+    Fast path: ecdsa Jacobian point arithmetic (VID-FLX1-FREEZE); the
+    affine stdlib path stays as a fallback and reference."""
     if len(pubkey32) != 32 or len(sig64) != 64:
         return False
-    pk = _lift_x(int.from_bytes(pubkey32, "big"))
-    if pk is None:
+    px = int.from_bytes(pubkey32, "big")
+    if px >= _P:
         return False
+    y2 = (pow(px, 3, _P) + 7) % _P
+    y = pow(y2, (_P + 1) // 4, _P)
+    if (y * y) % _P != y2:
+        return False
+    if y % 2:
+        y = _P - y
     r = int.from_bytes(sig64[:32], "big")
     s = int.from_bytes(sig64[32:], "big")
     if r >= _P or s >= _N:
@@ -83,6 +104,15 @@ def schnorr_verify(msg, pubkey32, sig64):
         int.from_bytes(_tagged("BIP0340/challenge", sig64[:32] + pubkey32 + msg), "big")
         % _N
     )
+    if _ECDSA_OK:
+        try:
+            p_pt = PointJacobi(SECP256k1.curve, px, y, 1)
+            r_jac = (SECP256k1.generator * s) + (p_pt * ((_N - e) % _N))
+            r_aff = r_jac.to_affine()
+            return r_aff.y() % 2 == 0 and r_aff.x() == r
+        except Exception:
+            pass  # malformed point etc. — fall through to the affine path
+    pk = (px, y)
     R = _pt_add(_pt_mul(s, (_GX, _GY)), _pt_mul((_N - e) % _N, pk))
     return R is not None and R[1] % 2 == 0 and R[0] == r
 
