@@ -76,9 +76,9 @@ def test_fetch_player_youtube_dispatches_off_main_thread():
     submitted = []
     with (
         patch.object(
-            r.VideoPlayer._executor,
-            "submit",
-            side_effect=lambda fn, *a, **k: submitted.append((fn, a)),
+            r.VideoPlayer,
+            "_submit",  # VID-FLX1-FREEZE: tracked executor dispatch
+            side_effect=lambda fn, *a: submitted.append((fn, a)),
         ),
         patch.object(r.Gst, "parse_launch") as parse,
     ):
@@ -101,10 +101,9 @@ def test_prepare_youtube_builds_from_local_file():
     with (
         patch.object(r, "_youtube_download", return_value="file:///tmp/x.webm"),
         patch.object(
-            r.GLib,
-            "idle_add",
-            side_effect=lambda fn, *a: idle_calls.append((fn, a)),
-            create=True,
+            r.VideoPlayer,
+            "_build_async",
+            side_effect=lambda *a: idle_calls.append((None, a)),
         ),
     ):
         r.VideoPlayer._prepare_youtube(
@@ -112,7 +111,6 @@ def test_prepare_youtube_builds_from_local_file():
         )
     assert len(idle_calls) == 1
     fn, args = idle_calls[0]
-    assert fn is r.VideoPlayer._build_and_deliver
     assert args[0] == "file:///tmp/x.webm"  # pipeline built from local file
     assert args[2] == "https://youtu.be/abc"  # original_url for the link-out
     assert args[4] == "https://youtu.be/abc"  # cache_key = watch URL

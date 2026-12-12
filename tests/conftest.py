@@ -31,6 +31,11 @@ mock_gi.Adw = Mock()
 # patch.object — and only where upstream tests may already have removed the
 # attr, since create=True deletes a healthy attr on exit).
 mock_gi.GLib = Mock()
+# Pin idle_add into the instance dict: a monkeypatch teardown delattr on a
+# merely auto-created attr stops unittest.mock auto-creating it again for
+# the rest of the session (client.py's GLib.idle_add then explodes in
+# unrelated later tests).
+mock_gi.GLib.idle_add = Mock()
 mock_gi.Gdk = Mock()
 mock_gi.GdkPixbuf = Mock()
 mock_gi.Pango = Mock()
@@ -101,8 +106,15 @@ def ensure_gi_mocked():
 
 
 @pytest.fixture(scope="function")
-def mock_renderer_modules():
+def mock_renderer_modules(monkeypatch):
     """Provides mock renderer modules for video player tests."""
+    # VID-FLX1-FREEZE: pipeline builds are async (executor build +
+    # GLib.idle_add delivery). Tests assert synchronously, so run idle
+    # callbacks inline; tests also drain the executor via
+    # VideoPlayer.drain_for_test().
+    monkeypatch.setattr(
+        mock_gi.GLib, "idle_add", lambda fn, *a, **k: fn(*a, **k)
+    )
     return (mock_gi.Gst, mock_gi.Gtk)
 
 

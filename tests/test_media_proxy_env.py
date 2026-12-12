@@ -165,7 +165,7 @@ def test_build_and_deliver_applies_proxy_env_before_parse_launch():
     """The env must be (re-)applied BEFORE playbin3 builds its pipeline —
     libsoup reads the resolver per SoupSession; ordering is the whole contract
     and a relaunch is NOT required (env is re-read at each launch)."""
-    fn = _renderer_fn("_build_and_deliver")
+    fn = _renderer_fn("_build_pipeline")  # VID-FLX1-FREEZE: build half
     apply_lines = [
         node.lineno
         for node in ast.walk(fn)
