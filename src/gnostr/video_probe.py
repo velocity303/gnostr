@@ -20,6 +20,7 @@ Every probe section is individually guarded: a missing API on one device
 must never take down the block on another.
 """
 
+import faulthandler
 import os
 import struct
 import threading
@@ -245,6 +246,11 @@ def _loop_lag_tick():
     last = _loop_lag_state["last"]
     _loop_lag_state["last"] = now
     _loop_lag_state["beat"] = now
+    # VID-FLX1-FREEZE: re-arm faulthandler every tick; if the loop stalls
+    # >3 s its C-level timer dumps every thread's Python AND C stack to
+    # stderr. This is the only way to name a block inside GTK/GL: the
+    # Python watchdog sees no frame above Gio.Application.run there.
+    faulthandler.dump_traceback_later(3.0, repeat=False)
     if last is not None:
         lag = now - last - 500.0
         if lag > 150.0:
@@ -262,22 +268,25 @@ def _stall_watchdog():
     import traceback
 
     main_ident = threading.main_thread().ident
-    was_stalled = False
+    last_dump = None
     while True:
         time.sleep(1.0)
         beat = _loop_lag_state.get("beat")
         if beat is None:
             continue
         stall = (GLib.get_monotonic_time() / 1000.0 - beat) / 1000.0
-        if stall > 3.0 and not was_stalled:
-            was_stalled = True
+        if stall > 3.0 and (last_dump is None or stall - last_dump > 5.0):
+            # VID-FLX1-FREEZE: re-dump every 5 s while a stall runs — a
+            # 30 s+ episode that samples once only shows where it was at
+            # the 3 s mark, which may not be where it stayed.
+            last_dump = stall
             print(f"🎬[STALL] main loop silent {stall:.1f}s — main thread stack:")
             frame = sys._current_frames().get(main_ident)
             if frame is not None:
                 for line in "".join(traceback.format_stack(frame)).splitlines():
                     print(f"🎬[STALL] {line}")
         elif stall <= 3.0:
-            was_stalled = False
+            last_dump = None
 
 
 def start_loop_lag_probe():

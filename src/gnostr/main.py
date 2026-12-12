@@ -1748,14 +1748,18 @@ class MainWindow(Adw.ApplicationWindow):
 
         GLib.idle_add(_rebind)
 
-    def make_post_widget(self, event_id):
+    def make_post_widget(self, event_id, event=None):
         """Hydrate a PostWidget for a window id from the DB (the DB is the
         source of truth — FeedModel stores ids, not content). No-op when
         the widget already exists or the row is missing (e.g. a global/me
-        event evicted from a feed that doesn't persist it)."""
+        event evicted from a feed that doesn't persist it).
+
+        `event` lets batch callers (feed hydration prefetch) hand over the
+        already-fetched row so no per-widget query runs (VID-FLX1-FREEZE).
+        """
         if event_id in self.event_widgets:
             return
-        ev = self.db.get_event_by_id(event_id)
+        ev = event if event is not None else self.db.get_event_by_id(event_id)
         if ev is None:
             return
         # trust-shield-v1 §3.1: low-rank authors render as a collapsed stub.
