@@ -1227,7 +1227,8 @@ class DraftsPage(Gtk.Box):
                          key=lambda e: (e.created_at, e.wrap_id), reverse=True)
         pairs = self._draft_rows(entries)
         for entry, (title, sub) in zip(ordered, pairs):
-            r = Adw.ActionRow(title=title, subtitle=sub)
+            # subtitle is Pango markup — draft previews are user text
+            r = Adw.ActionRow(title=title, subtitle=GLib.markup_escape_text(sub))
             r.set_activatable(False)  # actions are the explicit buttons
             actions = Gtk.Box(spacing=6)
             btn_view = Gtk.Button(label="View")

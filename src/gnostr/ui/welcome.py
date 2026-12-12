@@ -385,6 +385,13 @@ class WelcomeWizard(Adw.Window):
         box, content, footer = _page(
             WELCOME_STRINGS["w2_title"], WELCOME_STRINGS["w2_body"]
         )
+        # Adw.ActionRow only renders inside a GtkListBox — placing it in a
+        # plain box trips "can only be placed into GtkListBox" and loses the
+        # row styling (FLX1 startup warnings).
+        rows = Gtk.ListBox()
+        rows.add_css_class("boxed-list")
+        rows.set_selection_mode(Gtk.SelectionMode.NONE)
+        content.append(rows)
         for feat in ("backup-key", "auto-delete", "private-route"):
             if not FEATURES[feat]["shipped"]:
                 continue
@@ -394,7 +401,7 @@ class WelcomeWizard(Adw.Window):
             go.connect("clicked", self._on_go, FEATURES[feat]["route"])
             row.add_suffix(go)
             row.set_activatable(False)
-            content.append(row)
+            rows.append(row)
         self._footer(footer, "footer_next", back=True)
         return box
 
@@ -413,6 +420,10 @@ class WelcomeWizard(Adw.Window):
         box, content, footer = _page(WELCOME_STRINGS["w4_title"])
         persona = self.persona or "skipped"
         routes = persona_routing(persona, persona_capabilities())
+        rows = Gtk.ListBox()
+        rows.add_css_class("boxed-list")
+        rows.set_selection_mode(Gtk.SelectionMode.NONE)
+        content.append(rows)
         for feat in routes:
             info = FEATURES[feat]
             row = Adw.ActionRow(title=info["label"])
@@ -421,7 +432,7 @@ class WelcomeWizard(Adw.Window):
             go.connect("clicked", self._on_go, info["route"])
             row.add_suffix(go)
             row.set_activatable(False)
-            content.append(row)
+            rows.append(row)
         for feat in PERSONA_FEATURES.get(persona, PERSONA_FEATURES["skipped"]):
             if feat in routes:
                 continue
@@ -431,7 +442,7 @@ class WelcomeWizard(Adw.Window):
                 )
             )
             row.set_activatable(False)
-            content.append(row)
+            rows.append(row)
         closing = Gtk.Label(label=WELCOME_STRINGS["w4_closing"])
         closing.set_wrap(True)
         closing.add_css_class("dim-label")

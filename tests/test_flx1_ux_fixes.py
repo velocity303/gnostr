@@ -173,3 +173,59 @@ def test_wizard_launchers_close_modal_settings_first():
         assert src.index("self.close()") < src.index(".present()"), (
             f"{method} must close settings BEFORE present()"
         )
+
+
+# --- 5. Adw.ActionRow constructor subtitles with user text ------------------
+
+def test_actionrow_kwarg_subtitles_are_escaped():
+    """Adw.ActionRow(subtitle=...) is Pango markup too — the set_subtitle
+    scan misses constructor kwargs (FLX1: curator handles with '&' still
+    tripped 'escape ampersand as &amp;')."""
+    problems = []
+    for path in sorted(SRC.rglob("*.py")):
+        text = path.read_text()
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            if line.lstrip().startswith("#"):
+                continue
+            if "subtitle=" not in line or "set_subtitle" in line:
+                continue
+            window = "\n".join(lines[max(0, i - 1): i + 2])
+            user_data = (
+                "shortened_handle(" in window
+                or "subtitle=sub)" in line
+            )
+            if user_data and "markup_escape_text" not in window:
+                problems.append(f"{path.relative_to(SRC)}:{i + 1}: {line.strip()}")
+    assert not problems, (
+        "unescaped user text reaches an Adw.ActionRow subtitle kwarg:\n"
+        + "\n".join(problems)
+    )
+
+
+# --- 6. Adw.ActionRow must live in a GtkListBox -----------------------------
+
+def test_wizard_action_rows_are_in_a_listbox():
+    """Adw.ActionRow placed into a plain Gtk.Box warns 'can only be placed
+    into GtkListBox' and loses row styling (3x on FLX1 startup). The wizard
+    steps that build ActionRows must parent them into a Gtk.ListBox."""
+    src = (SRC / "ui" / "welcome.py").read_text()
+    assert "Gtk.ListBox" in src, "wizard ActionRows need a Gtk.ListBox parent"
+    assert "content.append(row)" not in src, (
+        "Adw.ActionRow appended straight to the page box — wrap in Gtk.ListBox"
+    )
+
+
+# --- 7. publish-skipped logging is rate-limited ------------------------------
+
+def test_publish_skip_warning_is_rate_limited():
+    """A disconnected relay used to print 'publish skipped' once per queued
+    event (FLX1: 20 relays x N events flooded the console). The print must
+    be guarded by a per-relay time window."""
+    src = (SRC / "client.py").read_text()
+    assert "publish skipped" in src
+    idx = src.index("publish skipped")
+    window = src[max(0, idx - 400): idx]
+    assert "_last_skip_warn" in window, (
+        "publish-skipped print must be rate-limited per relay"
+    )

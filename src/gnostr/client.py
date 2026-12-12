@@ -972,8 +972,13 @@ class NostrRelay(GObject.Object):
 
     def publish(self, event_json):
         if not self.is_connected:
-            # Relay not connected — surface it so the like flow is observable.
-            print(f"❌ [{self.url}] publish skipped: relay not connected")
+            # Relay not connected — surface it so the like flow is observable,
+            # but rate-limited per relay: a disconnected relay used to print
+            # once per queued event (FLX1: hundreds of identical lines).
+            now = time.monotonic()
+            if now - getattr(self, "_last_skip_warn", 0.0) >= 60.0:
+                self._last_skip_warn = now
+                print(f"❌ [{self.url}] publish skipped: relay not connected")
             return False
         try:
             self.ws.send(json.dumps(["EVENT", event_json]))

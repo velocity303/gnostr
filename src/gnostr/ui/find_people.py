@@ -508,7 +508,7 @@ class PackProvenanceView(Gtk.Box):
         cur_name = _profile_name(cur_prof) or packs.shortened_handle(curator)
         cur_row = Adw.ActionRow(
             title=vocab.text("fyp_pack_curated", name=cur_name),
-            subtitle=packs.shortened_handle(curator),
+            subtitle=GLib.markup_escape_text(packs.shortened_handle(curator)),
         )
         self._cur_row = cur_row
         cur_avatar = Adw.Avatar(size=32, show_initials=True, text=cur_name)
@@ -577,7 +577,11 @@ class PackProvenanceView(Gtk.Box):
         for pk in members:
             prof = self.client.db.get_profile(pk) if self.client.db else None
             name = _profile_name(prof) or packs.shortened_handle(pk)
-            row = Adw.ActionRow(title=name, subtitle=packs.shortened_handle(pk))
+            row = Adw.ActionRow(
+                title=name,
+                # subtitle is Pango markup — curator handles can contain &
+                subtitle=GLib.markup_escape_text(packs.shortened_handle(pk)),
+            )
             av = Adw.Avatar(size=24, show_initials=True, text=name)
             if prof and prof.get("picture"):
                 _load_avatar(av, prof["picture"])
