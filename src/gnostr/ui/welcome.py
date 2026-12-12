@@ -226,6 +226,7 @@ WELCOME_STRINGS = {
     "w4_go": "Go",
     # footers (spec: Skip on any step; Continue on W0, Next on W1–W3)
     "footer_skip": "Skip the welcome",
+    "footer_back": "Back",
     "footer_continue": "Continue",
     "footer_next": "Next",
     "footer_start": "Start using gnostr",
@@ -304,9 +305,15 @@ class WelcomeWizard(Adw.Window):
         self.set_content(tb)
         tb.add_top_bar(Adw.HeaderBar())
         self.carousel = Adw.Carousel()
-        # Spec §3: interactive on desktop, swipe on mobile — same widget,
-        # swipe always allowed; the footer buttons are the guided path.
-        self.carousel.set_interactive(True)
+        # Swipe is off: every page carries interactive content (radios,
+        # entries, buttons), and the carousel's capture-phase swipe gesture
+        # claims any touch that drifts past the drag threshold — a real
+        # finger always drifts, so taps on the persona radios were silently
+        # cancelled (FLX1: options "appear to be nonselectable"; reproduced
+        # on the Librem5 rig: clean synthetic tap selects, 25px drag does
+        # not). The footer buttons are the only navigation; Back is provided
+        # on every step after the first.
+        self.carousel.set_interactive(False)
         tb.set_content(self.carousel)
 
         self.steps = [
@@ -321,7 +328,11 @@ class WelcomeWizard(Adw.Window):
 
     # -- steps ---------------------------------------------------------------
 
-    def _footer(self, footer, label="footer_continue", last=False):
+    def _footer(self, footer, label="footer_continue", last=False, back=False):
+        if back:
+            prev = Gtk.Button(label=WELCOME_STRINGS["footer_back"])
+            prev.connect("clicked", self._on_back)
+            footer.append(prev)
         skip = Gtk.Button(label=WELCOME_STRINGS["footer_skip"])
         skip.connect("clicked", self._on_skip)
         footer.append(skip)
@@ -339,6 +350,10 @@ class WelcomeWizard(Adw.Window):
         for key, label, tip in PERSONA_OPTIONS:
             rb = Gtk.CheckButton(label=label)
             rb.set_tooltip_text(tip)
+            # Full-width target: on a phone the bare radio+label cluster is
+            # a tiny touch target; filling the row makes the whole line hit.
+            rb.set_hexpand(True)
+            rb.set_halign(Gtk.Align.FILL)
             if group is None:
                 group = rb
             else:
@@ -360,7 +375,7 @@ class WelcomeWizard(Adw.Window):
             info.set_xalign(0.0)
             info.add_css_class("dim-label")
             content.append(info)
-        self._footer(footer, "footer_next")
+        self._footer(footer, "footer_next", back=True)
         return box
 
     def _step_private(self):
@@ -380,7 +395,7 @@ class WelcomeWizard(Adw.Window):
             row.add_suffix(go)
             row.set_activatable(False)
             content.append(row)
-        self._footer(footer, "footer_next")
+        self._footer(footer, "footer_next", back=True)
         return box
 
     def _step_calm_feed(self):
@@ -389,7 +404,7 @@ class WelcomeWizard(Adw.Window):
         box, _content, footer = _page(
             WELCOME_STRINGS["w3_title"], WELCOME_STRINGS["w3_body"]
         )
-        self._footer(footer, "footer_next")
+        self._footer(footer, "footer_next", back=True)
         return box
 
     def _step_actions(self):
@@ -421,6 +436,9 @@ class WelcomeWizard(Adw.Window):
         closing.set_wrap(True)
         closing.add_css_class("dim-label")
         content.append(closing)
+        back = Gtk.Button(label=WELCOME_STRINGS["footer_back"])
+        back.connect("clicked", self._on_back)
+        footer.append(back)
         skip = Gtk.Button(label=WELCOME_STRINGS["footer_skip"])
         skip.connect("clicked", self._on_skip)
         footer.append(skip)
@@ -442,6 +460,10 @@ class WelcomeWizard(Adw.Window):
 
     def _on_next(self, *_a):
         self._advance()
+
+    def _on_back(self, *_a):
+        i = self.carousel.get_position()
+        self.carousel.scroll_to(self.steps[max(int(i) - 1, 0)], True)
 
     def _on_skip(self, *_a):
         self.persona = "skipped"
