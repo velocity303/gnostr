@@ -14,6 +14,7 @@ zap-comment markup crash storm, FYP pack-list rebuild storm).
 """
 
 import ast
+import inspect
 import types
 from pathlib import Path
 
@@ -151,3 +152,24 @@ def test_activated_rows_are_activatable():
         "'activated' handler on a row that is not set_activatable(True):\n"
         + "\n".join(problems)
     )
+
+
+# --- 4. windows launched from modal settings must close it first ----------
+
+def test_wizard_launchers_close_modal_settings_first():
+    """RelayPreferencesWindow is set_modal(True): on mobile a modal window
+    grabs all input, so any window presented while it stays open cannot be
+    touched (FLX1: wizard options only became selectable after closing the
+    settings window). Both launchers must close() settings before present()."""
+    for method in ("_on_rerun_welcome", "_on_show_reveal"):
+        src = _extract_method(
+            "dialogs.py", "RelayPreferencesWindow", method
+        )
+        src = inspect.getsource(src)
+        assert "self.close()" in src, (
+            f"{method} must close the modal settings window before "
+            "presenting, or the new window never receives input"
+        )
+        assert src.index("self.close()") < src.index(".present()"), (
+            f"{method} must close settings BEFORE present()"
+        )
