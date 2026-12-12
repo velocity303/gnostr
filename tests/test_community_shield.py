@@ -916,6 +916,8 @@ def test_settings_rows_show_set_name_author_and_apply_cap_report(flag_on, tmp_pa
             Button=FakeButton,
             Align=types.SimpleNamespace(CENTER="center"),
         ),
+        # subtitle is Pango markup — the row code escapes it via GLib
+        "GLib": types.SimpleNamespace(markup_escape_text=lambda s: s),
         "nip51": nip51,
         "hex_to_npub": hex_to_npub,
     }

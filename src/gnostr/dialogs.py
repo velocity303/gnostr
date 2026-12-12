@@ -1087,7 +1087,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
                 sub = f"by {hex_to_npub(author)[:16]}… · {rules} rules"
                 if coord not in applied:
                     sub += " · not applied (limit reached)"
-            row = Adw.SwitchRow(title=title, subtitle=sub)
+            row = Adw.SwitchRow(title=title, subtitle=GLib.markup_escape_text(sub))
             row.set_active(coord not in disabled)
             row.connect(
                 "notify::active",
@@ -1194,7 +1194,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             sub = f"{rules} rules"
             if lid not in applied:
                 sub += " · not applied (limit reached)"
-            row = Adw.ActionRow(title=title, subtitle=sub)
+            row = Adw.ActionRow(title=title, subtitle=GLib.markup_escape_text(sub))
             g.add(row)
             self._friend_bridge_rows.append(row)
 
