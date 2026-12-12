@@ -273,7 +273,13 @@ def _page(title, body=None):
         b.set_xalign(0.0)
         box.append(b)
     content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-    box.append(content)
+    # Phone screens (~438 px usable) are shorter than the tallest step's
+    # content; scrolling the body keeps the footer buttons reachable.
+    scroller = Gtk.ScrolledWindow()
+    scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroller.set_vexpand(True)
+    scroller.set_child(content)
+    box.append(scroller)
     footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
     footer.set_halign(Gtk.Align.CENTER)
     box.append(footer)

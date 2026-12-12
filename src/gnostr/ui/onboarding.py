@@ -149,10 +149,15 @@ class CreateAccountWindow(Adw.Window):
         )
         vocab.attach(_wrap_lbl, "onboarding_wrap_reco")
         page.append(_wrap_lbl)
+        # AdwPasswordEntryRow requires a GtkListBox parent (device warning
+        # otherwise); the boxed-list class gives it the standard card look.
+        pwbox = Gtk.ListBox(css_classes=["boxed-list"])
+        pwbox.set_selection_mode(Gtk.SelectionMode.NONE)
         self._pw1 = Adw.PasswordEntryRow(title="Backup password")
         self._pw2 = Adw.PasswordEntryRow(title="Repeat password")
-        page.append(self._pw1)
-        page.append(self._pw2)
+        pwbox.append(self._pw1)
+        pwbox.append(self._pw2)
+        page.append(pwbox)
         self._wrap_error = Gtk.Label(label="", css_classes=["error-label"])
         page.append(self._wrap_error)
         encrypt_btn = Gtk.Button(
