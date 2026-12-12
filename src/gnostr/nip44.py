@@ -95,6 +95,12 @@ def get_conversation_key(privkey_hex: bytes, counterparty_pubkey_hex: bytes) -> 
 
 # ---------------------------------------------------------------------------
 # ChaCha20 (RFC 8439: 20 rounds, 32-bit counter, 12-byte nonce)
+#
+# VID-FLX1-FREEZE: the pure-Python core was a main-loop hot spot during
+# appdata ingest — the stall watchdog caught nip44.decrypt -> _quarter_round
+# holding the loop for 8 s. Prefer OpenSSL's EVP ChaCha20 through ctypes
+# (libcrypto ships in the Flatpak runtime); the pure-Python core below stays
+# as the fallback and still backs the single-block mask helper.
 # ---------------------------------------------------------------------------
 
 _MASK32 = 0xFFFFFFFF
@@ -135,7 +141,81 @@ def _chacha20_block(key: bytes, counter: int, nonce: bytes) -> bytes:
     )
 
 
+def _load_libcrypto():
+    """Locate OpenSSL libcrypto for the ChaCha20 fast path (None if absent)."""
+    import ctypes
+    import ctypes.util
+
+    for name in (
+        ctypes.util.find_library("crypto"),
+        "libcrypto.so.3",
+        "libcrypto.so.1.1",
+        "libcrypto.so",
+    ):
+        if not name:
+            continue
+        try:
+            lib = ctypes.CDLL(name)
+            lib.EVP_CIPHER_CTX_new.restype = ctypes.c_void_p
+            lib.EVP_CIPHER_CTX_free.argtypes = [ctypes.c_void_p]
+            lib.EVP_chacha20.restype = ctypes.c_void_p
+            lib.EVP_EncryptInit_ex.restype = ctypes.c_int
+            lib.EVP_EncryptInit_ex.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.c_char_p,
+            ]
+            lib.EVP_EncryptUpdate.restype = ctypes.c_int
+            lib.EVP_EncryptUpdate.argtypes = [
+                ctypes.c_void_p,
+                ctypes.c_char_p,
+                ctypes.POINTER(ctypes.c_int),
+                ctypes.c_char_p,
+                ctypes.c_int,
+            ]
+            ctx = lib.EVP_CIPHER_CTX_new()
+            if not ctx:
+                continue
+            cipher = lib.EVP_chacha20()
+            lib.EVP_CIPHER_CTX_free(ctx)
+            if cipher:
+                return lib
+        except (OSError, AttributeError):
+            continue
+    return None
+
+
+_LIBCRYPTO = _load_libcrypto()
+
+
 def chacha20_xor(key: bytes, counter: int, nonce: bytes, data: bytes) -> bytes:
+    lib = _LIBCRYPTO
+    if lib is not None and data:
+        import ctypes
+
+        ctx = lib.EVP_CIPHER_CTX_new()
+        if ctx:
+            try:
+                # OpenSSL EVP_chacha20 IV = 4-byte LE counter || 12-byte nonce.
+                iv = (counter & _MASK32).to_bytes(4, "little") + nonce
+                out = ctypes.create_string_buffer(len(data))
+                outl = ctypes.c_int(0)
+                if (
+                    lib.EVP_EncryptInit_ex(ctx, lib.EVP_chacha20(), None, key, iv)
+                    == 1
+                    and lib.EVP_EncryptUpdate(
+                        ctx, out, ctypes.byref(outl), data, len(data)
+                    )
+                    == 1
+                    and outl.value == len(data)
+                ):
+                    return out.raw[: outl.value]
+            except Exception:
+                pass
+            finally:
+                lib.EVP_CIPHER_CTX_free(ctx)
     out = bytearray()
     for i in range(0, len(data), 64):
         block = _chacha20_block(key, counter + i // 64, nonce)
