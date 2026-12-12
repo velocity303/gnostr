@@ -233,7 +233,7 @@ def _probe_tick(window):
     return False
 
 
-_loop_lag_state = {"last": None}
+_loop_lag_state = {"last": None, "beat": None, "watchdog": None}
 
 
 def _loop_lag_tick():
@@ -244,6 +244,7 @@ def _loop_lag_tick():
     now = GLib.get_monotonic_time() / 1000.0
     last = _loop_lag_state["last"]
     _loop_lag_state["last"] = now
+    _loop_lag_state["beat"] = now
     if last is not None:
         lag = now - last - 500.0
         if lag > 150.0:
@@ -251,10 +252,43 @@ def _loop_lag_tick():
     return True
 
 
+def _stall_watchdog():
+    """VID-FLX1-FREEZE: when the loop stalls >3 s, dump the main thread's
+    stack once per stall so the blocking frame lands in the log instead
+    of being guessed at. The lag tick above proves the stall; this names
+    the culprit."""
+    import sys
+    import time
+    import traceback
+
+    main_ident = threading.main_thread().ident
+    was_stalled = False
+    while True:
+        time.sleep(1.0)
+        beat = _loop_lag_state.get("beat")
+        if beat is None:
+            continue
+        stall = (GLib.get_monotonic_time() / 1000.0 - beat) / 1000.0
+        if stall > 3.0 and not was_stalled:
+            was_stalled = True
+            print(f"🎬[STALL] main loop silent {stall:.1f}s — main thread stack:")
+            frame = sys._current_frames().get(main_ident)
+            if frame is not None:
+                for line in "".join(traceback.format_stack(frame)).splitlines():
+                    print(f"🎬[STALL] {line}")
+        elif stall <= 3.0:
+            was_stalled = False
+
+
 def start_loop_lag_probe():
     if _loop_lag_state["last"] is not None:
         return
     GLib.timeout_add(500, _loop_lag_tick)
+    if _loop_lag_state["watchdog"] is None:
+        _loop_lag_state["watchdog"] = threading.Thread(
+            target=_stall_watchdog, daemon=True, name="gnostr-stall-watchdog"
+        )
+        _loop_lag_state["watchdog"].start()
 
 
 def _renderer_name(window):
