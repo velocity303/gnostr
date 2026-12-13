@@ -16,6 +16,12 @@ Runs standalone (NOT under the pytest suite: conftest mocks gi).
 Skips cleanly with exit code 77 (meson "skip") when real GTK4/Adw or a
 display is unavailable, so it is safe to register in meson unconditionally.
 
+NAV-BACKBUTTON update: pages are pushed through the production helper
+gnostr.ui.nav.make_nav_page (exactly what MainWindow._push_page uses), so
+the harness exercises the real wrap-or-not logic: the inbox/recipient views
+(no manual back anymore) get the automatic one from the wrapper, and
+DMThreadView (embeds its own AdwToolbarView) must NOT be double-wrapped.
+
 Usage:  xvfb-run -a python3 tests/test_dm_thread_back_gtk_real.py
 """
 
@@ -84,6 +90,7 @@ def _load_views():
         nu.resolve_profile_identifier = lambda t: (t if (t and len(t) == 64) else None)
         sys.modules["gnostr.nostr_utils"] = nu
     _load("gnostr.ui.icons", os.path.join(SRC, "ui", "icons.py"), "gnostr.ui")
+    nav = _load("gnostr.ui.nav", os.path.join(SRC, "ui", "nav.py"), "gnostr.ui")
     inbox = _load(
         "gnostr.ui.dm_inbox_view",
         os.path.join(SRC, "ui", "dm_inbox_view.py"),
@@ -99,7 +106,7 @@ def _load_views():
         os.path.join(SRC, "ui", "dm_recipient_view.py"),
         "gnostr.ui",
     )
-    return inbox, thread, recipient
+    return nav, inbox, thread, recipient
 
 
 PEER = "aa" * 32
@@ -135,6 +142,10 @@ class StubDB:
     def get_following_list(self, pk):
         return [PEER]
 
+    def get_mute_state(self):
+        # mute-ux-v1: DMInboxView.reload() filters muted conversations.
+        return {"p": set(), "word": set(), "t": set(), "e": set()}
+
 
 class StubMainWindow:
     """Minimal MainWindow surface the DM views touch. content_nav is the
@@ -151,6 +162,12 @@ class StubMainWindow:
         self.recipient_opens = 0
 
     def update_dm_badge(self):
+        pass
+
+    def _register_dm_thread(self, view):
+        pass
+
+    def _unregister_dm_thread(self, view):
         pass
 
     def show_dm_thread(self, pk):
@@ -203,7 +220,7 @@ def _assert_one_back(scope, page_child, failures):
 
 def main():
     Adw.init()
-    inbox_mod, thread_mod, recipient_mod = _load_views()
+    nav_mod, inbox_mod, thread_mod, recipient_mod = _load_views()
     win = StubMainWindow()
 
     # Real navigation stack mirroring MainWindow.content_nav.
@@ -219,14 +236,15 @@ def main():
 
     # --- state 1: inbox page (pushed) ---
     inbox = inbox_mod.DMInboxView(win)
-    inbox_page = Adw.NavigationPage(title="Messages", child=inbox)
+    inbox_page = nav_mod.make_nav_page("Messages", inbox)
     nav.push(inbox_page)
-    _assert_one_back("inbox page", inbox, failures)
+    _assert_one_back("inbox page", inbox_page, failures)
 
     # --- state 2: inbox -> thread (the reported double-back state) ---
     thread = thread_mod.DMThreadView(win, PEER)
-    nav.push(Adw.NavigationPage(title="DM", child=thread))
-    backs = _assert_one_back("thread page", thread, failures)
+    thread_page = nav_mod.make_nav_page("DM", thread)
+    nav.push(thread_page)
+    backs = _assert_one_back("thread page", thread_page, failures)
 
     # --- state 3: thread -> inbox via the thread's single back control ---
     if backs:
@@ -241,16 +259,17 @@ def main():
 
     # --- state 4: new-message flow (recipient picker pushed from inbox) ---
     recipient = recipient_mod.DmRecipientView(win)
-    nav.push(Adw.NavigationPage(title="New Message", child=recipient))
-    _assert_one_back("recipient picker page", recipient, failures)
+    recipient_page = nav_mod.make_nav_page("New Message", recipient)
+    nav.push(recipient_page)
+    _assert_one_back("recipient picker page", recipient_page, failures)
 
     # --- state 5: thread pushed directly from inbox again, then popped
     # back: the inbox page must still show exactly one back control ---
     thread2 = thread_mod.DMThreadView(win, PEER)
-    nav.push(Adw.NavigationPage(title="DM", child=thread2))
+    nav.push(nav_mod.make_nav_page("DM", thread2))
     _assert_one_back("thread page (re-entry)", thread2, failures)
     nav.pop()
-    _assert_one_back("inbox after pop", inbox, failures)
+    _assert_one_back("inbox after pop", inbox_page, failures)
 
     top.destroy()
 
