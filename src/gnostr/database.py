@@ -1038,7 +1038,10 @@ class Database:
                 print(f"⚠️ DB Following Error: {e}")
 
     def get_replies(self, parent_event_id, limit=50):
-        """Fetch replies to a specific event (kind 1 events with an 'e' tag referencing parent)."""
+        """Fetch replies to a specific event: kind-1 replies AND kind-1111
+        NIP-22 comments (audit item 4 — comments on a regular post are replies
+        and render alongside kind-1 in the thread view), both with an 'e' tag
+        referencing parent."""
         if not self.conn:
             return []
         with self.lock:
@@ -1050,7 +1053,7 @@ class Database:
             # as a JSON string value, so a LIKE match narrows candidates first.
             cursor.execute(
                 "SELECT * FROM events "
-                "WHERE kind = 1 AND tags LIKE ? "
+                "WHERE kind IN (1, 1111) AND tags LIKE ? "
                 "ORDER BY created_at DESC LIMIT ?",
                 (f"%{parent_event_id}%", limit),
             )

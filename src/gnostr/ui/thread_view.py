@@ -218,9 +218,11 @@ class ThreadView(Adw.Bin):
                 self._schedule_replies_refresh()
                 # Ask the relay for this reply's own replies so deeper nesting
                 # fills in live (fetch_thread only requests #e:[root]).
+                # 1111 included (audit item 4): NIP-22 comments on this reply
+                # belong to the same thread.
                 self.client.request_once(
                     f"thread_replies_{eid[:8]}",
-                    {"kinds": [1], "#e": [eid], "limit": 50},
+                    {"kinds": [1, 1111], "#e": [eid], "limit": 50},
                 )
                 return
 
