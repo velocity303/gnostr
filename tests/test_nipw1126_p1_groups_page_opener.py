@@ -79,8 +79,9 @@ def test_groups_page_pinned_line401_anchor():
     """The contract pins the anchor groups_page.py:401 — keep it checkable:
     if the fetch moves off line 401 this test names the drift explicitly."""
     line = _src().splitlines()[
-        405
-    ]  # re-pinned 401->406: NIPW-UA vocab pass shifted groups_page.py
+        400
+    ]  # re-pinned 401->406->401: NIPW-UA vocab pass shifted, then
+    # NAV-BACKBUTTON removed the GroupsPage manual back row (5 lines)
     assert "groups.fetch_nip11" in line, (
         "pinned anchor drifted: line 401 is no longer the NIP-11 fetch — "
         "re-pin the contract anchor with the lead, do not 'fix' this test"

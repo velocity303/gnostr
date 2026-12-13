@@ -165,8 +165,11 @@ class ArticlesPage(Gtk.Box):
 
         bar = Gtk.Box(spacing=12, halign=Gtk.Align.START, margin_top=6,
                       margin_bottom=6, margin_start=6)
-        # No manual back button: content_nav (Adw.NavigationView) provides
-        # the automatic one (DOX DM-2 two-backs lesson).
+        # NAV-BACKBUTTON: a toolbar-less page gets NO automatic back from
+        # Adw.NavigationView — the chrome only lands on pages whose child is
+        # an AdwToolbarView. MainWindow._push_page wraps this view in one, so
+        # the automatic back + title appear there and no manual button is
+        # needed here (and none must be added: DM-2 two-backs discipline).
         btn_refresh = Gtk.Button(icon_name="view-refresh-symbolic",
                                  css_classes=["flat"])
         btn_refresh.set_tooltip_text("Reload articles")
