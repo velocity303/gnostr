@@ -85,7 +85,15 @@ class ThreadView(Adw.Bin):
         display_content = self._hero_display(content)
 
         hero = PostWidget(
-            self.main_window, pubkey, display_content, event_id, tags, is_hero=True
+            self.main_window,
+            pubkey,
+            display_content,
+            event_id,
+            tags,
+            is_hero=True,
+            # THREAD-TRUNC renders a cut, but long-press copy must yield the
+            # FULL post (feed parity) — keep the untruncated text on the widget.
+            full_content=content,
         )
         self.hero_widget = hero
         # Hero + toggle live in a dedicated sub-container so rebuilds only touch
