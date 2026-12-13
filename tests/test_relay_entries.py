@@ -149,3 +149,43 @@ def test_merge_imported_appends_new_keeps_existing_roles_and_order():
     assert re_.entry_for(entries, "wss://read-only.example")["roles"] == ["read"]
     # new entry got default roles
     assert re_.entry_for(entries, "wss://new.example")["roles"] == ["read", "write"]
+
+
+# -- DEFAULT_RELAYS first-boot order (ops: engagement-visibility-audit item 7) --------
+
+
+def _default_relays():
+    """AST-extract DEFAULT_RELAYS from client.py without importing it
+    (client.py is GObject-bound; same pattern as test_follow_sync.py)."""
+    import ast
+    import os
+
+    path = os.path.normpath(
+        os.path.join(os.path.dirname(__file__), "..", "src", "gnostr", "client.py")
+    )
+    with open(path, encoding="utf-8") as f:
+        src = f.read()
+    ns = {}
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "DEFAULT_RELAYS" for t in node.targets
+        ):
+            exec(compile(ast.Module(body=[node], type_ignores=[]), path, "exec"), ns)
+    return ns["DEFAULT_RELAYS"]
+
+
+def test_default_relays_responsive_first():
+    """Probe 2026-12-13: wss://relay.nostr.band timed out on handshake, so it
+    must stay later in the list and a responsive relay leads (audit item 7)."""
+    relays = _default_relays()
+    assert relays[0] == "wss://nos.lol"
+    assert relays.index("wss://relay.nostr.band") > 0
+    assert set(relays) == {
+        "wss://nos.lol",
+        "wss://relay.primal.net",
+        "wss://relay.nostr.band",
+    }
+    # fresh-boot preference order (entries_from_legacy sorts) must also lead
+    # with a responsive relay
+    entries = re_.entries_from_legacy(relays)
+    assert entries[0]["url"] == "wss://nos.lol"

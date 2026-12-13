@@ -48,7 +48,11 @@ class ConnectionStatus:
     RED = ("Disconnected", "Red")  # Critical failure or no relay connectivity
 
 
-DEFAULT_RELAYS = ["wss://relay.nostr.band", "wss://nos.lol", "wss://relay.primal.net"]
+# List order = first-boot preference (spec relays-and-settings-v1 §A):
+# responsive relays first. relay.nostr.band timed out on handshake during the
+# 2026-12-13 engagement probe, so it stays last (engagement-visibility-audit
+# item 7). Pinned by tests/test_relay_entries.py::test_default_relays_responsive_first.
+DEFAULT_RELAYS = ["wss://nos.lol", "wss://relay.primal.net", "wss://relay.nostr.band"]
 
 # NIP-17 relay targeting (spec docs/specs/nip44-nip17-dms.md): TTL for cached
 # kind-10050 lookups, and how long to wait for a 10050 response before we
