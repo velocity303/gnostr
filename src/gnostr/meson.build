@@ -42,6 +42,7 @@ install_data(
     'connection_status.py',
     'window.py',
     'nip44.py',
+    'libcrypto.py',
     'nip06.py',
     'key_health.py',
     'appdata.py',

@@ -21,6 +21,7 @@ import hashlib
 import ecdsa
 
 from gnostr import nip44
+from gnostr.libcrypto import LIBCRYPTO, evp_crypt
 
 # --- AES-256 core (FIPS-197) --------------------------------------------------
 # Tables generated from the GF(2^8) inverse + affine transform definition and
@@ -676,7 +677,21 @@ def _aes_block(block, round_keys, nr, inv=False):
 
 
 def aes_cbc_encrypt(key, iv, data):
-    """AES-CBC over whole 16-byte blocks (data length % 16 == 0)."""
+    """AES-CBC over whole 16-byte blocks (data length % 16 == 0).
+
+    VID-FLX1-FREEZE: prefer OpenSSL EVP AES-256-CBC (padding disabled —
+    callers own PKCS#7); the pure-Python core stays as fallback."""
+    out = evp_crypt(
+        LIBCRYPTO,
+        LIBCRYPTO.EVP_EncryptInit_ex if LIBCRYPTO else None,
+        LIBCRYPTO.EVP_EncryptUpdate if LIBCRYPTO else None,
+        LIBCRYPTO.EVP_aes_256_cbc if LIBCRYPTO else None,
+        key,
+        iv,
+        data,
+    )
+    if out is not None:
+        return out
     round_keys, nr = _expand_key(key)
     prev = iv
     out = bytearray()
@@ -688,6 +703,17 @@ def aes_cbc_encrypt(key, iv, data):
 
 
 def aes_cbc_decrypt(key, iv, data):
+    out = evp_crypt(
+        LIBCRYPTO,
+        LIBCRYPTO.EVP_DecryptInit_ex if LIBCRYPTO else None,
+        LIBCRYPTO.EVP_DecryptUpdate if LIBCRYPTO else None,
+        LIBCRYPTO.EVP_aes_256_cbc if LIBCRYPTO else None,
+        key,
+        iv,
+        data,
+    )
+    if out is not None:
+        return out
     round_keys, nr = _expand_key(key)
     prev = iv
     out = bytearray()
