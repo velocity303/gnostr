@@ -738,6 +738,17 @@ def _window(tmp_path=None, db=None):
 
 def test_window_flag_off_produces_no_feed_filter(flag_off):
     win = _window()
+    # mute-ux-v1 §4.3 (Q1 update): with the flags off the OVERLAY tier must
+    # still contribute nothing (no set reads below) — but the OWN mute list
+    # is now ALWAYS evaluated, so the pre-feature `is None` holds only for
+    # an EMPTY own list. The fake db previously returned a MagicMock for
+    # get_mute_state (truthy garbage); pin the real empty-state shape.
+    win.db.get_mute_state.return_value = {
+        "p": set(),
+        "word": set(),
+        "t": set(),
+        "e": set(),
+    }
     assert win._method("shield_feed_filter")() is None
     win.db.get_subscribed_mute_sets.assert_not_called()
     win.db.get_mute_sets.assert_not_called()

@@ -10,6 +10,7 @@ install_data(
     'profile_view.py',
     'thread_view.py',
     'followers_list_view.py',
+    'muted_list_view.py',
     'dm_inbox_view.py',
     'dm_recipient_view.py',
     'dm_thread_view.py',

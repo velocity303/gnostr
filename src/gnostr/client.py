@@ -2643,6 +2643,10 @@ class NostrClient(GObject.Object):
         ev, cap, truncated = planner.build_mute_event(
             self.my_pubkey, mutes, caps, ts
         )
+        # mute-ux-v1 §2.3: surface the list-guard truncation so the manager
+        # can show its cap warning (the planner already dropped the
+        # least-actionable prefix; the UI just reports it).
+        self.last_mute_publish_truncated = bool(truncated)
         if truncated:
             print(
                 "⚠️ [list-guard] mute list exceeds the strictest write cap "
@@ -2654,6 +2658,50 @@ class NostrClient(GObject.Object):
             GLib.idle_add(self.emit, "mute-list-updated", self.my_pubkey)
 
         return self._dispatch_signed(ev, "Mute list", after=_after)
+
+    def mute_user(self, pubkey, source="profile"):
+        """One-tap mute (mute-ux-v1 §2.1): add to the own kind-10000 p set,
+        stamp local-only meta, publish. Optimistic — the local write lands
+        before the publish is acked (the publish rides the standard OK
+        tracking). UI never edits the kv JSON directly; every mute goes
+        through here (same doctrine as the shield settings rows).
+        Returns True when the list changed and a publish was dispatched."""
+        if not pubkey or pubkey == self.my_pubkey:
+            return False  # §5: you cannot mute yourself (defensive no-op)
+        state = self.db.get_mute_state()
+        if pubkey in state["p"]:
+            return False  # already muted — no-op, no duplicate publish
+        state["p"].add(pubkey)
+        self.db.set_mute_state(state)
+        self.db.set_mute_meta_entry(pubkey, source=source)
+        return self.publish_mute_list()
+
+    def unmute_user(self, pubkey):
+        """Remove one pubkey from the own mute list and publish (manager row
+        / profile pill Unmute). set_mute_state prunes the mute_meta entry.
+        Returns True when the list changed and a publish was dispatched."""
+        state = self.db.get_mute_state()
+        if pubkey not in state["p"]:
+            return False
+        state["p"].discard(pubkey)
+        self.db.set_mute_state(state)
+        return self.publish_mute_list()
+
+    def unmute_all(self):
+        """Bulk unmute (manager, behind the confirm dialog): clear the whole
+        p set and publish EXACTLY ONE kind-10000 (§5), not N. Returns True
+        when something was removed and a publish was dispatched."""
+        state = self.db.get_mute_state()
+        if not state["p"]:
+            return False
+        state["p"] = set()
+        self.db.set_mute_state(state)  # prunes every mute_meta entry
+        return self.publish_mute_list()
+
+    def mute_publish_truncated(self):
+        """True when the last mute-list publish was cut by the list guard
+        (mute-ux-v1 §2.3 cap warning row in the manager)."""
+        return bool(getattr(self, "last_mute_publish_truncated", False))
 
     def fetch_own_mute_list(self):
         """OWN-list-only kind-10000 read (contract disposition on Q5): gnostr

@@ -54,6 +54,13 @@ class DMThreadView(Gtk.Box):
         name = prof.get("display_name") or prof.get("name") or peer_pubkey[:8]
         npub = hex_to_npub(peer_pubkey) or peer_pubkey
 
+        # mute-ux-v1 §5: MainWindow tracks live threads so muting this peer
+        # from their profile can pop the conversation back to the inbox (it
+        # is hidden from the inbox now). Unregisters on destroy (the popped
+        # page is destroyed with it).
+        main_window._register_dm_thread(self)
+        self.connect("destroy", lambda *_: main_window._unregister_dm_thread(self))
+
         toolbar = Adw.ToolbarView()
 
         header = Adw.HeaderBar()

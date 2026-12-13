@@ -120,7 +120,7 @@ class MainWindow(Adw.ApplicationWindow):
         self._shield_state = None  # (own_state, active_records); rebuilt on demand
         self._shield_signature = None  # active coord tuple (rebind trigger)
         self._shield_rebind_pending = False
-        self.client.connect("mute-list-updated", self._on_mute_sets_signal)
+        self.client.connect("mute-list-updated", self._on_mute_list_updated)
         self.client.connect("mute-sets-updated", self._on_mute_sets_signal)
         # Mute Carrier Bridge (proposal P3): friend 10000 landings rebind the
         # same feed filter path (flag-gated inside the handler).
@@ -532,6 +532,58 @@ class MainWindow(Adw.ApplicationWindow):
         page = Adw.NavigationPage(title="Follows", child=view)
         self.content_nav.push(page)
 
+    def show_muted(self):
+        """Muted users manager (mute-ux-v1 §2.3): pushed page on content_nav
+        (entered from Settings → Network → Muting → Manage)."""
+        try:
+            from gnostr.ui.muted_list_view import MutedListView
+        except ImportError:
+            from .ui.muted_list_view import MutedListView
+
+        view = MutedListView(self)
+        page = Adw.NavigationPage(
+            title=vocab.text("muted_users_row_title"), child=view
+        )
+        self.content_nav.push(page)
+
+    def _register_dm_thread(self, view):
+        """mute-ux-v1 §5: MainWindow tracks live DM thread views so muting a
+        peer from their profile can pop an open conversation back to the
+        inbox (the thread is hidden from the inbox now)."""
+        live = [v for v in getattr(self, "_open_dm_threads", []) if v is not view]
+        live.append(view)
+        self._open_dm_threads = live
+
+    def _unregister_dm_thread(self, view):
+        self._open_dm_threads = [
+            v for v in getattr(self, "_open_dm_threads", []) if v is not view
+        ]
+
+    def pop_past_dm_thread(self, peer_pk):
+        """mute-ux-v1 §5: mute from a profile while a DM thread with that peer
+        is open → pop back to the inbox (the conversation is hidden there
+        now; messages are never deleted). The usual arrival path is thread →
+        profile, so pop the profile then the thread; if the thread is not
+        directly under the profile (profile opened from the feed), stop after
+        one pop — the inbox hides the conversation on its next reload."""
+        thread = next(
+            (
+                v
+                for v in getattr(self, "_open_dm_threads", [])
+                if v.peer_pubkey == peer_pk and v.get_parent() is not None
+            ),
+            None,
+        )
+        if thread is None:
+            return
+        try:
+            self.content_nav.pop()
+        except Exception:
+            return
+        page = self.content_nav.get_visible_page()
+        if page is not None and page.get_child() is thread:
+            self.content_nav.pop()
+
     def show_find_people(self):
         """Find your people (spec nipw-find-your-people-v1 §9): share card +
         friend-add + opt-in interest packs, one NavigationPage (phosh
@@ -586,15 +638,25 @@ class MainWindow(Adw.ApplicationWindow):
         self.content_nav.push(page)
 
     def update_dm_badge(self):
-        """Refresh the sidebar unread-DM badge from the gateway."""
+        """Refresh the sidebar unread-DM badge from the gateway.
+        mute-ux-v1 §4.1: muted peers' conversations are excluded — the badge
+        must not count messages from people the inbox hides."""
         gw = getattr(self.client, "dm_gateway", None)
         count = 0
         if gw is not None:
             try:
-                count = gw.total_unread()
+                count = gw.total_unread(exclude_peers=self._muted_pks())
             except Exception:
                 count = 0
         self.sidebar.update_dm_badge(count)
+
+    def _muted_pks(self):
+        """Own mute list p set (mute-ux-v1). Empty when logged out or no
+        mutes; never raises (badge/inbox paths run on hot UI moments)."""
+        try:
+            return set(self.db.get_mute_state().get("p") or ())
+        except Exception:
+            return set()
 
     def on_login_clicked(self, btn):
         self._startup_login_superseded = True
@@ -1340,6 +1402,14 @@ class MainWindow(Adw.ApplicationWindow):
             card = getattr(self, "failure_card", None)
             if card is not None:
                 card.dismiss_for(event_id)
+            if (label or "") == "Mute list":
+                # mute-ux-v1 Q3: the mute action already shows its own
+                # "Muted @name" toast (profile pill / manager row). A second
+                # generic "Mute list ✓" toast per mute is noise — one toast
+                # per mute action (pinned by tests/test_mute_ux.py). The
+                # FAILURE path above is untouched: a mute that never lands
+                # still surfaces the failure card (acceptance §8.4).
+                return
             self.add_toast(Adw.Toast(title=f"{label} ✓"))
             return
         # NIPW-UA 3.7 (spec legible-failures-v1 §2): the plain-language card
@@ -1653,19 +1723,45 @@ class MainWindow(Adw.ApplicationWindow):
         """FeedView hook (ui/feed_view.py `start_model_feed`): return a
         `row -> True hides the row` callable for FeedModel, or None.
 
-        None is the flag-off / nothing-applied case — FeedModel then behaves
-        exactly as before this feature existed.
+        mute-ux-v1 §4.3 two-tier contract: the OWN mute list is baseline
+        NIP-51 behavior and is ALWAYS evaluated (no flag — muting someone
+        must hide their posts even with community-shield and the friend
+        bridge OFF). The Community Shield / friend-bridge OVERLAY tier
+        stays flag-gated and byte-for-byte unchanged inside
+        `_shield_active_sets`. None is returned only when there is nothing
+        to evaluate at all (empty own list AND no overlay) — the pre-feature
+        fast path.
         """
         from gnostr import nip51
 
+        own = self.db.get_mute_state()
+        own_has = any(own.get(k) for k in ("p", "word", "t", "e"))
         state = self._shield_active_sets()
         if state is None:
-            return None
-        own, active = state
+            if not own_has:
+                return None
+            return lambda row: (
+                nip51.mute_state_match(own, nip51.event_from_feed_row(row))
+                is not None
+            )
+        # Fresh `own` (not the memoized copy): the own tier always wins and
+        # must see the current list even when the overlay signature is
+        # unchanged. mute_set_match evaluates own first, then the overlay.
+        _own_cached, active = state
         return lambda row: (
             nip51.mute_set_match(own, active, nip51.event_from_feed_row(row))
             is not None
         )
+
+    def _on_mute_list_updated(self, _client=None, _pubkey=None):
+        """Own kind-10000 changed (local mute/unmute publish, or a replace
+        from another device via the ingest gate). The own tier is ALWAYS
+        evaluated (mute-ux-v1 §4.3), so the feed rebinds regardless of the
+        shield flags; the memoized overlay state is dropped so its own-list
+        copy refreshes too (signature reset forces a rebuild)."""
+        self._shield_state = None
+        self._shield_signature = None
+        self._schedule_shield_rebind()
 
     def _on_mute_sets_signal(self, _client=None, coord=None):
         """own 10026 landed / a subscribed set resolved / a local add-remove-

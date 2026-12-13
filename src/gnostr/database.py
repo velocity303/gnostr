@@ -1240,6 +1240,37 @@ class Database:
             "mute_state",
             json.dumps({k: sorted(mutes.get(k, ())) for k in ("p", "word", "t", "e")}),
         )
+        # mute-ux-v1 §2.3: prune the local mute_meta to the current p set on
+        # EVERY state write — no orphans. Covers single unmute, unmute-all,
+        # and cross-device replaces (entries the new list no longer contains
+        # lose their local date/source stamp).
+        meta = self.get_mute_meta()
+        if meta:
+            p_set = set(mutes.get("p", ()))
+            pruned = {k: v for k, v in meta.items() if k in p_set}
+            if len(pruned) != len(meta):
+                self._kv_set("mute_meta", json.dumps(pruned))
+
+    def get_mute_meta(self):
+        """Local-only per-entry mute metadata (mute-ux-v1 §2.3):
+        {pubkey: {"added_at": int, "source": str}}. NIP-51 kind-10000 has no
+        per-tag metadata, so this kv is NEVER published — entries that
+        arrived via sync from another device simply have no meta and render
+        'date unknown' in the manager."""
+        try:
+            raw = json.loads(self._kv_get("mute_meta", "{}"))
+        except Exception:
+            raw = {}
+        return raw if isinstance(raw, dict) else {}
+
+    def set_mute_meta_entry(self, pubkey, source="profile", added_at=None):
+        """Stamp one mute entry's local metadata (mute-ux-v1 §2.3)."""
+        meta = self.get_mute_meta()
+        meta[pubkey] = {
+            "added_at": int(added_at if added_at is not None else time.time()),
+            "source": str(source),
+        }
+        self._kv_set("mute_meta", json.dumps(meta))
 
     # ------------------------------------------------- community-shield state
     # NIPW Community Shield (NIP-51 10026 -> 30029 overlay). Local state only:

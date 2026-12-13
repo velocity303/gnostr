@@ -217,5 +217,10 @@ if xvfb_run.found() and gtk_python.found()
   test('test_longform_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_longform_gtk_real.py'],
     timeout: 120)
+  # Real-GTK mute UX harness (mute-ux-v1): profile pill states + Undo toast
+  # restore + muted-list manager rows/empty-state + Unmute-all confirm dialog.
+  test('test_mute_ux_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_mute_ux_gtk_real.py'],
+    timeout: 120)
 endif
   test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)

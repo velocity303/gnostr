@@ -475,6 +475,16 @@ def test_db_friend_list_replaceable_upsert(tmp_path):
 # ================================================= MainWindow wiring
 def test_window_both_flags_off_no_filter_no_db_reads(flags_off):
     win = _window(MagicMock())
+    # mute-ux-v1 §4.3 (Q1 update): the OWN mute list is now always
+    # evaluated, so `is None` holds only for an EMPTY own list; the fake
+    # db's MagicMock mute state would otherwise look non-empty. Overlay
+    # tiers must still contribute nothing (no friend-list reads below).
+    win.db.get_mute_state.return_value = {
+        "p": set(),
+        "word": set(),
+        "t": set(),
+        "e": set(),
+    }
     assert win._method("shield_feed_filter")() is None
     win.db.get_friend_mute_lists.assert_not_called()
     assert win._method("_on_mute_sets_signal")("c", "coord") is None

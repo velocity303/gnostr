@@ -46,3 +46,33 @@ Filtering runs in the **feed model layer** (`service/feed_service.py` / feed mod
 4. Delete own post → gone locally; lagging relay re-broadcast does not resurrect (deleted_events table).
 5. Search "hello" on searchable relay returns kind-1 matches; searchable=false relay shows graceful error.
 6. Librem 5: overflow menu reachable with touch targets ≥44px at 360px width; MessageDialog fits screen.
+
+## D. mute-ux-v1 — one-tap mute + mute list manager (shipped on feat/mute-ux-v1)
+
+Authoritative design: `~/Briefcase/gnostr-strategies/mute-ux-design.md` (private).
+Implementation contract as shipped:
+
+- **Own-tier filter contract (§4.3):** `MainWindow.shield_feed_filter()` now
+  ALWAYS evaluates the own mute list (kind 10000 p-tags via
+  `db.get_mute_state()`), even when `community-shield` and the friend-mute
+  bridge are OFF. The overlay tiers (subscribed mute-set lists) remain
+  flag-gated and are read only when a flag is on. Consequence for tests:
+  with both flags off the filter returns `None` only for an EMPTY own list
+  (tests/test_community_shield.py::test_window_flag_off_produces_no_feed_filter
+  was updated to pin this — assertion change, not behavior change; Q1).
+- **mute_meta kv (LOCAL-ONLY, never published):** `database.py` stores a
+  JSON map `pubkey -> {added_at, source}` under kv key `mute_meta`,
+  prune-on-write (entries for pubkeys no longer in the mute list are
+  dropped on every `set_mute_state`). The published kind 10000 event is
+  byte-identical to the pre-feature shape (p-tags only).
+- **Manager:** `ui/muted_list_view.py` (MutedListView), entry points
+  `MainWindow.show_muted()` and the "Muting" row on the Preferences
+  Network page (live count + Manage). Per-row Unmute; Unmute-all behind an
+  Adw.AlertDialog; refresh on the client `mute-list-updated` signal.
+- **Q2 (shipped):** DM inbox HIDES conversations whose peer is muted
+  (full filter, not badge-only) and `dm_gateway.total_unread()` excludes
+  muted peers from the unread badge; both views reload on
+  `mute-list-updated`.
+- **Q3 (shipped):** mute/unmute actions suppress the generic
+  "Mute list ✓" publish toast — exactly one toast per action (the Undo
+  toast); pinned by tests/test_mute_ux.py::test_q3_mute_list_publish_toast_suppressed.

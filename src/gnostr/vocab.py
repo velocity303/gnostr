@@ -615,6 +615,122 @@ GLOSSARY = {
         "desktop": "This pack follows {n} accounts — a big feed change",
         "surface": "description",
     },
+    # --- mute-ux-v1 (spec mute-ux-v1 §6) ---------------------------------
+    # One-tap mute + mute list manager. Friendly strings avoid the banned
+    # nouns (relay/npub/zap) outside parentheses; 'mute' itself is allowed
+    # (the spec's core verb — the spec's own example copy uses it).
+    "mute_btn_label": {
+        "technical": "Mute",
+        "desktop": "Mute",
+        "surface": "button",
+    },
+    "unmute_btn_label": {
+        "technical": "Unmute",
+        "desktop": "Unmute",
+        "surface": "button",
+    },
+    "muted_toast": {
+        "technical": "Muted {name}",
+        "desktop": "Muted {name}",
+        "surface": "toast",
+    },
+    "unmuted_toast": {
+        "technical": "Unmuted {name}",
+        "desktop": "Unmuted {name}",
+        "surface": "toast",
+    },
+    "mute_undo_label": {
+        "technical": "Undo",
+        "desktop": "Undo",
+        "surface": "button",
+    },
+    "cancel_btn_label": {
+        "technical": "Cancel",
+        "desktop": "Cancel",
+        "surface": "button",
+    },
+    "muting_group_title": {
+        "technical": "Muting",
+        "desktop": "Muting",
+        "surface": "label",
+    },
+    "muting_group_description": {
+        "technical": "People you mute are hidden from your feeds and message "
+        "list. Their posts never appear, even if a friend shares them.",
+        "desktop": "People you mute are hidden from your feeds and message "
+        "list. Their posts never appear, even if a friend shares them.",
+        "surface": "label",
+    },
+    "muting_count_subtitle": {
+        "technical": "{n} users muted",
+        "desktop": "{n} users muted",
+        "surface": "subtitle",
+    },
+    "muted_users_row_title": {
+        "technical": "Muted users",
+        "desktop": "Muted users",
+        "surface": "label",
+    },
+    "muted_manage_button": {
+        "technical": "Manage",
+        "desktop": "Manage",
+        "surface": "button",
+    },
+    "muted_empty_label": {
+        "technical": "No one is muted yet. Open someone's profile and tap Mute.",
+        "desktop": "No one is muted yet. Open someone's profile and tap Mute.",
+        "surface": "label",
+    },
+    "unmute_all_label": {
+        "technical": "Unmute all",
+        "desktop": "Unmute all",
+        "surface": "button",
+    },
+    "unmute_all_confirm_body": {
+        "technical": "This removes all {n} muted users and publishes one "
+        "updated mute list.",
+        "desktop": "This removes all {n} muted users. You can mute them "
+        "again one tap at a time.",
+        "surface": "label",
+    },
+    "unmute_all_done_toast": {
+        "technical": "All users unmuted",
+        "desktop": "All users unmuted",
+        "surface": "toast",
+    },
+    "mute_truncated_warning": {
+        "technical": "List exceeds relay write caps — least-actionable "
+        "entries dropped on publish",
+        "desktop": "List exceeds sync server write caps — some entries were "
+        "not sent",
+        "mobile": "List is too long for the servers — some entries were not sent.",
+        "surface": "label",
+    },
+    "mute_meta_muted_date": {
+        "technical": "Muted {date}",
+        "desktop": "Muted {date}",
+        "surface": "subtitle",
+    },
+    "mute_meta_unknown_date": {
+        "technical": "date unknown",
+        "desktop": "date unknown",
+        "surface": "subtitle",
+    },
+    "mute_meta_source_profile": {
+        "technical": "from their profile",
+        "desktop": "from their profile",
+        "surface": "subtitle",
+    },
+    "mute_meta_source_manager": {
+        "technical": "from the muted list",
+        "desktop": "from the muted list",
+        "surface": "subtitle",
+    },
+    "mute_meta_source_import": {
+        "technical": "imported",
+        "desktop": "imported",
+        "surface": "subtitle",
+    },
 }
 
 
