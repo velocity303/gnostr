@@ -3001,8 +3001,16 @@ class NostrClient(GObject.Object):
                 self.metrics[target] = {"likes": 0, "reposts": 0, "replies": 0}
             updated = False
             if kind == 7:
-                self.metrics[target]["likes"] += 1
-                updated = True
+                # NIP-25 unlike (content "-") is a retraction, not a like:
+                # counting it inflated like totals — gnostr's own unlikes
+                # came back as likes on thread reopen (engagement audit
+                # t_f330cafe item 1). Skip it; "+" and emoji still count.
+                # Skip rather than decrement: a "-" can arrive with no "+"
+                # in this session's metrics (like predates app start), and
+                # a decrement would drive the counter negative.
+                if (ev.get("content") or "") != "-":
+                    self.metrics[target]["likes"] += 1
+                    updated = True
             elif kind == 6:
                 self.metrics[target]["reposts"] += 1
                 updated = True
