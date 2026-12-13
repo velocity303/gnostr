@@ -528,3 +528,65 @@ def test_rate_limit_stays_under_relay_cap():
     assert REQ_RATE_LIMIT + REQ_BURST < 200  # worst-case 10 s window
     assert IDLE_RELAY_TIMEOUT > 0
     assert RECONNECT_BACKOFF_MAX > RECONNECT_BACKOFF_START
+
+
+# ---------------------------------------------------------------------------
+# connect_all: first-connect attempt order = relay preference order
+# ---------------------------------------------------------------------------
+
+
+class _InlineThread:
+    """threading.Thread stand-in: runs target() synchronously on start()."""
+
+    def __init__(self, target=None, daemon=None):
+        self._target = target
+
+    def start(self):
+        if self._target is not None:
+            self._target()
+
+
+_CONNECT_NS = {
+    "threading": types.SimpleNamespace(Thread=_InlineThread),
+    "time": types.SimpleNamespace(sleep=lambda s: None),
+}
+
+
+def _run_connect_all(client):
+    _extract_client_method("connect_all", dict(_CONNECT_NS)).__get__(client)()
+
+
+def test_connect_all_uses_preference_order():
+    """relay_entries list order IS the user preference (spec
+    relays-and-settings-v1 §A). The derived relay_urls is a set, so
+    iterating it made first-connect order arbitrary per run
+    (PYTHONHASHSEED). connect_all must connect enabled entries in entry
+    order and skip parked ones."""
+    connected = []
+    client = types.SimpleNamespace(
+        relay_entries=[
+            {"url": "wss://zeta.test", "roles": ["read", "write"], "enabled": True},
+            {"url": "wss://mike.test", "roles": ["read", "write"], "enabled": True},
+            {"url": "wss://parked.test", "roles": ["read", "write"], "enabled": False},
+            {"url": "wss://alpha.test", "roles": ["read", "write"], "enabled": True},
+        ],
+        # The derived set must never be the order source: deliberately
+        # present so a regression to set-iteration can hide as a pass.
+        relay_urls={"wss://alpha.test", "wss://mike.test", "wss://zeta.test"},
+        add_relay_connection=connected.append,
+    )
+    _run_connect_all(client)
+    assert connected == ["wss://zeta.test", "wss://mike.test", "wss://alpha.test"]
+
+
+def test_connect_all_falls_back_to_relay_urls_without_entries():
+    """Legacy / pre-migration fake: relay_entries is None → connect_all
+    still connects everything in the plain relay_urls set."""
+    connected = []
+    client = types.SimpleNamespace(
+        relay_entries=None,
+        relay_urls={"wss://one.test", "wss://two.test"},
+        add_relay_connection=connected.append,
+    )
+    _run_connect_all(client)
+    assert set(connected) == {"wss://one.test", "wss://two.test"}

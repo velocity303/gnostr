@@ -57,7 +57,9 @@ New per-relay entry persisted in the same config file under a new key
   - feed/REQ subscriptions → relays with `read`.
   - DMs → `dm`-role relays first; if none, keep current NIP-17 peer-relay
     targeting; if that yields nothing, fall back to `write` relays.
-  - Priority order = list order (used for fallback ordering and display).
+  - Priority order = list order (used for fallback ordering, display, and
+    `connect_all`'s connection attempt order — enabled entries connect in
+    list order, parked entries never).
 - kind-10002 publish gains NIP-65 markers: `["r", url, "read"]` /
   `["r", url, "write"]` per entry roles (plain `["r", url]` when both).
 - Import-from-profile merges into entries (new relays appended with default
