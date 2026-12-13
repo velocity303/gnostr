@@ -1288,6 +1288,62 @@ def _select_video_tier():
     return auto
 
 
+def _caps_framerateless(caps):
+    """True when negotiated caps carry framerate 0/1 (or no framerate field).
+
+    GIF/animated-image decoders (gifdec) negotiate framerate=(fraction)0/1 —
+    "unknown". Such streams can also carry zero-duration frames (GIF frames
+    with delay 0), which is what trips videorate (see _install_fps_cap_guard).
+    """
+    if caps is None or caps.is_any() or caps.is_empty():
+        return False
+    for i in range(caps.get_size()):
+        st = caps.get_structure(i)
+        if st is None or not st.has_field("framerate"):
+            return True
+        ok, num, _den = st.get_fraction("framerate")
+        if not ok or num == 0:
+            return True
+    return False
+
+
+def _install_fps_cap_guard(sink_bin, vr, ghost, next_el):
+    """Remove the fps-cap videorate when the source turns out framerate-less.
+
+    videorate in drop-only mode cannot compute an output duration for a
+    zero-duration buffer when the framerate is 0/1 (unknown): it hits an
+    internal g_assert (gst_video_rate_push_buffer:
+    GST_BUFFER_DURATION (outbuf) != 0) and g_abort()s the whole process —
+    not a catchable GStreamer error. GIF frames with delay 0 produce exactly
+    that (caps framerate 0/1, buffer duration 0). Upstream fixed only the
+    *invalid*-duration variant (gstreamer#2886, commit 6b5dab38d6db,
+    backported via MR !9829); the zero-duration variant still aborts on
+    current GStreamer (verified on 1.26.11), so this app-side bypass stays
+    regardless of runtime version. Caps negotiate during PAUSED — before any
+    buffer flows — so rewiring at notify::caps time precedes the assert path:
+    the ghost is retargeted straight to the next element and videorate is
+    dropped from the bin (set_target replays the stored CAPS event to the
+    new target, so no manual event push is needed).
+    """
+
+    def _on_caps(pad, pspec):
+        caps = pad.get_current_caps()
+        if not _caps_framerateless(caps):
+            return
+        if vr.get_parent() is None:
+            return  # already bypassed
+        try:
+            next_sink = next_el.get_static_pad("sink")
+            vr.get_static_pad("src").unlink(next_sink)
+            ghost.set_target(next_sink)
+            sink_bin.remove(vr)
+            _vlog("🎬 [Video] framerate-less source: fps_cap videorate bypassed")
+        except Exception as exc:
+            _vlog(f"🎬 [Video] fps_cap guard rewire failed: {exc}")
+
+    vr.get_static_pad("sink").connect("notify::caps", _on_caps)
+
+
 def _build_nv12_sink_bin(sink_el, dmabuf=False):
     """Direct sink bin: capsfilter -> gtk4paintablesink. Exactly the card
     chain — no videorate, no videoconvert, no videoscale (GTK scales
@@ -1834,7 +1890,13 @@ class VideoPlayer:
                     # videorate FIRST: drop surplus frames before the CPU
                     # videoconvert (the measured bottleneck). drop-only so
                     # sub-cap sources are never frame-duplicated.
-                    if _MAX_VIDEO_FPS:
+                    # VID-VIDEORATE-ABORT: URL-classed GIFs skip the cap at
+                    # build time — GIF frame timing is delay-driven (the
+                    # decoder negotiates framerate 0/1) and a 30fps cap is
+                    # meaningless there; belt-and-braces on the caps-time
+                    # guard installed below.
+                    vr = None
+                    if _MAX_VIDEO_FPS and not url.lower().endswith(".gif"):
                         vr = Gst.ElementFactory.make("videorate", "fps_cap")
                         vr.set_property("max-rate", _MAX_VIDEO_FPS)
                         vr.set_property("drop-only", True)
@@ -1846,6 +1908,10 @@ class VideoPlayer:
                         a.link(b)
                     ghost = Gst.GhostPad.new("sink", chain[0].get_static_pad("sink"))
                     sink_bin.add_pad(ghost)
+                    if vr is not None:
+                        # Non-GIF sources can still negotiate framerate 0/1
+                        # (VID-VIDEORATE-ABORT): drop videorate at caps time.
+                        _install_fps_cap_guard(sink_bin, vr, ghost, conv)
                     video_sink = sink_bin
                     _vlog(
                         f"🎬 [Video] video-sink capped "

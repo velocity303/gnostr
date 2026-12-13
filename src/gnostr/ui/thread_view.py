@@ -41,16 +41,14 @@ class ThreadView(Adw.Bin):
         self.set_child(self.scroll)
         self.layout.set_vexpand(True)
 
-        # Header with back button and title
+        # Header with title
         header = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         header.set_halign(Gtk.Align.START)
 
-        # Back button row
+        # Action row. NAV-BACKBUTTON: no manual back button — the page is
+        # pushed via MainWindow._push_page, so the NavigationView injects the
+        # automatic back into the toolbar header (DM-2 two-backs discipline).
         back_row = Gtk.Box(spacing=12, halign=Gtk.Align.START)
-        btn_back = Gtk.Button(icon_name="go-previous-symbolic", css_classes=["flat"])
-        btn_back.set_tooltip_text("Back")
-        btn_back.connect("clicked", lambda b: self.main_window.content_nav.pop())
-        back_row.append(btn_back)
 
         btn_refresh = Gtk.Button(
             icon_name="view-refresh-symbolic", css_classes=["flat"]

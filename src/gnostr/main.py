@@ -15,6 +15,7 @@ from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
 from .key_manager import KeyManager, load_key_async
 from .renderer import ContentRenderer, ImageLoader
+from .ui import nav as nav_util
 from .ui.feed_view import FeedView
 from .ui.post_widget import PostWidget, TrustStubWidget
 from .ui.sidebar import Sidebar
@@ -389,10 +390,13 @@ class MainWindow(Adw.ApplicationWindow):
         win.present()
 
     def on_menu_selected(self, r_id):
-        if r_id == "global":
-            self.switch_feed("global")
-        elif r_id == "following":
-            self.switch_feed("following")
+        if r_id in ("global", "following"):
+            # NAV-BACKBUTTON: selecting a feed must land the user ON the feed.
+            # A pushed page (article, thread, ...) used to survive the switch
+            # and stay on top — on desktop with no way back, that read as a
+            # dead click. Pop the nav stack back to the feed root first.
+            self._pop_to_feed_root()
+            self.switch_feed(r_id)
         elif r_id == "profile":
             if self.pub_key:
                 self.show_profile(self.pub_key)
@@ -413,6 +417,25 @@ class MainWindow(Adw.ApplicationWindow):
         elif r_id == "goals":
             self.show_goals()
         self.split_view.set_show_content(True)
+
+    def _push_page(self, title, view):
+        """Push a page on content_nav with the guaranteed back affordance.
+
+        EVERY pushed page goes through here (NAV-BACKBUTTON): toolbar-less
+        views are wrapped in an AdwToolbarView so the NavigationView injects
+        its automatic back button + the page title — on desktop that header
+        is the ONLY back affordance (phones also have the edge-swipe). The
+        automatic back is the only back: pushed views must never construct a
+        manual go-previous button (DM-2 two-backs discipline). Contract lives
+        in ui/nav.make_nav_page.
+        """
+        page = nav_util.make_nav_page(title, view)
+        self.content_nav.push(page)
+        return page
+
+    def _pop_to_feed_root(self):
+        """Pop content_nav back to the root feed page (see ui/nav.pop_to_root)."""
+        nav_util.pop_to_root(self.content_nav, self.feed_view)
 
     @staticmethod
     def _groups_enabled():
@@ -446,8 +469,7 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.articles_page import ArticlesPage
 
         view = ArticlesPage(self)
-        page = Adw.NavigationPage(title="Articles", child=view)
-        self.content_nav.push(page)
+        self._push_page("Articles", view)
 
     def show_article_reader(self, card):
         """Push the long-form reader for one ArticleCard (kind 30023)."""
@@ -458,8 +480,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         view = ArticleReaderPage(self, card)
         title = getattr(card, "title", None) or "Article"
-        page = Adw.NavigationPage(title=title, child=view)
-        self.content_nav.push(page)
+        self._push_page(title, view)
 
     def show_drafts(self):
         """Open the read-only drafts list (NIP-37 31234; no composer in P1)."""
@@ -469,8 +490,7 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.articles_page import DraftsPage
 
         view = DraftsPage(self)
-        page = Adw.NavigationPage(title="Drafts", child=view)
-        self.content_nav.push(page)
+        self._push_page("Drafts", view)
 
     def show_goals(self):
         """Open the opt-in Goals section (NIPW1123-P3, NIP-75 kind 9041).
@@ -486,8 +506,7 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.goals_page import GoalsPage
 
         view = GoalsPage(self)
-        page = Adw.NavigationPage(title="Goals", child=view)
-        self.content_nav.push(page)
+        self._push_page("Goals", view)
 
     def show_groups(self):
         """Open the Communities page (NIP-29 group registry)."""
@@ -497,8 +516,7 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.groups_page import GroupsPage
 
         view = GroupsPage(self)
-        page = Adw.NavigationPage(title="Communities", child=view)
-        self.content_nav.push(page)
+        self._push_page("Communities", view)
 
     def show_group_detail(self, relay, group_id, name=None, invite=None):
         """Open one community (preview-gated join flow lives in the page)."""
@@ -508,8 +526,7 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.groups_page import GroupDetailPage
 
         view = GroupDetailPage(self, relay, group_id, name=name, invite=invite)
-        page = Adw.NavigationPage(title=name or group_id, child=view)
-        self.content_nav.push(page)
+        self._push_page(name or group_id, view)
 
     def sync_follows(self):
         """Push the DB following list to relays (kind-3) — the behavior the
@@ -529,8 +546,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         is_own = owner_pubkey == self.pub_key
         view = FollowersListView(self, owner_pubkey, is_own=is_own)
-        page = Adw.NavigationPage(title="Follows", child=view)
-        self.content_nav.push(page)
+        self._push_page("Follows", view)
 
     def show_muted(self):
         """Muted users manager (mute-ux-v1 §2.3): pushed page on content_nav
@@ -541,10 +557,7 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.muted_list_view import MutedListView
 
         view = MutedListView(self)
-        page = Adw.NavigationPage(
-            title=vocab.text("muted_users_row_title"), child=view
-        )
-        self.content_nav.push(page)
+        self._push_page(vocab.text("muted_users_row_title"), view)
 
     def _register_dm_thread(self, view):
         """mute-ux-v1 §5: MainWindow tracks live DM thread views so muting a
@@ -594,8 +607,7 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.find_people import FindPeopleView
 
         view = FindPeopleView(self)
-        page = Adw.NavigationPage(title=vocab.text("fyp_title"), child=view)
-        self.content_nav.push(page)
+        self._push_page(vocab.text("fyp_title"), view)
         # Close the collapsed sidebar so the page is actually visible when
         # this is invoked outside on_menu_selected (which closes it for menu
         # taps). Harmless no-op when content is already shown.
@@ -609,8 +621,7 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.dm_inbox_view import DMInboxView
 
         view = DMInboxView(self)
-        page = Adw.NavigationPage(title="Messages", child=view)
-        self.content_nav.push(page)
+        self._push_page("Messages", view)
 
     def show_dm_recipient(self):
         """Open the New Message recipient picker (spec Phase A2). Mirrors
@@ -623,8 +634,7 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.dm_recipient_view import DmRecipientView
 
         view = DmRecipientView(self)
-        page = Adw.NavigationPage(title="New Message", child=view)
-        self.content_nav.push(page)
+        self._push_page("New Message", view)
 
     def show_dm_thread(self, peer_pubkey):
         """Open the DM conversation with one peer (from an inbox row)."""
@@ -634,8 +644,7 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.dm_thread_view import DMThreadView
 
         view = DMThreadView(self, peer_pubkey)
-        page = Adw.NavigationPage(title="DM", child=view)
-        self.content_nav.push(page)
+        self._push_page("DM", view)
 
     def update_dm_badge(self):
         """Refresh the sidebar unread-DM badge from the gateway.
@@ -986,8 +995,7 @@ class MainWindow(Adw.ApplicationWindow):
         except ImportError:
             from .ui.profile_view import ProfileView
         view = ProfileView(self, pubkey)
-        page = Adw.NavigationPage(title=f"Profile {pubkey[:8]}", child=view)
-        self.content_nav.push(page)
+        self._push_page(f"Profile {pubkey[:8]}", view)
 
     def refresh_profile(self, pubkey):
         # Manual profile refresh: re-fetch metadata, then re-push a fresh
@@ -1011,8 +1019,7 @@ class MainWindow(Adw.ApplicationWindow):
             content = cached["content"]
             tags = cached.get("tags", [])
         view = ThreadView(self, event_id, pubkey, content, tags)
-        page = Adw.NavigationPage(title="Thread", child=view)
-        self.content_nav.push(page)
+        self._push_page("Thread", view)
         # Fetch thread data including reactions
         self.client.fetch_thread(event_id)
 
@@ -1974,8 +1981,7 @@ class GnostrApp(Adw.Application):
             # by the glyph itself, a symbolic icon needs explicit color).
             ".success { color: @success_color; }"
             ".warning { color: @warning_color; }"
-            ".error { color: @error_color; }"
-            # VID-DECODE-UX: the label shown over a video area when decodebin3
+            ".error { color: @error_color; }"            # VID-DECODE-UX: the label shown over a video area when decodebin3
             # found no video pad (codec gap or dead/404 media). Brand ink
             # (@text_color), dimmed so it reads as a note, not an error shout.
             ".video-unsupported { color: alpha(@text_color, 0.75);"
@@ -1991,8 +1997,7 @@ class GnostrApp(Adw.Application):
             " color: @accent_fg_color; }"
         )
         Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        )
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION        )
         win = self.props.active_window
         if not win:
             win = MainWindow(application=self)

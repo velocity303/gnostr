@@ -206,7 +206,10 @@ def test_main_routes_articles_reader_and_drafts():
     assert "self.show_articles()" in src
     for fn in ("show_articles", "show_article_reader", "show_drafts"):
         assert f"def {fn}(self" in src
-        # Each pushes a real Adw.NavigationPage onto content_nav.
+        # Each pushes a page onto content_nav via MainWindow._push_page
+        # (NAV-BACKBUTTON: the helper builds the Adw.NavigationPage and
+        # guarantees the AdwToolbarView the NavigationView needs to inject
+        # the automatic back button on desktop).
     tree = ast.parse(src)
     cls = next(n for n in tree.body
                if isinstance(n, ast.ClassDef) and n.name.endswith("Window"))
@@ -214,8 +217,8 @@ def test_main_routes_articles_reader_and_drafts():
               for n in cls.body if isinstance(n, ast.FunctionDef)}
     for fn in ("show_articles", "show_article_reader", "show_drafts"):
         body = bodies[fn]
-        assert "Adw.NavigationPage" in body
-        assert "content_nav.push" in body
+        assert body is not None
+        assert "_push_page(" in body
         assert "ArticlesPage" in body or "ArticleReaderPage" in body or \
             "DraftsPage" in body
 
