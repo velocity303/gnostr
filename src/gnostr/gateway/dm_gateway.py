@@ -356,13 +356,26 @@ class SQLiteDMGateway(AbstractDMGateway):
             except Exception as e:
                 print(f"⚠️ DM Gateway Update Content Error: {e}")
 
-    def total_unread(self) -> int:
-        """SUM(unread_count) across conversations — the sidebar badge query."""
+    def total_unread(self, exclude_peers=()) -> int:
+        """SUM(unread_count) across conversations — the sidebar badge query.
+        mute-ux-v1 §4.1: muted peers' conversations are excluded (the badge
+        must not count messages from people the inbox hides)."""
         if not self.conn:
             return 0
         with self.lock:
             cursor = self.conn.cursor()
-            cursor.execute("SELECT COALESCE(SUM(unread_count), 0) FROM dm_conversations")
+            excl = sorted({str(p) for p in (exclude_peers or ()) if p})
+            if excl:
+                marks = ",".join("?" * len(excl))
+                cursor.execute(
+                    "SELECT COALESCE(SUM(unread_count), 0) "
+                    "FROM dm_conversations WHERE peer_pk NOT IN (" + marks + ")",
+                    excl,
+                )
+            else:
+                cursor.execute(
+                    "SELECT COALESCE(SUM(unread_count), 0) FROM dm_conversations"
+                )
             return int(cursor.fetchone()[0])
 
     def clear_all(self) -> None:

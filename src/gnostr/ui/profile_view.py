@@ -216,14 +216,36 @@ class ProfileView(Adw.Bin):
             self._following = pubkey in self.main_window.db.get_following_list(
                 my_pubkey
             )
-            btn_row = Gtk.Box(spacing=8, homogeneous=True)
-            btn_row.set_halign(Gtk.Align.CENTER)
+            # Follow + Mute + Zap in one FlowBox (mute-ux-v1 §2.1): wraps on
+            # narrow phone widths instead of clipping (a homogeneous Gtk.Box
+            # overflowed once a third pill joined).
+            btn_row = Gtk.FlowBox(
+                selection_mode=Gtk.SelectionMode.NONE,
+                homogeneous=True,
+                halign=Gtk.Align.CENTER,
+                column_spacing=8,
+                max_children_per_line=3,
+            )
             self.btn_follow = Gtk.Button(
                 label="Unfollow" if self._following else "Follow",
                 css_classes=["pill", "suggested-action"],
             )
             self.btn_follow.connect("clicked", lambda b: self.toggle_follow())
             btn_row.append(self.btn_follow)
+            # Mute/Unmute pill (mute-ux-v1 §2.1): one tap, no confirm, Undo
+            # toast. Neutral pill — destructive red is reserved for 'Unmute
+            # all' in the manager (§3). This branch is foreign-only, so no
+            # self-mute guard is needed here (§5).
+            self._muted = pubkey in self.main_window.db.get_mute_state()["p"]
+            self.btn_mute = Gtk.Button(
+                label=vocab.text(
+                    "unmute_btn_label" if self._muted else "mute_btn_label"
+                ),
+                css_classes=["pill"],
+            )
+            vocab.attach(self.btn_mute, "mute_btn_label")
+            self.btn_mute.connect("clicked", lambda b: self.toggle_mute())
+            btn_row.append(self.btn_mute)
             # Zap (spec §2.1 profile zap): hidden unless the kind-0 carries an
             # LNURL candidate; §1.2 gate runs at click.
             self.btn_zap = None
@@ -400,6 +422,51 @@ class ProfileView(Adw.Bin):
         self.main_window.add_toast(
             Adw.Toast(title="Following" if self._following else "Unfollowed")
         )
+
+    def toggle_mute(self):
+        """One-tap mute (mute-ux-v1 §2.1): optimistic write + publish via
+        client.mute_user/unmute_user, label swap, Undo toast. NO confirm
+        dialog — mute must not be harder than Follow (the spec's explicit
+        anti-goal). The generic 'Mute list ✓' publish toast is suppressed
+        for this label (main.on_publish_result, Q3) so one mute = one toast."""
+        mw = self.main_window
+        snapshot = mw.db.get_mute_state()  # exact prior dict of sets (Undo)
+        was_muted = self.pubkey in snapshot["p"]
+        prof = mw.db.get_profile(self.pubkey) or {}
+        name = (
+            prof.get("display_name")
+            or prof.get("name")
+            or (hex_to_npub(self.pubkey) or self.pubkey[:8])
+        )
+        if was_muted:
+            if not mw.client.unmute_user(self.pubkey):
+                return
+            self._muted = False
+            self.btn_mute.set_label(vocab.text("mute_btn_label"))
+            mw.add_toast(Adw.Toast(title=vocab.text("unmuted_toast", name=name)))
+            return
+        if not mw.client.mute_user(self.pubkey):
+            return
+        self._muted = True
+        self.btn_mute.set_label(vocab.text("unmute_btn_label"))
+        toast = Adw.Toast(title=vocab.text("muted_toast", name=name))
+        toast.set_button_label(vocab.text("mute_undo_label"))
+        toast.set_timeout(5)
+        toast.set_priority(Adw.ToastPriority.HIGH)
+
+        def _undo(_toast):
+            # Restore the exact pre-mute snapshot and republish (§2.1);
+            # set_mute_state prunes the meta entry the mute just stamped.
+            mw.db.set_mute_state(snapshot)
+            mw.client.publish_mute_list()
+            self._muted = False
+            self.btn_mute.set_label(vocab.text("mute_btn_label"))
+
+        toast.connect("button-clicked", _undo)
+        mw.add_toast(toast)
+        # §5 edge case: a DM thread with this peer open under the profile
+        # contradicts the hide — pop back to the inbox.
+        mw.pop_past_dm_thread(self.pubkey)
 
     def open_edit_dialog(self):
         """Open the Edit Profile dialog for the user's own profile."""

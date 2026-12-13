@@ -123,6 +123,9 @@ class DMInboxView(Gtk.Box):
         # Live refresh: the client emits dm-conversations-updated after the
         # gateway persists a rumor (inbound or our own outbound self-copy).
         main_window.client.connect("dm-conversations-updated", self._on_dm_updated)
+        # mute-ux-v1 §4.1: muting/unmuting a peer re-filters this list too
+        # (same skip-if-unrealized guard as _on_dm_updated).
+        main_window.client.connect("mute-list-updated", self._on_mute_updated)
         # An inbound row is stored as ciphertext and rewritten to plaintext by
         # the decrypt worker; without this the preview keeps showing the raw
         # base64 blob until the next conversation update.
@@ -183,6 +186,13 @@ class DMInboxView(Gtk.Box):
             # rather than pretending an empty inbox is a real result.
             return
         convs = gw.get_conversations(50)
+        # mute-ux-v1 §4.1 (Q2: full inbox filter shipped, not badge-only):
+        # conversations with muted peers are hidden — client convention,
+        # NIP-51 is silent. Messages are never deleted; the thread stays
+        # reachable via the peer's profile.
+        muted = self.main_window.db.get_mute_state().get("p") or set()
+        if muted:
+            convs = [c for c in convs if c["peer_pk"] not in muted]
         self._gateway_result_seen = True
         self._remove_skeleton()
         for r in self.list_rows:
@@ -281,6 +291,13 @@ class DMInboxView(Gtk.Box):
         # One signal per updated conversation; a DM flood (spam bursts hit
         # many peers) would reload the whole row list per signal — same
         # O(N^2) churn the FYP pack list had (FLX1 report). Coalesce.
+        self._schedule_reload()
+
+    def _on_mute_updated(self, client=None, peer_pk=None):
+        # mute-ux-v1 §4.1: the mute list changed — re-apply the muted-peer
+        # hide (and refresh the badge, which excludes muted conversations).
+        if self.get_parent() is None:
+            return
         self._schedule_reload()
 
     def _schedule_reload(self):

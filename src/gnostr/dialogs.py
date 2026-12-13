@@ -72,6 +72,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self._build_trust_group(self.network_page)
         self._build_shield_group(self.network_page)
         self._build_friend_bridge_group(self.network_page)
+        self._build_muting_group(self.network_page)
         self._build_advanced_group(self.network_page)
         self.refresh()
         self.client.connect("relay-list-updated", self.refresh)
@@ -1220,6 +1221,49 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         overlay = getattr(parent, "toast_overlay", None) if parent else None
         if overlay is not None:
             overlay.add_toast(toast)
+
+    def _build_muting_group(self, page):
+        """Muting (mute-ux-v1 §2.3): live count of the own mute list + entry
+        point to the manager page. Informational row (no switch — the mute
+        action itself lives on the profile pill / manager rows). The count
+        refreshes live because the dialog already tracks client signals;
+        mute-list-updated is wired here."""
+        g = Adw.PreferencesGroup(
+            title=vocab.text("muting_group_title"),
+            description=vocab.text("muting_group_description"),
+        )
+        page.add(g)
+        self.muting_group = g
+
+        self.muting_row = Adw.ActionRow(title=vocab.text("muted_users_row_title"))
+        self.muting_row.set_subtitle(self._muted_count_text())
+        btn = Gtk.Button(label=vocab.text("muted_manage_button"))
+        btn.add_css_class("flat")
+        btn.set_valign(Gtk.Align.CENTER)
+        btn.set_size_request(44, 44)  # Phosh tap target
+        vocab.attach(btn, "muted_manage_button")
+        btn.connect("clicked", self._open_muted_manager)
+        self.muting_row.add_suffix(btn)
+        g.add(self.muting_row)
+
+        self.client.connect("mute-list-updated", lambda *_: self._refresh_muting_count())
+
+    def _muted_count_text(self):
+        n = len(self.client.db.get_mute_state().get("p") or ())
+        return vocab.text("muting_count_subtitle", n=n)
+
+    def _refresh_muting_count(self):
+        row = getattr(self, "muting_row", None)
+        if row is not None:
+            row.set_subtitle(self._muted_count_text())
+
+    def _open_muted_manager(self, _btn):
+        # The manager is a page on the MAIN window's content_nav; close this
+        # modal window first so the pushed page is actually visible.
+        parent = self.parent_window
+        self.close()
+        if hasattr(parent, "show_muted"):
+            parent.show_muted()
 
     def _build_advanced_group(self, page):
         """NIPW-UA: the single vocabulary switch (settings-freeze posture:
