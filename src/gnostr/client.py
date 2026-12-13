@@ -3018,7 +3018,11 @@ class NostrClient(GObject.Object):
             elif kind == 6:
                 self.metrics[target]["reposts"] += 1
                 updated = True
-            elif kind == 1:
+            elif kind in (1, 1111):
+                # NIP-22 comments count as replies next to NIP-10 replies
+                # (audit item 4). No double-count: a 1111 and a kind-1 reply
+                # are distinct events, and relay re-delivery is already
+                # dropped by the seen_events dedup above.
                 self.metrics[target]["replies"] += 1
                 updated = True
             if updated:
@@ -3195,12 +3199,15 @@ class NostrClient(GObject.Object):
             self._dm_status_event(pubkey, nr)
             self._resolve_dm_relays(pubkey, nr or None)
 
-        elif kind == 1:
+        elif kind in (1, 1111):
             # Invariant (main.on_event_received hydrates the row via
             # get_event_by_id, thread_view via get_replies): the event must
             # be committed BEFORE the signal fires. _flush_and_emit commits
             # the buffer first, then emits — batching stays intact because
             # the flush drains every event queued so far, not just this one.
+            # 1111 rides the same path (audit item 4) so a live NIP-22
+            # comment renders in the open thread immediately; the feed stays
+            # clean because FeedSource.accepts only admits kind-1 rows.
             GLib.idle_add(
                 self._flush_and_emit,
                 "event-received",
@@ -4717,10 +4724,15 @@ class NostrClient(GObject.Object):
         f1 = {"ids": [root_id]}
         f2 = {"kinds": [1], "#e": [root_id], "limit": 50}
         f3 = {"kinds": [6, 7], "#e": [root_id], "limit": 100}
+        # Engagement audit item 4: NIP-22 comments (kind 1111) on a regular
+        # kind-1 post were only ever fetched by the longform-article pipeline,
+        # so they stayed invisible on threads. Same limit as f2 — a comment is
+        # a reply and renders alongside the kind-1 replies.
+        f4 = {"kinds": [1111], "#e": [root_id], "limit": 50}
         # NIP-01: f"thread_{root_id}" is 71 chars — relays REQ it but reject
         # its CLOSE ("bad close: invalid subscription id length"), leaking the
         # sub. The clamp keeps the thread_ prefix and hashes the id body.
-        self.subscribe(nip01_sub_id(f"thread_{root_id}"), [f1, f2, f3])
+        self.subscribe(nip01_sub_id(f"thread_{root_id}"), [f1, f2, f3, f4])
 
     def close(self):
         # gnostr-startup-2: a batch below the size threshold may still be in
