@@ -222,5 +222,12 @@ if xvfb_run.found() and gtk_python.found()
   test('test_mute_ux_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_mute_ux_gtk_real.py'],
     timeout: 120)
+  # Real-Gst videorate abort harness (VID-VIDEORATE-ABORT): child processes
+  # run the capped CPU chain against framerate-less sources — the unguarded
+  # control reproduces the g_abort (SIGABRT), the guarded one drains cleanly.
+  # Aborts happen in subprocesses only; the harness self-skips (77) without gi.
+  test('test_videorate_framerateless_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_videorate_framerateless_gtk_real.py'],
+    timeout: 120)
 endif
   test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)
