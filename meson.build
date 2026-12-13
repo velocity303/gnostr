@@ -222,5 +222,11 @@ if xvfb_run.found() and gtk_python.found()
   test('test_mute_ux_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_mute_ux_gtk_real.py'],
     timeout: 120)
+  # Real-GTK thread long-press copy harness (fix/thread-copy-longpress): the
+  # thread hero must carry the long-press gesture and copy the FULL post to
+  # the real clipboard (pre-fix the hero had no gesture at all).
+  test('test_thread_copy_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_thread_copy_gtk_real.py'],
+    timeout: 120)
 endif
   test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)

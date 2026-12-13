@@ -22,6 +22,7 @@ class PostWidget(Adw.Bin):
         root_id=None,
         root_pk=None,
         collapse_cap=0,
+        full_content=None,
     ):
         super().__init__(css_classes=["card"])
         self.main_window = main_window
@@ -31,8 +32,10 @@ class PostWidget(Adw.Bin):
         # cut of the post behind a 'Show more' row. The FULL content is kept
         # on the widget: copy and open-thread must never see the truncated
         # string (a truncated open-thread would persist the cut as the
-        # thread hero).
-        self._full_content = content
+        # thread hero). full_content lets a caller that pre-truncates the
+        # DISPLAY text (the thread hero, THREAD-TRUNC) still keep the full
+        # post on the widget so long-press copy matches the feed contract.
+        self._full_content = full_content if full_content is not None else content
         self._collapsed = False
         display_content = content
         cap = collapse_util.normalize_cap(collapse_cap) if collapse_cap else 0
@@ -247,6 +250,7 @@ class PostWidget(Adw.Bin):
                 b.set_sensitive(False)
 
         # Interaction
+        ctrl = None
         if not is_hero:
             ctrl = Gtk.GestureClick()
             # Slice 3 (issue #22): record the press origin so _on_card_clicked
@@ -265,18 +269,24 @@ class PostWidget(Adw.Bin):
             )
             self.add_controller(ctrl)
 
-            # Long-press copies the whole post; group it with the click gesture so
-            # a long-press doesn't also open the thread on release.
-            lp = Gtk.GestureLongPress()
-            # Lengthen the long-press timeout a bit: delay-factor multiplies the
-            # gtk-long-press-time setting (~500ms default -> ~750ms), so a casual
-            # tap doesn't trigger a copy.
-            lp.set_delay_factor(1.5)
-            lp.connect("pressed", lambda g, x, y: self._copy_post())
-            # Attach to the same widget BEFORE grouping — gtk_gesture_group()
-            # asserts both gestures share a widget (gtk_gesture.c:1587), and
-            # lp's widget is only set once it's added to a controller host.
-            self.add_controller(lp)
+        # Long-press copies the whole post — on feed cards AND the thread hero
+        # alike. This block used to live inside the `if not is_hero` guard, so
+        # the thread view's hero had NO long-press gesture at all and copying
+        # a post from a thread silently did nothing (fix/thread-copy-longpress).
+        lp = Gtk.GestureLongPress()
+        # Lengthen the long-press timeout a bit: delay-factor multiplies the
+        # gtk-long-press-time setting (~500ms default -> ~750ms), so a casual
+        # tap doesn't trigger a copy.
+        lp.set_delay_factor(1.5)
+        lp.connect("pressed", lambda g, x, y: self._copy_post())
+        # Attach to the same widget BEFORE grouping — gtk_gesture_group()
+        # asserts both gestures share a widget (gtk_gesture.c:1587), and
+        # lp's widget is only set once it's added to a controller host.
+        self.add_controller(lp)
+        if ctrl is not None:
+            # Group it with the click gesture so a long-press doesn't also
+            # open the thread on release (feed cards only — the hero has no
+            # open-thread click gesture to conflict with).
             ctrl.group(lp)
 
     def _note_press_for_gate(self, x, y):
