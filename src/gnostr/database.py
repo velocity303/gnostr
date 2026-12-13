@@ -422,6 +422,69 @@ class Database:
                 print(f"⚠️ DB user_zapped_event Error: {e}")
                 return False
 
+    def engagement_tallies_for_events(self, event_ids):
+        """{event_id: {"likes": n, "reposts": n, "replies": n}} computed from
+        stored events (DB-SEEDED-METRICS, audit t_f330cafe Q3).
+
+        Feed cards seed their counters from this so counts survive restarts
+        instead of living only in session memory while a thread sub is open.
+        Tallies mirror the live client.metrics semantics so the seeded base
+        and live increments agree:
+          * kind 7 -> like on the FIRST e-tag target (same root convention
+            as client.get_ref_id); latest reaction per author wins, so a
+            like followed by an unlike ('-') nets to zero (audit item 1);
+          * kind 6 -> repost;
+          * kind 1 -> reply.
+        Events with no stored engagement are absent from the map (same
+        "absent at zero" contract as zap_totals_for_events).
+        """
+        ids = [i for i in event_ids if i]
+        if not self.conn or not ids:
+            return {}
+        want = set(ids)
+        with self.lock:
+            try:
+                cur = self.conn.cursor()
+                clauses = " OR ".join("tags LIKE ?" for _ in want)
+                cur.execute(
+                    f"SELECT kind, pubkey, content, created_at, tags "
+                    f"FROM events WHERE kind IN (1, 6, 7) AND ({clauses})",
+                    [f"%{i}%" for i in want],
+                )
+                rows = cur.fetchall()
+            except Exception as e:
+                print(f"⚠️ DB engagement_tallies_for_events Error: {e}")
+                return {}
+        tallies = {i: {"likes": 0, "reposts": 0, "replies": 0} for i in want}
+        # kind 7 needs per-author resolution (like -> unlike nets to zero),
+        # keyed by (target, author) keeping the newest content.
+        latest_rx = {}
+        for kind, pubkey, content, created_at, tags_json in rows:
+            try:
+                tags = json.loads(tags_json or "[]")
+            except Exception:
+                continue
+            target = None
+            for t in tags:
+                if t and t[0] == "e" and len(t) > 1:
+                    target = t[1]
+                    break
+            if target not in want:
+                continue
+            if kind == 7:
+                key = (target, pubkey)
+                prev = latest_rx.get(key)
+                if prev is None or (created_at or 0) >= prev[0]:
+                    latest_rx[key] = (created_at or 0, content)
+            elif kind == 6:
+                tallies[target]["reposts"] += 1
+            else:
+                tallies[target]["replies"] += 1
+        for (target, _pk), (_ts, content) in latest_rx.items():
+            if content != "-":
+                tallies[target]["likes"] += 1
+        return {i: t for i, t in tallies.items() if any(t.values())}
+
     def zap_totals_for_profiles(self, pubkeys):
         """{recipient_pubkey: msat} over verified receipts."""
         if not self.conn or not pubkeys:

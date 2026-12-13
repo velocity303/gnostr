@@ -172,6 +172,24 @@ EVENT_BATCH_SIZE = 50  # events buffered before a synchronous flush
 EVENT_BATCH_FLUSH_MS = 200  # main-thread flush window for a lone straggler
 
 
+def merge_engagement_base(metrics, tallies):
+    """max-merge DB engagement tallies into the session metrics map in place
+    (DB-SEEDED-METRICS, audit t_f330cafe Q3).
+
+    The live metrics path keeps incrementing on top of the seeded base; max()
+    prevents double counting when the same events are replayed live (thread
+    open re-fetches what the DB already holds) after the seed.
+    """
+    for eid, t in tallies.items():
+        cur = metrics.get(eid)
+        if cur is None:
+            metrics[eid] = dict(t)
+        else:
+            for k in ("likes", "reposts", "replies"):
+                if t[k] > cur[k]:
+                    cur[k] = t[k]
+
+
 # --- NIPW1126-P1 subscribe guard (spec nipw1126-p1-final-v1 §subscribe_guard)
 # Module-level on purpose: the AST-extract harnesses (test_relay_usage_economy,
 # test_group_fix3, ...) bind NostrRelay methods onto plain fake selves, and
@@ -2076,6 +2094,50 @@ class NostrClient(GObject.Object):
         if self._backfill_pending.pop(sub_id, None) is not None:
             GLib.idle_add(self.emit, "backfill-done", sub_id)
 
+    ENGAGEMENT_BACKFILL_IDS = 64  # feed ids per engagement REQ
+    ENGAGEMENT_BACKFILL_LIMIT = 500  # events per engagement REQ
+
+    def seed_engagement_base(self, event_ids, tallies=None):
+        """Seed session metrics from stored events so feed-card counts are
+        durable across restarts (DB-SEEDED-METRICS, audit t_f330cafe Q3).
+
+        Called at PostWidget creation with the tallies it already read (one
+        DB pass per card). Live metrics-updated totals then ride on top of
+        the seeded base instead of clobbering it with session-only counts.
+        Returns the tallies map (also used to seed the widget labels).
+        """
+        if tallies is None:
+            try:
+                tallies = self.db.engagement_tallies_for_events(list(event_ids))
+            except Exception:
+                return {}
+        merge_engagement_base(self.metrics, tallies)
+        return tallies
+
+    def request_engagement_backfill(self, event_ids):
+        """Backfill stored engagement (kinds 6/7) for the current feed window
+        (DB-SEEDED-METRICS, audit t_f330cafe Q3).
+
+        The feed REQ is kinds:[1] only, so historical likes/reposts exist on
+        relays but were never fetched — the DB tally can only be as good as
+        what was stored. Arrivals land via the normal path (saved to DB +
+        metrics-updated), so live cards tick up and later widget seeds see
+        them. Shares the backfill courtesy rules (issue #26): throttled, at
+        most one in flight, EOSE settles it silently for the feed view.
+        """
+        ids = [i for i in event_ids if i][: self.ENGAGEMENT_BACKFILL_IDS]
+        if not ids:
+            return False
+        sub_id = f"eng_{int(time.time() * 1000)}"
+        return self.request_backfill(
+            sub_id,
+            {
+                "kinds": [6, 7],
+                "#e": ids,
+                "limit": self.ENGAGEMENT_BACKFILL_LIMIT,
+            },
+        )
+
     def subscribe(self, sub_id, filters, snapshot=False):
         # NIP-01: clamp at the client level (see request_once) so every
         # relay receives — and later CLOSEs — the identical legal id.
@@ -3194,14 +3256,21 @@ class NostrClient(GObject.Object):
                 self.metrics[target] = {"likes": 0, "reposts": 0, "replies": 0}
             updated = False
             if kind == 7:
-                # NIP-25 unlike (content "-") is a retraction, not a like:
-                # counting it inflated like totals — gnostr's own unlikes
-                # came back as likes on thread reopen (engagement audit
-                # t_f330cafe item 1). Skip it; "+" and emoji still count.
-                # Skip rather than decrement: a "-" can arrive with no "+"
-                # in this session's metrics (like predates app start), and
-                # a decrement would drive the counter negative.
-                if (ev.get("content") or "") != "-":
+                # NIP-25 '-' (audit t_f330cafe item 1) is a retraction.
+                # Rebase-port collision (#126 skip x #129 decrement): with
+                # the per-author DB-seeded base from
+                # engagement_tallies_for_events, decrementing is the
+                # consistent live semantics — a like followed by its own
+                # '-' now nets to zero, matching what the DB tally resolves
+                # for the same events (gnostr's own unlikes used to resurface
+                # as likes on thread reopen). A lone '-' (the like predates
+                # app start) floors at 0 — the #126 negative-count guard —
+                # and a no-op unlike emits no spurious metrics-updated.
+                if (ev.get("content") or "") == "-":
+                    if self.metrics[target]["likes"] > 0:
+                        self.metrics[target]["likes"] -= 1
+                        updated = True
+                else:
                     self.metrics[target]["likes"] += 1
                     updated = True
             elif kind == 6:

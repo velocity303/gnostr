@@ -162,14 +162,18 @@ def test_emoji_reaction_still_counts():
     assert _likes(c) == 1
 
 
-def test_like_then_unlike_keeps_prior_count():
-    """Documented skip semantics: the immutable '+' event already counted
-    stays counted when its '-' retraction arrives in the same session.
-    (Decrement would fix this case but breaks the negative-count case.)"""
+def test_like_then_unlike_nets_to_zero():
+    """Rebase-port semantics (t_a13738ef stacking of #126 x #129): once the
+    metrics base is DB-seeded (engagement_tallies_for_events resolves
+    latest-per-author), decrementing a retraction is the consistent live
+    semantics — a like followed by its own '-' now nets to zero instead of
+    the pre-seeding documented skip (the old behavior resurfaced gnostr's
+    own unlikes as likes on thread reopen). The negative-count guard
+    survives: the decrement applies only when the count is above zero."""
     c = FakeClient()
     c._handle_event(_reaction("+"))
     c._handle_event(_reaction("-"))
-    assert _likes(c) == 1
+    assert _likes(c) == 0
 
 
 def test_repost_counter_unaffected():

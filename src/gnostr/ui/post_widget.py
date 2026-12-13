@@ -215,6 +215,27 @@ class PostWidget(Adw.Bin):
         except Exception:
             pass
 
+        # DB-SEEDED-METRICS (audit t_f330cafe Q3): like/repost/reply tallies
+        # computed from stored kind-6/7/1 events — same lazy-seed pattern as
+        # the zap chip above. Without this a boot-loaded post with 50 stored
+        # likes shows 0 until its thread is opened, and counts vanish on
+        # restart (client.metrics is session memory). The client base is
+        # seeded with the same tallies so live metrics-updated totals ride
+        # on top instead of clobbering the durable base.
+        try:
+            _t = self.main_window.db.engagement_tallies_for_events([event_id]).get(
+                event_id
+            )
+            if _t:
+                self.lbl_likes.set_label(str(_t["likes"]))
+                self.lbl_reposts.set_label(str(_t["reposts"]))
+                self.lbl_replies.set_label(str(_t["replies"]))
+                _client = getattr(self.main_window, "client", None)
+                if _client is not None and hasattr(_client, "seed_engagement_base"):
+                    _client.seed_engagement_base([event_id], tallies={event_id: _t})
+        except Exception:
+            pass
+
         self.main_box.append(footer)
 
         # FEED-TRUNC: 'Show more' row for collapsed cards, below the footer so
