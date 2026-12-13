@@ -105,6 +105,24 @@ def safe_truncate(content, cap):
 # -- GSettings access (hard-fallback contract) ---------------------------------
 
 
+def has_schema_key(s, key):
+    """Schema membership probe with the key set cached on the handle.
+
+    VID-FLX1-FREEZE: several modules ran s.list_keys() on EVERY read; on
+    mobile that is a measurable main-loop cost when reads happen per
+    post-widget (collapse_chars) or per media item. The compiled schema is
+    static for the process lifetime, so probe once per handle. Same
+    convention as trust_settings._gnostr_keys."""
+    keys = getattr(s, "_gnostr_keys", None)
+    if keys is None:
+        keys = frozenset(s.list_keys())
+        try:
+            s._gnostr_keys = keys
+        except Exception:
+            pass
+    return key in keys
+
+
 def _settings():
     """Gio.Settings for the app schema, or None when unavailable (dev run,
     unpackaged tree, missing compiled schema)."""
@@ -136,7 +154,7 @@ def collapse_chars():
         # e.g. flatpak --run against a pre-FEED-TRUNC build dir) makes
         # get_int() on the unknown key a FATAL GLib abort — not a catchable
         # Python exception. Membership must be probed before reading.
-        if "feed-collapse-chars" not in s.list_keys():
+        if not has_schema_key(s, "feed-collapse-chars"):
             return DEFAULT_COLLAPSE_CHARS
         return normalize_cap(s.get_int("feed-collapse-chars"))
     except Exception:
@@ -151,7 +169,7 @@ def set_collapse_chars(value):
     if s is None:
         return False
     try:
-        if "feed-collapse-chars" not in s.list_keys():
+        if not has_schema_key(s, "feed-collapse-chars"):
             return False
         s.set_int("feed-collapse-chars", normalize_cap(value))
         return True

@@ -15,6 +15,8 @@ persist" instead of crashing.
 
 from urllib.parse import urlsplit
 
+from .util.collapse import has_schema_key
+
 APP_ID = "tech.livingonlinux.gnostr"
 
 DEFAULT_PROXY_ENABLED = False
@@ -70,7 +72,7 @@ def proxy_get(key, fallback=None):
     try:
         # OLD-compiled-schema guard: a real Gio g_errors (uncatchable abort)
         # when a schema predates the key — membership must be probed first.
-        if key not in s.list_keys():
+        if not has_schema_key(s, key):
             return fallback
         kind = _PROXY_KEYS[key]
         if kind == "b":

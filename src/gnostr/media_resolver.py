@@ -39,6 +39,7 @@ import urllib.request
 from urllib.parse import urlparse
 
 from . import proxy_opener
+from .util.collapse import has_schema_key
 
 # --- tunables -------------------------------------------------------------
 SERVER_TTL_S = 3600.0     # per-author kind-10063 cache lifetime
@@ -133,7 +134,7 @@ def _settings_get(key, fallback):
         # New binary against an OLD compiled schema: get_boolean() on a key
         # the schema predates is a fatal GLib abort, not a catchable
         # exception — probe membership first (collapse.py does the same).
-        if key not in settings.list_keys():
+        if not has_schema_key(settings, key):
             return fallback
         return bool(settings.get_boolean(key))
     except Exception:
