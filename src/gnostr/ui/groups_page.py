@@ -80,10 +80,9 @@ class GroupsPage(Gtk.Box):
 
         bar = Gtk.Box(spacing=12, halign=Gtk.Align.START, margin_top=6,
                       margin_bottom=6, margin_start=6)
-        btn_back = Gtk.Button(icon_name="go-previous-symbolic", css_classes=["flat"])
-        btn_back.set_tooltip_text("Back")
-        btn_back.connect("clicked", lambda b: main_window.content_nav.pop())
-        bar.append(btn_back)
+        # NAV-BACKBUTTON: no manual back — MainWindow._push_page wraps the
+        # page so the NavigationView injects the automatic back (DM-2
+        # two-backs discipline).
         btn_refresh = Gtk.Button(icon_name="view-refresh-symbolic", css_classes=["flat"])
         btn_refresh.set_tooltip_text("Reload groups")
         btn_refresh.connect("clicked", self._reload)
@@ -270,13 +269,9 @@ class GroupDetailPage(Gtk.Box):
         # (NIPW-P3-FIX-3, Bug A).
         self._meta_eose_seen = False
 
-        bar = Gtk.Box(spacing=12, halign=Gtk.Align.START, margin_top=6,
-                      margin_bottom=6, margin_start=6)
-        btn_back = Gtk.Button(icon_name="go-previous-symbolic", css_classes=["flat"])
-        btn_back.set_tooltip_text("Back")
-        btn_back.connect("clicked", self._on_back)
-        bar.append(btn_back)
-        self.append(bar)
+        # NAV-BACKBUTTON: no manual back bar — MainWindow._push_page wraps
+        # the page so the NavigationView injects the automatic back (DM-2
+        # two-backs discipline).
 
         clamp = AdwClamp()
         scroll = Gtk.ScrolledWindow(vexpand=True)
@@ -1098,9 +1093,6 @@ class GroupDetailPage(Gtk.Box):
         # Newest first: "recent activity" is not recent if 100 stale rows
         # must be scrolled past on a phone to reach the live tail.
         self.timeline.insert(row, 0)
-
-    def _on_back(self, _btn):
-        self.main_window.content_nav.pop()
 
     def _on_unrealize(self, *_):
         for timer in ("_resolve_deadline_id", "_join_timeout_id", "_leave_timeout_id"):
