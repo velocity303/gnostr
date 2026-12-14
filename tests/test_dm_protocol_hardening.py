@@ -281,6 +281,13 @@ def test_lookup_nip05_no_hints_key(nip05_server):
     assert profile_nips.lookup_nip05(f"bob@{domain}") == (BOB, [])
 
 
+def test_lookup_nip05_wildcard_name(nip05_server):
+    # NIP-05 "_" wildcard: maps any local-part without an exact entry.
+    srv, domain = nip05_server
+    srv.routes["/.well-known/nostr.json?name=anyone"] = (200, {"names": {"_": BOB}})
+    assert profile_nips.lookup_nip05(f"anyone@{domain}") == (BOB, [])
+
+
 def test_lookup_nip05_rejects_non_hex_name(nip05_server):
     srv, domain = nip05_server
     srv.routes["/.well-known/nostr.json?name=bob"] = (
