@@ -17,6 +17,20 @@ class ProfileView(Adw.Bin):
         self.main_window = main_window
         self.pubkey = pubkey
 
+        # kind-0 usually lands AFTER this page is built (the REQ is async), and
+        # the old page never rebuilt — a valid NIP-05 stayed invisible until
+        # navigation. Rebuild once when OUR pubkey's profile arrives.
+        self._prof_sig = main_window.client.connect(
+            "profile-updated", self._on_profile_updated
+        )
+        # One-shot: if NIP-05 verification fails, our cached kind-0 may be
+        # stale (nip05 field fixed after first fetch). Force one ttl=0
+        # re-fetch; the profile-updated rebuild re-verifies against fresh data.
+        self._nip05_refetched = False
+        self.connect(
+            "destroy", lambda *_: main_window.client.disconnect(self._prof_sig)
+        )
+
         # The WHOLE page scrolls (banner, header, follow button, posts) in one
         # ScrolledWindow — field bug: a large banner inside a non-scrolling
         # header pushed the Follow button and posts off-screen on portrait
@@ -324,6 +338,16 @@ class ProfileView(Adw.Bin):
         self.main_window.client.fetch_external_identities(pubkey)
         self.main_window.client.fetch_badges(pubkey)
 
+    def _on_profile_updated(self, client, pubkey):
+        if pubkey != self.pubkey:
+            return
+        mw = self.main_window
+        # Rebuild WITHOUT re-fetching (show_profile's fetch is TTL-blocked
+        # here) — fetching in response to our own event would loop.
+        if mw.content_nav.get_visible_page() is self:
+            mw.content_nav.pop()
+            mw.show_profile(pubkey)
+
     def _verify_nip05_async(self, nip05):
         """Verify a NIP-05 identifier off the UI thread, then update the label."""
         import threading
@@ -340,6 +364,13 @@ class ProfileView(Adw.Bin):
             self.nip05_label.set_css_classes(["caption", "success"])
         else:
             self.nip05_label.set_label(f"{nip05} (unverified)")
+            # Stale-cache recovery: a kind-0 fetched before the NIP-05 was
+            # fixed (or before the well-known file existed) fails forever on
+            # main because nothing re-fetches. One forced ttl=0 re-fetch;
+            # profile-updated rebuilds the page and re-verifies fresh data.
+            if not self._nip05_refetched:
+                self._nip05_refetched = True
+                self.main_window.client.fetch_profile(self.pubkey, ttl=0)
         return False
 
     def _render_external_identities(self):

@@ -996,12 +996,17 @@ class MainWindow(Adw.ApplicationWindow):
             from .ui.profile_view import ProfileView
         view = ProfileView(self, pubkey)
         self._push_page(f"Profile {pubkey[:8]}", view)
+        # Opening a profile must trigger the kind-0 REQ itself — previously only
+        # post widgets fetched, so a profile reached via search/npub paste
+        # stayed empty forever (NIP-05 badge never appeared even when valid).
+        self.client.fetch_profile(pubkey)
 
     def refresh_profile(self, pubkey):
         # Manual profile refresh: re-fetch metadata, then re-push a fresh
-        # ProfileView so posts reload from the DB.
+        # ProfileView so posts reload from the DB. ttl=0 bypasses the TTL
+        # cache — a manual refresh must always hit the relays.
         self.client.check_connections()
-        self.client.fetch_profile(pubkey)
+        self.client.fetch_profile(pubkey, ttl=0)
         self.content_nav.pop()
         self.show_profile(pubkey)
 
