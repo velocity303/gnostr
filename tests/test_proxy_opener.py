@@ -294,3 +294,75 @@ def test_renderer_worker_fetch_uses_shared_opener():
     assert "proxy_opener.proxy_opener()" in body
     # The direct urlopen call site must be gone — that was the leak (§3 T7).
     assert "urlopen" not in body
+
+
+# -- regression: NIP-05 egress under the app's Tor proxy -----------------------
+# proxy_env exports https_proxy=socks5://... for libsoup/GStreamer media.
+# urllib cannot speak SOCKS: its default ProxyHandler CONNECTs to the SOCKS
+# port and tor answers "501 Tor is not an HTTP Proxy", which made every
+# verify_nip05 call fail while the app's Tor toggle was on (profile pages
+# showed "(unverified)" for valid addresses). The shared opener must own
+# egress completely — env proxy vars never apply.
+
+
+def test_disabled_opener_ignores_env_proxy(http_server, monkeypatch):
+    monkeypatch.setenv("http_proxy", "socks5://127.0.0.1:9050")
+    monkeypatch.setenv("https_proxy", "socks5://127.0.0.1:9050")
+    port = http_server.server_address[1]
+    opener = proxy_opener.proxy_opener({"proxy-enabled": False})
+    with opener.open(f"http://127.0.0.1:{port}/hello", timeout=5) as r:
+        assert r.read() == b"pong:/hello"
+
+
+def test_no_redirect_refuses_3xx(monkeypatch):
+    class _RedirectHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, format, *args):  # noqa: A002
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    try:
+        port = srv.server_address[1]
+        url = f"http://127.0.0.1:{port}/.well-known/nostr.json?name=x"
+        with pytest.raises(urllib.error.HTTPError) as exc:
+            proxy_opener.proxy_opener(
+                {"proxy-enabled": False}, no_redirect=True
+            ).open(url, timeout=5)
+        assert exc.value.code == 302
+    finally:
+        srv.shutdown()
+
+
+def test_enabled_no_redirect_cached_separately(monkeypatch, cleared_cache):
+    monkeypatch.setattr(proxy_opener, "_make_proxy", lambda h, p, r: FakeProxy())
+    a = proxy_opener.proxy_opener(_settings(), no_redirect=True)
+    b = proxy_opener.proxy_opener(_settings())
+    assert a is not b
+    assert a is proxy_opener.proxy_opener(_settings(), no_redirect=True)
+    assert "NoRedirectHandler" in {type(h).__name__ for h in a.handlers}
+    assert "NoRedirectHandler" not in {type(h).__name__ for h in b.handlers}
+
+
+def test_profile_nips_routes_through_shared_opener(monkeypatch):
+    from gnostr import profile_nips
+
+    calls = []
+    real = proxy_opener.proxy_opener
+
+    def spy(settings=None, no_redirect=False):
+        calls.append(no_redirect)
+        return real(settings, no_redirect=no_redirect)
+
+    monkeypatch.setattr(profile_nips.proxy_opener, "proxy_opener", spy)
+    # Port 1 refuses instantly; the point is WHICH opener each call asked for.
+    assert profile_nips.verify_nip05("a" * 64, "x@127.0.0.1:1") is False
+    assert calls == [False]
+    assert profile_nips.lookup_nip05("x@127.0.0.1:1") is None
+    assert calls == [False, True]
