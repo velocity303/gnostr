@@ -92,6 +92,7 @@ class FakeClient:
         self.my_privkey = "b" * 64
         self.published = []
         self.relay_log = []
+        self.merged = []
         self.pending_publishes = {}
         self.relay_urls = set()
         self.seen_events = set()
@@ -111,7 +112,7 @@ class FakeClient:
         pass
 
     def _merge_relays(self, urls):
-        pass
+        self.merged.extend(urls)
 
 
 @pytest.fixture
@@ -119,14 +120,14 @@ def client():
     return FakeClient()
 
 
-def _kind3(pubkey, followed, created_at=100):
+def _kind3(pubkey, followed, created_at=100, content=""):
     return {
         "id": "e" * 64,
         "pubkey": pubkey,
         "kind": 3,
         "created_at": created_at,
         "tags": [["p", pk] for pk in followed],
-        "content": "",
+        "content": content,
     }
 
 
@@ -166,6 +167,21 @@ def test_pull_own_kind3_still_logs_reconciliation(client):
     ev = _kind3(client.my_pubkey, ["c" * 64])
     _run_handle(client, ev)
     assert any("reconciled" in line for line in client.relay_log)
+
+
+def test_own_kind3_relay_hints_are_not_merged(client):
+    """NIP-02 relay hints in kind-3 content are DEPRECATED and must NOT
+    enter our own relay set: ancient contact lists carry dead relays, and
+    merging them on every start starved profile-fetch REQs (stale NIP-05
+    everywhere). Own relay set = local config + kind-10002 only."""
+    import json as _json
+
+    hints = _json.dumps(
+        {"wss://dead.example": {"read": True}, "wss://gone.example": {}}
+    )
+    ev = _kind3(client.my_pubkey, ["c" * 64], content=hints)
+    _run_handle(client, ev)
+    assert client.merged == []
 
 
 def test_push_sync_republishes_db_list_as_kind3(client):
