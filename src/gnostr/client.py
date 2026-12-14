@@ -3103,15 +3103,13 @@ class NostrClient(GObject.Object):
             self.db.save_contacts(pubkey, c)
             if pubkey == self.my_pubkey:
                 self._log_relay(f"kind-3 received: {len(c)} follows reconciled")
-                # Relay-hint merging is own-pubkey-only: foreign kind-3
-                # content is not ours to merge.
-                try:
-                    if ev["content"]:
-                        rj = json.loads(ev["content"])
-                        if isinstance(rj, dict):
-                            self._merge_relays(rj.keys())
-                except Exception:
-                    pass
+                # NIP-02 relay hints are DEPRECATED (replaced by NIP-65
+                # kind-10002, merged below). Merging the kind-3 content map
+                # into our own relay set re-infected the config with dead/
+                # junk relays from ancient contact lists on every start —
+                # the REQ storm starved profile fetches (stale NIP-05 on
+                # every account). Own relay set is now sourced from local
+                # config + kind-10002 only.
             GLib.idle_add(self.emit, "contacts-updated", pubkey)
 
         elif kind == 10000 and pubkey == self.my_pubkey:
