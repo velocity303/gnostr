@@ -6,7 +6,8 @@ and verify against the authoritative spec examples (nostr-protocol/nips master).
 """
 
 import json
-from unittest.mock import patch
+from contextlib import contextmanager
+from unittest.mock import MagicMock, patch
 
 from gnostr import profile_nips
 
@@ -14,27 +15,41 @@ from gnostr import profile_nips
 BOB_PUBKEY = "b0635d6a9851d3aed0cd6c495b282167acf761729078d975fc341b22650b07b9"
 
 
+@contextmanager
+def fake_nip05_fetch(body=None, side_effect=None):
+    """Patch the shared proxy-aware opener profile_nips fetches through
+    (proxy_opener.proxy_opener().open(...)). Yields the mock opener so tests
+    can assert on the request."""
+    opener = MagicMock()
+    if side_effect is not None:
+        opener.open.side_effect = side_effect
+    else:
+        resp = MagicMock()
+        resp.__enter__.return_value.read.return_value = body
+        resp.status = 200
+        opener.open.return_value = resp
+    with patch("gnostr.proxy_opener.proxy_opener", return_value=opener) as m:
+        yield opener
+
+
 # --- NIP-05 verification ---
 
 
 def test_verify_nip05_matches_pubkey():
     body = json.dumps({"names": {"bob": BOB_PUBKEY}})
-    with patch("urllib.request.urlopen") as m:
-        m.return_value.__enter__.return_value.read.return_value = body.encode()
+    with fake_nip05_fetch(body.encode()):
         assert profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com") is True
 
 
 def test_verify_nip05_mismatched_pubkey():
     body = json.dumps({"names": {"bob": "deadbeef"}})
-    with patch("urllib.request.urlopen") as m:
-        m.return_value.__enter__.return_value.read.return_value = body.encode()
+    with fake_nip05_fetch(body.encode()):
         assert profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com") is False
 
 
 def test_verify_nip05_missing_name():
     body = json.dumps({"names": {}})
-    with patch("urllib.request.urlopen") as m:
-        m.return_value.__enter__.return_value.read.return_value = body.encode()
+    with fake_nip05_fetch(body.encode()):
         assert profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com") is False
 
 
@@ -42,27 +57,24 @@ def test_verify_nip05_wildcard_matches():
     # NIP-05: a "_" key maps every local-part without an exact entry
     # (soapbox.pub and others publish only "_").
     body = json.dumps({"names": {"_": BOB_PUBKEY}})
-    with patch("urllib.request.urlopen") as m:
-        m.return_value.__enter__.return_value.read.return_value = body.encode()
+    with fake_nip05_fetch(body.encode()):
         assert profile_nips.verify_nip05(BOB_PUBKEY, "teamsoapbox@soapbox.pub") is True
 
 
 def test_verify_nip05_exact_wins_over_wildcard():
     body = json.dumps({"names": {"_": "a" * 64, "bob": BOB_PUBKEY}})
-    with patch("urllib.request.urlopen") as m:
-        m.return_value.__enter__.return_value.read.return_value = body.encode()
+    with fake_nip05_fetch(body.encode()):
         assert profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com") is True
 
 
 def test_verify_nip05_wildcard_mismatch_false():
     body = json.dumps({"names": {"_": "a" * 64}})
-    with patch("urllib.request.urlopen") as m:
-        m.return_value.__enter__.return_value.read.return_value = body.encode()
+    with fake_nip05_fetch(body.encode()):
         assert profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com") is False
 
 
 def test_verify_nip05_network_error_returns_false():
-    with patch("urllib.request.urlopen", side_effect=Exception("boom")):
+    with fake_nip05_fetch(side_effect=Exception("boom")):
         assert profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com") is False
 
 
@@ -74,10 +86,9 @@ def test_verify_nip05_invalid_identifier():
 
 def test_verify_nip05_uses_well_known_url():
     body = json.dumps({"names": {"bob": BOB_PUBKEY}})
-    with patch("urllib.request.urlopen") as m:
-        m.return_value.__enter__.return_value.read.return_value = body.encode()
+    with fake_nip05_fetch(body.encode()) as opener:
         profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com")
-        url = m.call_args.args[0].full_url
+        url = opener.open.call_args.args[0].full_url
         assert url == "https://example.com/.well-known/nostr.json?name=bob"
 
 

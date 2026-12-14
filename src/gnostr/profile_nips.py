@@ -16,6 +16,8 @@ import json
 import re
 import urllib.request
 
+from . import proxy_opener
+
 # NIP-05: local-part MUST only use a-z0-9-_. (RFC 5322 atext subset)
 _LOCAL_PART_RE = re.compile(r"^[a-z0-9\-_.]+$")
 # NIP-05: names map to 64-char hex pubkeys — anything else is invalid
@@ -31,19 +33,6 @@ _NIP05_SCHEME = "https"
 
 def _nip05_url(domain: str, local_part: str) -> str:
     return f"{_NIP05_SCHEME}://{domain}/.well-known/nostr.json?name={local_part}"
-
-
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """NIP-05 normative: the client MUST NOT follow redirects when fetching
-    nostr.json (a redirect could move the identity onto a host the address
-    does not name). Returning None from redirect_request makes urllib raise
-    HTTPError on any 3xx instead of following it."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
-        return None
-
-
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler)
 
 
 def verify_nip05(pubkey: str, nip05: str) -> bool:
@@ -63,7 +52,11 @@ def verify_nip05(pubkey: str, nip05: str) -> bool:
         # Explicit UA: many CDNs (Cloudflare included) 403 the default
         # Python-urllib agent, which would silently break verification.
         req = urllib.request.Request(url, headers={"User-Agent": "gnostr/1.0"})
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        # Shared SOCKS5 opener: with the app's Tor proxy on, a plain
+        # urllib.request.urlopen would either leak the lookup direct or
+        # CONNECT to the SOCKS port (urllib cannot speak SOCKS — tor
+        # answers "501 Tor is not an HTTP Proxy"). Disabled = direct.
+        with proxy_opener.proxy_opener().open(req, timeout=5) as resp:
             data = json.loads(resp.read().decode("utf-8", "replace"))
     except Exception:
         return False
@@ -102,7 +95,7 @@ def lookup_nip05(identifier: str):
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "gnostr/1.0"})
         # No-redirect opener: NIP-05 forbids following redirects here.
-        with _NO_REDIRECT_OPENER.open(req, timeout=5) as resp:
+        with proxy_opener.proxy_opener(no_redirect=True).open(req, timeout=5) as resp:
             if getattr(resp, "status", 200) != 200:
                 return None
             data = json.loads(resp.read().decode("utf-8", "replace"))

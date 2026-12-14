@@ -83,33 +83,54 @@ def _proxied_handlers(proxy):
     return ProxiedHTTPHandler(), ProxiedHTTPSHandler()
 
 
-def proxy_opener(settings=None):
+class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every 3xx: redirect_request returning None makes urllib raise
+    HTTPError instead of following. NIP-05 normative — following a redirect
+    could move the identity onto a host the address does not name."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        return None
+
+
+def proxy_opener(settings=None, no_redirect=False):
     """OpenerDirector honouring the SOCKS5 proxy config.
 
     `settings` is an optional dict-like of the four proxy-* keys (tests);
     the app passes nothing and reads GSettings via proxy_settings. Disabled
     (default) returns a plain opener; enabled returns a cached SOCKS5h opener.
 
+    `no_redirect=True` adds NoRedirectHandler (NIP-05 nostr.json fetches).
+
     Env http_proxy/ALL_PROXY cannot leak around the endpoint: ProxyHandler({})
     is passed to build_opener, which skips the default env-reading handler
     (the empty instance registers no proxy_open_* methods, so no proxy
     indirection happens at all — requests go straight to the SOCKS handlers).
+    When the proxy is DISABLED the env vars proxy_env sets for libsoup
+    (socks5:// URLs) would otherwise be picked up by urllib's default
+    ProxyHandler — urllib cannot speak SOCKS and CONNECTs to the SOCKS port,
+    which tor answers "501 Tor is not an HTTP Proxy". So the disabled path
+    also passes ProxyHandler({}): gnostr's egress policy is fully owned by
+    these settings, never by ambient env vars.
     """
     enabled = _read(settings, "proxy-enabled")
     if not enabled:
-        return urllib.request.build_opener()
+        handlers = [urllib.request.ProxyHandler({})]
+        if no_redirect:
+            handlers.append(NoRedirectHandler())
+        return urllib.request.build_opener(*handlers)
 
     host = str(_read(settings, "proxy-host"))
     port = int(_read(settings, "proxy-port"))
     rdns = bool(_read(settings, "proxy-remote-dns"))
-    key = (host, port, rdns)
+    key = (host, port, rdns, no_redirect)
     with _lock:
         opener = _cache.get(key)
         if opener is None:
             proxy = _make_proxy(host, port, rdns)
             http_h, https_h = _proxied_handlers(proxy)
-            opener = urllib.request.build_opener(
-                http_h, https_h, urllib.request.ProxyHandler({})
-            )
+            handlers = [http_h, https_h, urllib.request.ProxyHandler({})]
+            if no_redirect:
+                handlers.append(NoRedirectHandler())
+            opener = urllib.request.build_opener(*handlers)
             _cache[key] = opener
         return opener
