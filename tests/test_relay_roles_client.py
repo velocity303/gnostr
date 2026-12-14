@@ -380,6 +380,44 @@ def test_import_from_profile_keeps_roles_and_order():
     assert "wss://imported.example" in c.connected
 
 
+def test_import_from_profile_replace_swaps_set():
+    """Explicit user Import (replace=True): local set becomes exactly the
+    profile list; removed relays are disconnected, added ones connected, and
+    nothing is re-published (the list came FROM the profile event)."""
+    c = _client_with_entries()
+    for e in c.relay_entries:
+        c.active_relays.setdefault(e["url"], FakeRelay(e["url"]))
+    added = c.import_relays_from_profile(
+        [BOTH_R, "wss://fresh.example", "http://not-ws.example"], replace=True
+    )
+    assert added == ["wss://fresh.example"]
+    assert [e["url"] for e in c.relay_entries] == [BOTH_R, "wss://fresh.example"]
+    assert "wss://fresh.example" in c.connected
+    assert READ_R not in c.active_relays  # removed entry disconnected
+    assert not c.dispatched  # no kind-10002 re-publish
+    assert ("relay-list-updated",) in c.emitted
+
+
+def test_import_from_profile_replace_empty_is_noop():
+    c = _client_with_entries()
+    before = [e["url"] for e in c.relay_entries]
+    assert c.import_relays_from_profile([], replace=True) == []
+    assert [e["url"] for e in c.relay_entries] == before
+
+
+def test_merge_relays_consumes_import_replace_flag():
+    """fetch_user_relays(replace=True) arms the flag; the next kind-10002
+    consumed by _merge_relays replaces once, later merges stay additive."""
+    c = _client_with_entries()
+    c._import_replace = True
+    c._merge_relays([BOTH_R, "wss://flagged.example"])
+    assert [e["url"] for e in c.relay_entries] == [BOTH_R, "wss://flagged.example"]
+    assert c._import_replace is False
+    c._merge_relays(["wss://added.example"])  # additive again
+    urls = [e["url"] for e in c.relay_entries]
+    assert urls == [BOTH_R, "wss://flagged.example", "wss://added.example"]
+
+
 # -- DM routing chain: dm -> peer 10050 -> write ---------------------------------------
 
 

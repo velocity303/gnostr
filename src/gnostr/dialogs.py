@@ -1283,7 +1283,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.add_toast(Adw.Toast(title=vocab.text("vocab_apply_toast"), timeout=4))
 
     def on_import(self, b):
-        self.client.fetch_user_relays()
+        # Explicit user Import: replace the local relay set with the
+        # profile's kind-10002 list (additive merge left stale junk relays
+        # in place no matter how often the user clicked Import).
+        self.client.fetch_user_relays(replace=True)
         self.add_toast(Adw.Toast(title=vocab.text("import_relays_toast")))
 
     def on_add(self, b):

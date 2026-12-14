@@ -129,3 +129,22 @@ def merge_imported(entries, urls):
             existing.add(u)
             added.append(u)
     return added
+
+
+def replace_from_profile(entries, urls):
+    """Import-from-profile REPLACE: local entries become exactly the profile
+    list (default roles, profile order). An empty/invalid profile list is a
+    no-op — never wipe a working config on a failed fetch. Returns
+    (added, removed) url lists."""
+    wanted = []
+    for u in urls or []:
+        u = str(u).strip().rstrip("/")
+        if u.startswith("ws") and u not in wanted:
+            wanted.append(u)
+    if not wanted:
+        return ([], [])
+    existing = {e["url"] for e in entries or []}
+    added = [u for u in wanted if u not in existing]
+    removed = [u for u in existing if u not in set(wanted)]
+    entries[:] = [make_entry(u) for u in wanted]
+    return (added, removed)
