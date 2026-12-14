@@ -70,7 +70,11 @@ def verify_nip05(pubkey: str, nip05: str) -> bool:
     names = data.get("names") if isinstance(data, dict) else None
     if not isinstance(names, dict):
         return False
-    return str(names.get(local_part, "")).lower() == str(pubkey).lower()
+    # NIP-05 wildcard: a "_" key maps every local-part that has no exact
+    # entry (soapbox.pub and many other servers publish one). Exact match
+    # always wins when present.
+    pk = names.get(local_part) or names.get("_")
+    return str(pk or "").lower() == str(pubkey).lower()
 
 
 def lookup_nip05(identifier: str):
@@ -109,7 +113,9 @@ def lookup_nip05(identifier: str):
     names = data.get("names")
     if not isinstance(names, dict):
         return None
-    pubkey = names.get(local_part)
+    # NIP-05 wildcard ("_" maps every local-part without an exact entry);
+    # exact match always wins. Hex validation below still applies to either.
+    pubkey = names.get(local_part) or names.get("_")
     if not isinstance(pubkey, str) or not _HEX_PUBKEY_RE.match(pubkey.lower()):
         return None
     hints = []

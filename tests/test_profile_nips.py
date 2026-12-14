@@ -38,6 +38,29 @@ def test_verify_nip05_missing_name():
         assert profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com") is False
 
 
+def test_verify_nip05_wildcard_matches():
+    # NIP-05: a "_" key maps every local-part without an exact entry
+    # (soapbox.pub and others publish only "_").
+    body = json.dumps({"names": {"_": BOB_PUBKEY}})
+    with patch("urllib.request.urlopen") as m:
+        m.return_value.__enter__.return_value.read.return_value = body.encode()
+        assert profile_nips.verify_nip05(BOB_PUBKEY, "teamsoapbox@soapbox.pub") is True
+
+
+def test_verify_nip05_exact_wins_over_wildcard():
+    body = json.dumps({"names": {"_": "a" * 64, "bob": BOB_PUBKEY}})
+    with patch("urllib.request.urlopen") as m:
+        m.return_value.__enter__.return_value.read.return_value = body.encode()
+        assert profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com") is True
+
+
+def test_verify_nip05_wildcard_mismatch_false():
+    body = json.dumps({"names": {"_": "a" * 64}})
+    with patch("urllib.request.urlopen") as m:
+        m.return_value.__enter__.return_value.read.return_value = body.encode()
+        assert profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com") is False
+
+
 def test_verify_nip05_network_error_returns_false():
     with patch("urllib.request.urlopen", side_effect=Exception("boom")):
         assert profile_nips.verify_nip05(BOB_PUBKEY, "bob@example.com") is False
