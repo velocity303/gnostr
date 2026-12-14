@@ -151,6 +151,38 @@ def test_merge_imported_appends_new_keeps_existing_roles_and_order():
     assert re_.entry_for(entries, "wss://new.example")["roles"] == ["read", "write"]
 
 
+def test_replace_from_profile_sets_exact_list():
+    """Explicit user Import: local entries become exactly the profile list
+    (default roles, profile order); additions/removals are reported."""
+    entries = [
+        re_.make_entry("wss://keep.example"),
+        re_.make_entry("wss://gone.example", roles=["read"]),
+    ]
+    added, removed = re_.replace_from_profile(
+        entries,
+        ["wss://keep.example/", "wss://fresh.example", "http://nope", ""],
+    )
+    assert added == ["wss://fresh.example"]
+    assert removed == ["wss://gone.example"]
+    assert [e["url"] for e in entries] == [
+        "wss://keep.example",
+        "wss://fresh.example",
+    ]
+    # replaced entries carry default roles (profile is source of truth)
+    assert re_.entry_for(entries, "wss://keep.example")["roles"] == [
+        "read",
+        "write",
+    ]
+
+
+def test_replace_from_profile_empty_is_noop():
+    """A failed/empty profile fetch must never wipe a working config."""
+    entries = [re_.make_entry("wss://keep.example")]
+    assert re_.replace_from_profile(entries, []) == ([], [])
+    assert re_.replace_from_profile(entries, ["http://bad", ""]) == ([], [])
+    assert [e["url"] for e in entries] == ["wss://keep.example"]
+
+
 # -- DEFAULT_RELAYS first-boot order (ops: engagement-visibility-audit item 7) --------
 
 

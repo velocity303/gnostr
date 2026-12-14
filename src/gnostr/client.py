@@ -1433,9 +1433,27 @@ class NostrClient(GObject.Object):
         self._schedule_relay_list_publish()
         return True
 
-    def import_relays_from_profile(self, urls):
-        """Import-from-profile merge: new relays append with default roles,
-        existing entries keep their roles and order. Returns added urls."""
+    def import_relays_from_profile(self, urls, replace=False):
+        """Import-from-profile. Default merge: new relays append with default
+        roles, existing entries keep their roles and order. replace=True
+        (explicit user Import click): local set becomes exactly the profile
+        list; removed relays are disconnected, added ones connected. Returns
+        added urls."""
+        if replace and getattr(self, "relay_entries", None) is not None:
+            added, removed = gnostr.relay_entries.replace_from_profile(
+                self.relay_entries, urls
+            )
+            if added or removed:
+                self.save_config()
+                for u in removed:
+                    if u in self.active_relays:
+                        self.active_relays[u].close()
+                        del self.active_relays[u]
+                for u in added:
+                    self.add_relay_connection(u)
+                self.emit("relay-list-updated")
+            # No re-publish: the list came FROM the profile event.
+            return added
         added = gnostr.relay_entries.merge_imported(self.relay_entries, urls)
         if added:
             self.save_config()
@@ -1733,9 +1751,13 @@ class NostrClient(GObject.Object):
     def remove_relay(self, url):
         self.remove_relay_entry(url)
 
-    def fetch_user_relays(self):
+    def fetch_user_relays(self, replace=False):
         if not self.my_pubkey:
             return
+        # replace=True marks THIS fetch as an explicit user Import: the next
+        # kind-10002 consumed by _merge_relays replaces the local set instead
+        # of additively merging (flag consumed once, safe if never delivered).
+        self._import_replace = bool(replace)
         filter = {"kinds": [10002], "authors": [self.my_pubkey], "limit": 1}
         sub_id = f"relays_{self.my_pubkey[:8]}_{int(time.time())}"
         for r in self.active_relays.values():
@@ -3244,10 +3266,13 @@ class NostrClient(GObject.Object):
 
     def _merge_relays(self, new_list):
         # Import-from-profile merge (spec §A): entries keep roles/order, new
-        # relays append with defaults. The legacy set path stays for fakes
-        # that carry no entry model.
+        # relays append with defaults. An explicit user Import (flag set by
+        # fetch_user_relays(replace=True)) replaces the local set instead.
+        # The legacy set path stays for fakes that carry no entry model.
+        replace = getattr(self, "_import_replace", False)
+        self._import_replace = False
         if getattr(self, "relay_entries", None) is not None:
-            self.import_relays_from_profile(new_list)
+            self.import_relays_from_profile(new_list, replace=replace)
             return
         changed = False
         for r in new_list:
