@@ -1,4 +1,4 @@
-# Gnostr (Under Construction)
+# Gnostr
 
 Gnostr is a native Linux Nostr client designed specifically for the GNOME Desktop environment. It leverages an adaptive user interface, providing a great experience on both desktop and mobile Linux devices, such as the Librem 5 or PinePhone.
 
