@@ -559,7 +559,11 @@ def fetch_nip11(relay_url, opener=None, timeout=4, attempts=3, force=False,
         doc = None
         try:
             req = urllib.request.Request(
-                url, headers={"Accept": "application/nostr+json"}
+                url, headers={"Accept": "application/nostr+json",
+                              # Cloudflare-fronted relays 403 the default
+                              # Python-urllib UA (live on buzz 2026-12-15);
+                              # any explicit UA passes.
+                              "User-Agent": "gnostr/1.0 (Nostr client)"}
             )
             ctx = opener or urllib.request.build_opener()
             with ctx.open(req, timeout=timeout) as resp:
@@ -575,11 +579,17 @@ def fetch_nip11(relay_url, opener=None, timeout=4, attempts=3, force=False,
 
 
 def nip11_self_pk(doc):
-    """NIP-11 'pubkey' field = relay master key (signer of 39000/39001)."""
+    """NIP-11 'pubkey' field = relay master key (signer of 39000/39001).
+    Buzz relays publish the same key under 'self' and leave 'pubkey' null
+    (verified live on buzz.livingonlinux.tech 2026-12-15) — accept either
+    field name; first hex64 match wins."""
     if not isinstance(doc, dict):
         return None
-    pk = doc.get("pubkey")
-    return pk if isinstance(pk, str) and _HEX64.match(pk) else None
+    for field in ("pubkey", "self"):
+        pk = doc.get(field)
+        if isinstance(pk, str) and _HEX64.match(pk):
+            return pk
+    return None
 
 
 def nip11_supports_groups(doc):

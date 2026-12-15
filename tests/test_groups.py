@@ -417,6 +417,11 @@ def test_nip11_supports_and_self():
     assert G.nip11_supports_groups(None) is False
     assert G.nip11_self_pk(doc) == "49" * 32
     assert G.nip11_self_pk({"pubkey": "nothex"}) is None
+    # buzz relays: 'pubkey' null, identity under 'self' (live 2026-12-15)
+    buzz = {"pubkey": None, "self": "05" * 32}
+    assert G.nip11_self_pk(buzz) == "05" * 32
+    # pubkey wins when both present
+    assert G.nip11_self_pk({"pubkey": "49" * 32, "self": "05" * 32}) == "49" * 32
 
 
 # --- SQLite gateway (spec §4 schema) ------------------------------------------------
