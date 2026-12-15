@@ -1,6 +1,6 @@
 name: Release Flatpak
 
-# Tag-driven release build: push a tag like v0.2.0 and this workflow produces
+# Tag-driven release build: push a tag like v0.3.0 and this workflow produces
 # amd64 + arm64 flatpak bundles and attaches them to the Gitea release for
 # that tag (download URLs: .../releases/download/<tag>/gnostr-<ver>-<arch>.flatpak).
 #
