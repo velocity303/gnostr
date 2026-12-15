@@ -13,6 +13,9 @@ class Database:
         self.db_path = os.path.join(self.data_dir, "gnostr.db")
         self.conn = None
         self.lock = threading.Lock()
+        # Account scoping (spec nipw-accounts-v1 §2): the pubkey of the
+        # signed-in account. "" = unbound (legacy/device bucket).
+        self._acct = ""
         self.init_db()
 
     def init_db(self):
@@ -221,6 +224,17 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS idx_following_owner "
                 "ON following(owner_pubkey)"
             )
+
+            # ACCOUNT SCOPING (spec nipw-accounts-v1 §2): outbox rows carry
+            # the pubkey that queued them, so a post queued under account A
+            # can never flush under account B. Legacy rows keep "" and are
+            # backfilled to the first account that binds.
+            try:
+                cursor.execute(
+                    "ALTER TABLE outbox ADD COLUMN pubkey TEXT NOT NULL DEFAULT ''"
+                )
+            except sqlite3.OperationalError:
+                pass  # column already present
 
             self.conn.commit()
             print(f"✅ Database initialized at: {self.db_path}")
@@ -1198,13 +1212,88 @@ class Database:
     # --------------------------------------------------------- list-guard state
     # Names pinned by spec nipw1126-p1-list-guard-v1 §database_seam_additions —
     # do not rename. All three ride the client_state key-value table.
+    #
+    # ACCOUNT SCOPING (spec nipw-accounts-v1 §2): every kv key is account
+    # state (follow-list shards, mutes, subscribed sets). Bound accounts read
+    # and write under an "acct:<pubkey>:" prefix; unbound access uses the raw
+    # legacy key, and the first bind migrates all legacy keys into its bucket
+    # (one-time — once any acct: key exists the legacy bucket is inert).
+
+    def bind_account(self, pubkey):
+        """Bind the persistence layer to the signed-in account ("" = logout).
+        First bind after upgrade: moves legacy kv keys and stamps legacy
+        outbox rows so pre-upgrade state follows the first account, not the
+        next one that logs in."""
+        pubkey = (pubkey or "").strip().lower()
+        if pubkey == self._acct:
+            return
+        self._acct = pubkey
+        if not self.conn or not pubkey:
+            return
+        with self.lock:
+            try:
+                has_acct = self.conn.execute(
+                    "SELECT 1 FROM client_state WHERE key LIKE 'acct:%' LIMIT 1"
+                ).fetchone()
+                if not has_acct:
+                    legacy = self.conn.execute(
+                        "SELECT key, value FROM client_state "
+                        "WHERE key NOT LIKE 'acct:%'"
+                    ).fetchall()
+                    for k, v in legacy:
+                        self.conn.execute(
+                            "INSERT OR REPLACE INTO client_state (key, value) "
+                            "VALUES (?, ?)",
+                            (f"acct:{pubkey}:{k}", v),
+                        )
+                        self.conn.execute(
+                            "DELETE FROM client_state WHERE key = ?", (k,)
+                        )
+                self.conn.execute(
+                    "UPDATE outbox SET pubkey = ? "
+                    "WHERE pubkey = '' OR pubkey IS NULL",
+                    (pubkey,),
+                )
+                self.conn.commit()
+            except sqlite3.Error:
+                traceback.print_exc()
+
+    def purge_account(self, pubkey):
+        """Delete every account-scoped row for pubkey (kv bucket, outbox,
+        following). Shared public caches (events/profiles/zaps) stay — they
+        are not account data. Returns the number of rows removed."""
+        pubkey = (pubkey or "").strip().lower()
+        if not self.conn or not pubkey:
+            return 0
+        removed = 0
+        with self.lock:
+            try:
+                removed += self.conn.execute(
+                    "DELETE FROM outbox WHERE pubkey = ?", (pubkey,)
+                ).rowcount
+                removed += self.conn.execute(
+                    "DELETE FROM following WHERE owner_pubkey = ?", (pubkey,)
+                ).rowcount
+                removed += self.conn.execute(
+                    "DELETE FROM client_state WHERE key LIKE ?",
+                    (f"acct:{pubkey}:%",),
+                ).rowcount
+                self.conn.commit()
+            except sqlite3.Error:
+                traceback.print_exc()
+        return removed
+
+    def _kv_key(self, key):
+        return f"acct:{self._acct}:{key}" if self._acct else key
 
     def _kv_get(self, key, default=None):
         if not self.conn:
             return default
         with self.lock:
             cursor = self.conn.cursor()
-            cursor.execute("SELECT value FROM client_state WHERE key = ?", (key,))
+            cursor.execute(
+                "SELECT value FROM client_state WHERE key = ?", (self._kv_key(key),)
+            )
             row = cursor.fetchone()
             return row[0] if row else default
 
@@ -1215,7 +1304,7 @@ class Database:
             try:
                 self.conn.execute(
                     "INSERT OR REPLACE INTO client_state (key, value) VALUES (?, ?)",
-                    (key, value),
+                    (self._kv_key(key), value),
                 )
                 self.conn.commit()
             except Exception as e:
@@ -1418,14 +1507,21 @@ class Database:
             try:
                 self.conn.execute(
                     """
-                    INSERT INTO outbox (id, label, event, queued_at, attempts, last_error)
-                    VALUES (?, ?, ?, ?, 0, ?)
+                    INSERT INTO outbox (id, label, event, queued_at, attempts, last_error, pubkey)
+                    VALUES (?, ?, ?, ?, 0, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
                         label = excluded.label,
                         event = excluded.event,
                         last_error = excluded.last_error
                     """,
-                    (event["id"], label or "", payload, int(time.time()), error or ""),
+                    (
+                        event["id"],
+                        label or "",
+                        payload,
+                        int(time.time()),
+                        error or "",
+                        self._acct,
+                    ),
                 )
                 self.conn.commit()
             except sqlite3.Error:
@@ -1434,16 +1530,19 @@ class Database:
         return True
 
     def list_outbox(self, limit=50):
-        """Queued events oldest-first, as dicts
-        {id,label,event(json str),queued_at,attempts,last_error}."""
+        """Queued events for the BOUND account, oldest-first, as dicts
+        {id,label,event(json str),queued_at,attempts,last_error}. Unbound
+        reads only the legacy ("" ) bucket — a queued post is never flushed
+        under an account that did not queue it (spec nipw-accounts-v1 §2)."""
         if not self.conn:
             return []
         with self.lock:
             try:
                 cursor = self.conn.execute(
                     "SELECT id, label, event, queued_at, attempts, last_error "
-                    "FROM outbox ORDER BY queued_at ASC, id ASC LIMIT ?",
-                    (int(limit),),
+                    "FROM outbox WHERE pubkey = ? "
+                    "ORDER BY queued_at ASC, id ASC LIMIT ?",
+                    (self._acct, int(limit)),
                 )
                 rows = cursor.fetchall()
             except sqlite3.Error:
@@ -1465,7 +1564,12 @@ class Database:
             return 0
         with self.lock:
             try:
-                return int(self.conn.execute("SELECT COUNT(*) FROM outbox").fetchone()[0])
+                return int(
+                    self.conn.execute(
+                        "SELECT COUNT(*) FROM outbox WHERE pubkey = ?",
+                        (self._acct,),
+                    ).fetchone()[0]
+                )
             except sqlite3.Error:
                 return 0
 
@@ -1497,7 +1601,10 @@ class Database:
             return 0
         with self.lock:
             try:
-                cursor = self.conn.execute("UPDATE outbox SET attempts = 0")
+                cursor = self.conn.execute(
+                    "UPDATE outbox SET attempts = 0 WHERE pubkey = ?",
+                    (self._acct,),
+                )
                 self.conn.commit()
             except sqlite3.Error:
                 return 0

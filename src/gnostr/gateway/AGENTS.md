@@ -9,6 +9,7 @@ Nostr relay connection gateway — manages WebSocket connections to relays, hand
 
 ## Local Contracts
 - Gateway is instantiated by NostrClient, not by UI code
+- **Account scoping (spec nipw-accounts-v1 §2):** `SQLiteGroupsGateway.bind_account(pubkey)` scopes `group_membership` rows (PK `pubkey, relay, group_id`) — two accounts on one install join the same group independently; `set_membership`/`get_membership` only see the bound account's row. Legacy `""` rows backfill to the first bind; `purge_account(pk)` deletes one account's rows. NostrClient binds the gateway at creation and on every `set_keys`.
 - All relay communication flows through Gateway — no direct WebSocket access from other modules
 - Reconnection is automatic on disconnect with timeout backoff
 - Gateway parses incoming Nostr events and dispatches to registered callbacks

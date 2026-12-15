@@ -126,6 +126,13 @@ def test_confirm_logout_confirm_runs_logout_flow(monkeypatch):
     fake.on_logout_clicked.assert_called_once()
 
 
+def test_confirm_logout_purge_response(monkeypatch):
+    """spec nipw-accounts-v1 §2: 'Delete account data' runs the same logout
+    flow with purge=True (local account rows wiped after unbind)."""
+    _, fake = _confirm_logout_with(monkeypatch, "purge")
+    fake.on_logout_clicked.assert_called_once_with(purge=True)
+
+
 def test_confirm_logout_cancel_keeps_session(monkeypatch):
     _, fake = _confirm_logout_with(monkeypatch, "cancel")
     fake.on_logout_clicked.assert_not_called()
@@ -133,12 +140,14 @@ def test_confirm_logout_cancel_keeps_session(monkeypatch):
 
 def test_confirm_logout_dialog_contract(monkeypatch):
     """tux Q3: default response is Cancel, Log out is DESTRUCTIVE, Escape
-    closes as cancel."""
+    closes as cancel. nipw-accounts-v1 §2 adds the DESTRUCTIVE 'Delete
+    account data' response; Cancel stays the default either way."""
     d, _ = _confirm_logout_with(monkeypatch, "cancel")
     assert d.default == "cancel", "dialog must default to Cancel (tux Q3)"
     assert d.close_resp == "cancel", "Escape must not log out"
     assert d.appearances.get("logout") == "destructive"
-    assert set(d.responses) == {"cancel", "logout"}
+    assert d.appearances.get("purge") == "destructive"
+    assert set(d.responses) == {"cancel", "logout", "purge"}
 
 
 # --- status-row icon states (sidebar.update_status) ---

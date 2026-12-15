@@ -348,7 +348,10 @@ class MainWindow(Adw.ApplicationWindow):
     def confirm_logout(self):
         """Logout confirmation (spec §C / tux Q3): single AdwAlertDialog,
         default focus Cancel, destructive 'Log out'. Cancel keeps the
-        session; only the logout response runs the existing flow."""
+        session; only the logout response runs the existing flow.
+        'Delete account data' (spec nipw-accounts-v1 §2) additionally wipes
+        every local row owned by this account (kv buckets, outbox, group
+        membership, following, DMs, relay config bucket)."""
         dialog = Adw.AlertDialog(
             heading="Log out of gnostr?",
             body=(
@@ -357,7 +360,9 @@ class MainWindow(Adw.ApplicationWindow):
             ),
         )
         dialog.add_response("cancel", "Cancel")
+        dialog.add_response("purge", "Delete account data")
         dialog.add_response("logout", "Log out")
+        dialog.set_response_appearance("purge", Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_response_appearance("logout", Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_default_response("cancel")
         dialog.set_close_response("cancel")
@@ -365,6 +370,8 @@ class MainWindow(Adw.ApplicationWindow):
         def _resp(d, response):
             if response == "logout":
                 self.on_logout_clicked()
+            elif response == "purge":
+                self.on_logout_clicked(purge=True)
 
         dialog.connect("response", _resp)
         dialog.present(self)
@@ -802,7 +809,8 @@ class MainWindow(Adw.ApplicationWindow):
 
         CreateAccountWindow(self.client, self).present()
 
-    def on_logout_clicked(self):
+    def on_logout_clicked(self, purge=False):
+        pk = getattr(self.client, "my_pubkey", None) or ""
         KeyManager.delete_key()
         # spec nipw-welcome-wizard-v1 §2.1: deleting the account resets the
         # wizard sentinel so a fresh create on this install is offered again.
@@ -814,6 +822,13 @@ class MainWindow(Adw.ApplicationWindow):
             pass
         self.main_stack.set_visible_child_name("login")
         self.client.set_keys(None, None)
+        if purge and pk:
+            # spec nipw-accounts-v1 §2: wipe everything this account owns
+            # locally (after unbind so no path rewrites the bucket).
+            try:
+                self.client.purge_account(pk)
+            except Exception:
+                traceback.print_exc()
         self._stop_appdata_sync()
         self._refresh_key_banner()
 

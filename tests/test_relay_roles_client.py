@@ -195,6 +195,14 @@ def _event():
 # -- legacy migration ----------------------------------------------------------
 
 
+def _persisted(c):
+    """Persisted config view: a bound client writes its per-account bucket
+    (spec nipw-accounts-v1 §2); fall back to the legacy top-level."""
+    with open(c.config_file) as f:
+        data = json.load(f)
+    return data.get("accounts", {}).get(c.my_pubkey, data)
+
+
 def test_legacy_flat_list_migrates_and_persists():
     c = FakeClient()
     with open(c.config_file, "w") as f:
@@ -202,11 +210,13 @@ def test_legacy_flat_list_migrates_and_persists():
     c.load_config()
     assert [e["url"] for e in c.relay_entries] == ["wss://a.example", "wss://z.example"]
     assert all(e["roles"] == ["read", "write"] for e in c.relay_entries)
-    # migrated immediately: the file now carries relay_entries + legacy mirror
-    with open(c.config_file) as f:
-        data = json.load(f)
+    # migrated immediately: the file now carries relay_entries (account
+    # bucket — the client is bound) with both urls enabled
+    data = _persisted(c)
     assert data["relay_entries"][0]["url"] == "wss://a.example"
-    assert sorted(data["relays"]) == ["wss://a.example", "wss://z.example"]
+    assert sorted(
+        gnostr.relay_entries.enabled_urls(data["relay_entries"])
+    ) == ["wss://a.example", "wss://z.example"]
 
 
 def test_entries_config_wins_over_legacy_key():
@@ -281,8 +291,7 @@ def test_add_relay_entry_appends_persists_and_connects():
     assert c.relay_entries[-1]["roles"] == ["read", "write"]
     assert "wss://new.example" in c.connected
     assert ("relay-list-updated",) in c.emitted
-    with open(c.config_file) as f:
-        assert json.load(f)["relay_entries"][-1]["url"] == "wss://new.example"
+    assert _persisted(c)["relay_entries"][-1]["url"] == "wss://new.example"
     # duplicate add is a no-op
     assert c.add_relay_entry("wss://new.example") is False
 
@@ -304,8 +313,7 @@ def test_set_relay_roles_normalizes_and_persists():
         "write",
         "dm",
     ]
-    with open(c.config_file) as f:
-        data = json.load(f)
+    data = _persisted(c)
     entry = [e for e in data["relay_entries"] if e["url"] == BOTH_R][0]
     assert entry["roles"] == ["write", "dm"]
 
@@ -317,12 +325,11 @@ def test_parking_persists_and_closes_connection():
     assert gnostr.relay_entries.entry_for(c.relay_entries, BOTH_R)["enabled"] is False
     assert BOTH_R not in c.relay_urls
     assert both.closed is True
-    with open(c.config_file) as f:
-        data = json.load(f)
+    data = _persisted(c)
     entry = [e for e in data["relay_entries"] if e["url"] == BOTH_R][0]
     assert entry["enabled"] is False
-    # legacy mirror drops the parked url
-    assert BOTH_R not in data["relays"]
+    # the bucket's enabled set drops the parked url
+    assert BOTH_R not in gnostr.relay_entries.enabled_urls(data["relay_entries"])
     # unpark reconnects
     assert c.set_relay_enabled(BOTH_R, True) is True
     assert BOTH_R in c.connected
@@ -334,8 +341,7 @@ def test_move_relay_entry_persists_order():
     assert c.move_relay_entry(BOTH_R, -1) is True
     after = [e["url"] for e in c.relay_entries]
     assert after == [READ_R, BOTH_R, WRITE_R, DM_R, PARK_R]
-    with open(c.config_file) as f:
-        assert [e["url"] for e in json.load(f)["relay_entries"]] == after
+    assert [e["url"] for e in _persisted(c)["relay_entries"]] == after
     # clamped moves are no-ops
     assert c.move_relay_entry(after[0], -1) is False
 

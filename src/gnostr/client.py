@@ -1262,12 +1262,17 @@ class NostrClient(GObject.Object):
             self.probe_tor()
 
     def load_config(self):
+        self._config_payload = {}
+        self._legacy_cfg = {}
         if os.path.exists(self.config_file):
             try:
                 with open(self.config_file, "r") as f:
                     data = json.load(f)
             except Exception:
                 return
+            if not isinstance(data, dict):
+                return
+            self._config_payload = data
             re_ = gnostr.relay_entries.normalize_entries(data.get("relay_entries"))
             if re_:
                 self.relay_entries = re_
@@ -1281,6 +1286,87 @@ class NostrClient(GObject.Object):
             page = data.get("settings_page")
             if isinstance(page, str) and page:
                 self.settings_page = page
+            # Pre-login view = legacy top-level bucket; the first account to
+            # bind adopts it (one-time), later accounts start from defaults.
+            self._legacy_cfg = {
+                "relay_entries": getattr(self, "relay_entries", None),
+                "settings_page": getattr(self, "settings_page", None),
+            }
+
+    def _apply_account_config(self, pub):
+        """Swap relay_entries / settings_page to the bound account's bucket
+        (spec nipw-accounts-v1 §2: relay config is account state, not device
+        state — account B must never inherit account A's relay set).
+        pub=None (logout) restores the pre-login legacy/default view."""
+        payload = dict(getattr(self, "_config_payload", {}) or {})
+        self._config_payload = payload
+        accounts = payload.setdefault("accounts", {})
+        pub = (pub or "").strip().lower()
+        legacy = getattr(self, "_legacy_cfg", {}) or {}
+        if not pub:
+            self.relay_entries = (
+                list(legacy.get("relay_entries") or [])
+                or gnostr.relay_entries.entries_from_legacy(DEFAULT_RELAYS)
+            )
+            self.settings_page = legacy.get("settings_page")
+            return
+        sec = accounts.get(pub)
+        if sec is None:
+            # First login for this account on this install: adopt the legacy
+            # top-level bucket when one exists, else start on defaults.
+            sec = {}
+            if legacy.get("relay_entries"):
+                sec["relay_entries"] = legacy["relay_entries"]
+            if legacy.get("settings_page"):
+                sec["settings_page"] = legacy["settings_page"]
+            accounts[pub] = sec
+            self._legacy_cfg = {}
+            self.save_config()
+        re_ = gnostr.relay_entries.normalize_entries(sec.get("relay_entries"))
+        self.relay_entries = re_ or gnostr.relay_entries.entries_from_legacy(
+            DEFAULT_RELAYS
+        )
+        page = sec.get("settings_page")
+        self.settings_page = page if isinstance(page, str) and page else None
+
+    def purge_account(self, pubkey):
+        """Delete every local row + config bucket belonging to pubkey
+        (spec nipw-accounts-v1 §2 'delete account data'). Shared public
+        caches (events/profiles/zaps) stay — they are not account data.
+        The keyring entry is the caller's job (main.py logout flow).
+        Call AFTER set_keys(None, None) so nothing rewrites the bucket."""
+        pubkey = (pubkey or "").strip().lower()
+        if not pubkey:
+            return 0
+        n = 0
+        try:
+            if getattr(self, "db", None) is not None:
+                n += self.db.purge_account(pubkey)
+        except Exception:
+            traceback.print_exc()
+        gw = getattr(self, "_groups_gateway", None)
+        if gw is not None:
+            try:
+                n += gw.purge_account(pubkey)
+            except Exception:
+                traceback.print_exc()
+        dm = getattr(self, "dm_gateway", None)
+        if dm is not None and getattr(dm, "_our_pubkey_override", pubkey) == pubkey:
+            try:
+                dm.clear_all()
+            except Exception:
+                traceback.print_exc()
+        try:
+            payload = dict(getattr(self, "_config_payload", {}) or {})
+            accounts = payload.get("accounts") or {}
+            if pubkey in accounts:
+                del accounts[pubkey]
+                self._config_payload = payload
+                if (getattr(self, "my_pubkey", None) or "").lower() != pubkey:
+                    self.save_config()
+        except Exception:
+            traceback.print_exc()
+        return n
 
     def set_settings_page(self, page_id):
         """Persist the last-used Settings page (spec §B AC6). No write when
@@ -1296,19 +1382,35 @@ class NostrClient(GObject.Object):
             os.makedirs(d, exist_ok=True)
         try:
             payload = {}
-            if getattr(self, "relay_entries", None):
-                payload["relay_entries"] = self.relay_entries
-                # Legacy mirror so older builds reading "relays" never lose
-                # the set (derived from entries, enabled only).
-                payload["relays"] = gnostr.relay_entries.enabled_urls(
-                    self.relay_entries
-                )
+            accounts = dict(
+                (getattr(self, "_config_payload", {}) or {}).get("accounts") or {}
+            )
+            pub = (getattr(self, "my_pubkey", None) or "").strip().lower()
+            if pub:
+                # Per-account bucket (spec nipw-accounts-v1 §2): relay set
+                # and last settings page follow the account, not the device.
+                accounts[pub] = {
+                    "relay_entries": getattr(self, "relay_entries", None) or [],
+                    "settings_page": getattr(self, "settings_page", None),
+                }
+                payload["accounts"] = accounts
             else:
-                payload["relays"] = list(self.relay_urls)
-            if getattr(self, "settings_page", None):
-                payload["settings_page"] = self.settings_page
+                if getattr(self, "relay_entries", None):
+                    payload["relay_entries"] = self.relay_entries
+                    # Legacy mirror so older builds reading "relays" never
+                    # lose the set (derived from entries, enabled only).
+                    payload["relays"] = gnostr.relay_entries.enabled_urls(
+                        self.relay_entries
+                    )
+                else:
+                    payload["relays"] = list(self.relay_urls)
+                if getattr(self, "settings_page", None):
+                    payload["settings_page"] = self.settings_page
+                if accounts:
+                    payload["accounts"] = accounts
             with open(self.config_file, "w") as f:
                 json.dump(payload, f)
+            self._config_payload = payload
         except Exception:
             pass
 
@@ -1493,6 +1595,25 @@ class NostrClient(GObject.Object):
         if pub is None:
             # Logout: the DM freshness poll must die with the session.
             self.stop_dm_poll()
+        # ACCOUNT SCOPING (spec nipw-accounts-v1 §2): every local store binds
+        # to the signing identity — kv buckets, outbox rows, group membership,
+        # relay config — so nothing account A leaves behind can surface for
+        # account B on the same install.
+        try:
+            if getattr(self, "db", None) is not None:
+                self.db.bind_account(pub or "")
+        except Exception:
+            traceback.print_exc()
+        gw = getattr(self, "_groups_gateway", None)
+        if gw is not None:
+            try:
+                gw.bind_account(pub or "")
+            except Exception:
+                traceback.print_exc()
+        try:
+            self._apply_account_config(pub)
+        except Exception:
+            traceback.print_exc()
         # P2 (#15): signing goes through a SignerBackend. A local key wraps
         # into LocalKeyBackend here so every publish path is backend-routed.
         # Imported lazily: signer imports gnostr.nostr_utils, and client.py is
@@ -4449,6 +4570,9 @@ class NostrClient(GObject.Object):
 
             gw = SQLiteGroupsGateway()
             gw.init_db()
+            # Late creation (first groups-page visit after login): bind the
+            # currently signed-in account so membership rows land scoped.
+            gw.bind_account(getattr(self, "my_pubkey", None) or "")
             self._groups_gateway = gw
         return gw
 
