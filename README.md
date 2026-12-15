@@ -80,7 +80,7 @@ flatpak override --user --env=GST_VAAPI_DRM_DEVICE=/dev/dri/renderD128 tech.livi
 
 ### Tor / Privacy
 
-Gnostr can route all of its traffic (relays, LNURL, media) through a local
+Gnostr can route its traffic (relays, LNURL, media) through a local
 tor SOCKS5 proxy — you run the standard `tor` daemon, gnostr talks to it.
 With the proxy enabled, `.onion` relays work and your IP is hidden from
 clearnet relays.
