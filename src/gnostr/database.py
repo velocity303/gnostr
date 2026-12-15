@@ -391,6 +391,23 @@ class Database:
                 print(f"⚠️ DB zap_totals_for_events Error: {e}")
                 return {}
 
+    def user_zapped_event(self, event_id, pubkey):
+        """True if a verified 9735 receipt exists with sender=pubkey for
+        target_event=event_id. Drives the zap-button highlight (consolidated
+        zap button: highlighted once you've zapped, per zaps-payments-v1 UX)."""
+        if not self.conn or not event_id or not pubkey:
+            return False
+        with self.lock:
+            try:
+                row = self.conn.execute(
+                    "SELECT 1 FROM zaps WHERE target_event=? AND sender=? LIMIT 1",
+                    (event_id, pubkey),
+                ).fetchone()
+                return row is not None
+            except Exception as e:
+                print(f"⚠️ DB user_zapped_event Error: {e}")
+                return False
+
     def zap_totals_for_profiles(self, pubkeys):
         """{recipient_pubkey: msat} over verified receipts."""
         if not self.conn or not pubkeys:

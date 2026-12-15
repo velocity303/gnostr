@@ -359,7 +359,7 @@ class ZapConfirmDialog(Adw.Dialog):
             cb(ok)
 
 
-def start_zap(main_window, pubkey, event=None, goal_relays=None):
+def start_zap(main_window, pubkey, event=None, goal_relays=None, on_zapped=None):
     """Entry point from the post-card / profile-header zap button.
 
     Worker threads do resolve -> metadata gate -> invoice -> pay; dialogs
@@ -370,6 +370,10 @@ def start_zap(main_window, pubkey, event=None, goal_relays=None):
     goal_relays (NIP-75 zap-to-goal, nipw2026-11-zap-goals-v1): when set
     together with event=(goal_id, 9041), the 9734 carries these relays
     verbatim (the goal's relays tag) instead of the wallet write relays.
+
+    on_zapped: optional zero-arg callable invoked on the MAIN thread right
+    after a successful payment (consolidated zap button uses it to
+    highlight the button immediately, before the 9735 receipt lands).
     """
     mw = main_window
     if not getattr(mw, "pub_key", None):
@@ -382,15 +386,18 @@ def start_zap(main_window, pubkey, event=None, goal_relays=None):
         from gnostr.key_manager import run_off_main
 
         def _with_backend(backend):
-            _start_zap_with_backend(mw, pubkey, event, backend, goal_relays)
+            _start_zap_with_backend(mw, pubkey, event, backend, goal_relays,
+                                    on_zapped)
             return False
 
         run_off_main(lambda: wallet_backend_for(mw), _with_backend)
         return
-    _start_zap_with_backend(mw, pubkey, event, mw._zap_backend, goal_relays)
+    _start_zap_with_backend(mw, pubkey, event, mw._zap_backend, goal_relays,
+                            on_zapped)
 
 
-def _start_zap_with_backend(mw, pubkey, event, backend, goal_relays=None):
+def _start_zap_with_backend(mw, pubkey, event, backend, goal_relays=None,
+                            on_zapped=None):
     from gnostr.zaps.send import ZapFlow
 
     if backend is None:
@@ -446,6 +453,8 @@ def _start_zap_with_backend(mw, pubkey, event, backend, goal_relays=None):
                 toast(_error_copy(e))
                 return
             toast(f"Zapped {prepared['sats']:,} sats")
+            if on_zapped is not None:
+                idle(on_zapped)
 
         spawn(worker)
 
