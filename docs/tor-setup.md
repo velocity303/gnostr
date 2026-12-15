@@ -28,9 +28,11 @@ direct connection behind your back.
   §6). Because the resolver is pinned once per process: ON at startup =
   proxied, ON→OFF mid-session = instant, **OFF→ON mid-session = restart
   gnostr**.
-- **YouTube** (yt-dlp local mux): yt-dlp is invoked with its own
-  `--proxy socks5h://…` pointing at the same SOCKS port; the muxed file
-  plays locally.
+- **YouTube** (yt-dlp local mux): yt-dlp gets `--proxy socks5h://…` (same
+  SOCKS port) **only for `.onion` media hosts**; clearnet hosts like YouTube
+  go direct because tor exit IPs are blocked/throttled there - proxying them
+  breaks playback for no privacy gain. The muxed file plays locally either
+  way.
 
 What tor then does with those streams is tor's business: gnostr shares
 tor's circuits (no per-relay circuit isolation) and never resolves or
@@ -151,8 +153,9 @@ Media takes two paths, both proxied when the toggle is on:
   instant (the resolver re-reads the env per lookup). Note `all_proxy`
   does *not* work here: glib-networking's env module only reads
   `http_proxy`/`https_proxy`/`no_proxy`.
-- **YouTube (yt-dlp local mux):** yt-dlp is invoked with
-  `--proxy socks5h://127.0.0.1:9050` and the muxed file plays locally.
+- **YouTube (yt-dlp local mux):** yt-dlp gets
+  `--proxy socks5h://127.0.0.1:9050` only for `.onion` media hosts; clearnet
+  hosts (YouTube) download direct since tor exits are blocked there.
 
 Verify nothing leaks while a video plays — every media TCP connection should
 be to the SOCKS port, never to a media host:

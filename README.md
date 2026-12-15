@@ -86,7 +86,7 @@ With the proxy enabled, `.onion` relays work and your IP is hidden from
 clearnet relays.
 
 > **Note — what the proxy is for:** routing *everything* through tor is not
-> the goal. It exists so  relays and media work (their hostnames go
+> the goal. It exists so `.onion` relays and media work (their hostnames go
 > to tor untouched and never hit your local resolver) and so clearnet relay
 > connections hide your IP. Some clearnet traffic deliberately bypasses the
 > proxy because tor exit nodes are blocked or heavily throttled there —
