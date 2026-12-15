@@ -309,9 +309,17 @@ class ArticlesPage(Gtk.Box):
         box.set_margin_start(12)
         box.set_margin_end(12)
 
-        title = Gtk.Label(label=card.title or card.d)
+        # G13 wrap contract (AW-G13, ui/AGENTS.md): WORD_CHAR breaks a
+        # single over-long word (bare URL), max_width_chars=1 keeps the
+        # natural width tiny so the row — not the label — sets the column.
+        title = Gtk.Label(
+            label=card.title or card.d,
+            wrap=True,
+            wrap_mode=Pango.WrapMode.WORD_CHAR,
+            max_width_chars=1,
+            hexpand=True,
+        )
         title.add_css_class("heading")
-        title.set_wrap(True)
         title.set_xalign(0)
         box.append(title)
 
@@ -341,10 +349,14 @@ class ArticlesPage(Gtk.Box):
             )
 
         if card.summary:
-            summ = Gtk.Label(label=card.summary)
-            summ.set_wrap(True)
+            summ = Gtk.Label(
+                label=card.summary,
+                wrap=True,
+                wrap_mode=Pango.WrapMode.WORD_CHAR,
+                max_width_chars=1,
+                hexpand=True,
+            )
             summ.set_xalign(0)
-            summ.set_max_width_chars(80)
             summ.add_css_class("dim-label")
             box.append(summ)
 
@@ -593,17 +605,43 @@ class ArticleReaderPage(Gtk.Box):
             body.append(img_box)
             from ..renderer import ImageLoader
 
+            # AW-G13 cover fix: the loader's window_ref-less fallback
+            # hardcodes 600 px, so on a 360 px phone the height request was
+            # computed for a 600 px render and the CONTAIN picture
+            # letterboxed. Pass the real clamp column: the clamp caps at
+            # _READING_CLAMP_MAX, the body box carries 12 px side margins.
+            # An unmapped or mocked window (width <= 0 / non-int) falls back
+            # to the clamp max minus the same margins.
+            try:
+                win_w = int(self.main_window.get_width())
+            except (TypeError, ValueError, AttributeError):
+                win_w = 0
+            cover_width = (
+                min(_READING_CLAMP_MAX, win_w) if win_w > 0 else _READING_CLAMP_MAX
+            ) - 24
             ImageLoader.load_image_into_widget(
-                card.image, img_box, None,
+                card.image,
+                img_box,
+                None,
                 author_pk=card.pubkey,
+                width_hint=cover_width,
             )
 
-        content = Gtk.Label()
-        content.set_wrap(True)
+        # G13 wrap contract (AW-G13, strategy article-width §4.1): the old
+        # max_width_chars=90 cap let a long unbreakable token (bare URL,
+        # base64, code-fence line) push the label's natural width past the
+        # NEVER-hpolicy viewport, where it clipped. max_width_chars=1 +
+        # WORD_CHAR + hexpand makes the clamp column the wrap width and
+        # breaks mid-word only when one word exceeds it.
+        content = Gtk.Label(
+            wrap=True,
+            wrap_mode=Pango.WrapMode.WORD_CHAR,
+            max_width_chars=1,
+            hexpand=True,
+        )
         content.set_selectable(True)
         content.set_xalign(0)
         content.set_yalign(0)
-        content.set_max_width_chars(90)
         # Hero -> body gap: 12 px margin on top of the container's 12 px
         # spacing = the 24 px section gap §3.2 sanctions (lists stay at 12).
         content.set_margin_top(12)
@@ -1082,11 +1120,14 @@ class ArticleReaderPage(Gtk.Box):
             line.add_css_class("dim-label")
             line.set_xalign(0)
             box.append(line)
-            text = Gtk.Label()
-            text.set_wrap(True)
+            text = Gtk.Label(
+                wrap=True,
+                wrap_mode=Pango.WrapMode.WORD_CHAR,
+                max_width_chars=1,
+                hexpand=True,
+            )
             text.set_selectable(True)
             text.set_xalign(0)
-            text.set_max_width_chars(80)
             # Same rule as the body label: markup only via set_markup.
             text.set_markup(markup.emphasis_to_pango(
                 GLib.markup_escape_text(info.content or "")))

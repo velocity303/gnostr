@@ -1056,7 +1056,13 @@ class ImageLoader:
 
     @staticmethod
     def load_image_into_widget(
-        url, container, spinner, window_ref=None, max_height=None, author_pk=None
+        url,
+        container,
+        spinner,
+        window_ref=None,
+        max_height=None,
+        author_pk=None,
+        width_hint=None,
     ):
         def on_ready(texture):
             # NIPW-P1-FIX Bug B: this callback can fire MORE THAN ONCE for
@@ -1078,7 +1084,13 @@ class ImageLoader:
                 ratio = width / height if height > 0 else 1.0
 
                 available_width = 600
-                if window_ref:
+                if width_hint:
+                    # AW-G13: explicit column width from the caller (the
+                    # article reader passes its clamp column). Wins over
+                    # the window_ref heuristic; callers that pass nothing
+                    # keep the previous behavior untouched.
+                    available_width = width_hint
+                elif window_ref:
                     win_w = window_ref.get_width()
                     if win_w < 650:
                         available_width = win_w - 40
