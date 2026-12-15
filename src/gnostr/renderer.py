@@ -397,6 +397,29 @@ class ContentRenderer:
             position_row.append(position_scale)
             position_row.append(position_label)
             position_row.append(mute_btn)
+            # VID-S1: expand button — hidden until a pipeline exists
+            # (revealed in on_ready). Tapping before playback starts
+            # playback and auto-enters the stage on delivery.
+            expand_btn = Gtk.Button(icon_name="view-fullscreen-symbolic")
+            expand_btn.set_tooltip_text("Expand")
+            expand_btn.set_visible(False)
+
+            def _on_expand(_btn):
+                v = VideoPlayer._find_video(video_area)
+                if v is not None and getattr(v, "_pipeline", None) is not None:
+                    if ContentRenderer._activation_gated(window_ref):
+                        return
+                    VideoPlayer.stage_enter(window_ref, video_area)
+                else:
+                    video_area._pending_stage_enter = True
+                    ContentRenderer._start_playback(
+                        video_area, url, window_ref, original_url,
+                        is_gif, author_pk,
+                    )
+
+            expand_btn.connect("clicked", _on_expand)
+            video_area._expand_btn = expand_btn
+            position_row.append(expand_btn)
             video_box.append(position_row)
 
         controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -1528,6 +1551,14 @@ class VideoPlayer:
                 container.append(video)
                 delivered.append(video)
                 VideoPlayer._start_position_timer(container, video)
+                # VID-S1: a pipeline now exists — reveal the expand button,
+                # and honour an expand tap that arrived before delivery.
+                expand = getattr(container, "_expand_btn", None)
+                if expand is not None:
+                    expand.set_visible(True)
+                if getattr(container, "_pending_stage_enter", False):
+                    container._pending_stage_enter = False
+                    VideoPlayer.stage_enter(window_ref, container)
                 if autoplay and hasattr(video, "_pipeline"):
                     if gated:
                         VideoPlayer._attach_buffer_label(container, video, spinner)
@@ -2193,8 +2224,13 @@ class VideoPlayer:
                 VideoPlayer._cache.move_to_end(cache_key or url)
                 # Tear down oldest players so decoders don't accumulate on mobile.
                 # The evicted widget is scrolled out of view; it will re-create if revisited.
+                # VID-S1: staged (expanded) players are pinned — the victim scan
+                # skips them; if everything left is staged nothing is evicted.
                 while len(VideoPlayer._cache) > VideoPlayer._CACHE_MAX:
-                    old_url, old_video = VideoPlayer._cache.popitem(last=False)
+                    old_url = VideoPlayer._pick_eviction_victim()
+                    if old_url is None:
+                        break  # every remaining player is expanded — never evict
+                    old_video = VideoPlayer._cache.pop(old_url)
                     _vlog(
                         f"🎬[PERF] evicting player: {old_url[:60]} "
                         f"(cache={len(VideoPlayer._cache)}/{VideoPlayer._CACHE_MAX})\n"
@@ -2270,6 +2306,8 @@ class VideoPlayer:
         for video in players:
             if getattr(video, "_pipeline", None) is None:
                 continue  # dead widget (evicted pipeline)
+            if getattr(video, "_staged", False):
+                continue  # VID-S1: expanded in the VideoStage — never sweep
             try:
                 pos = video.translate_coordinates(scrolled, 0, 0)
                 if pos is None:
@@ -2293,7 +2331,70 @@ class VideoPlayer:
         with VideoPlayer._lock:
             players = list(VideoPlayer._cache.values())
         for video in players:
+            if getattr(video, "_staged", False):
+                continue  # VID-S1: expanded in the VideoStage — never sweep
             _pause_for_viewport(video)
+
+    # ------------------------------------------------------------- VID-S1
+    # VideoStage (in-app expand overlay) pin helpers. The pin flag
+    # (_staged) exempts the expanded player from the viewport sweep,
+    # pause_all_playing, and LRU eviction; stage_exit clears it in a
+    # finally so a raise inside exit can never leak the pin.
+
+    @staticmethod
+    def _cache_key_for(video):
+        """Reverse lookup: the cache key whose value is this widget."""
+        with VideoPlayer._lock:
+            for key, cached in VideoPlayer._cache.items():
+                if cached is video:
+                    return key
+        return None
+
+    @staticmethod
+    def _pick_eviction_victim():
+        """First (LRU) cache key whose player is not staged in the
+        VideoStage; None when every entry is pinned (VID-S1). The caller
+        holds _lock — this must not re-acquire the non-reentrant lock."""
+        for key, video in VideoPlayer._cache.items():
+            if not getattr(video, "_staged", False):
+                return key
+        return None
+
+    @staticmethod
+    def stage_enter(window_ref, video_area):
+        """Expand video_area's card into the window's VideoStage.
+
+        Pins the player (_staged) and LRU-touches it so the expanded
+        pipeline cannot be evicted or swept while the user watches it.
+        Reparent only — the pipeline is never touched.
+        """
+        stage = getattr(window_ref, "video_stage", None)
+        if stage is None or stage.is_staged():
+            return False
+        video_box = video_area.get_parent()
+        if video_box is None:
+            return False
+        video = VideoPlayer._find_video(video_area)
+        if video is not None and getattr(video, "_pipeline", None) is not None:
+            video._staged = True
+            key = VideoPlayer._cache_key_for(video)
+            if key is not None:
+                with VideoPlayer._lock:
+                    VideoPlayer._cache.move_to_end(key)
+        return stage.enter(video_box)
+
+    @staticmethod
+    def stage_exit(window_ref):
+        """Return the staged card to its card and unpin the player."""
+        stage = getattr(window_ref, "video_stage", None)
+        if stage is None or not stage.is_staged():
+            return False
+        video = stage.staged_video()
+        try:
+            return stage.exit()
+        finally:
+            if video is not None:
+                video._staged = False
 
     @staticmethod
     def _inspect_pipeline(pipeline, url):

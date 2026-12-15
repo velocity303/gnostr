@@ -14,11 +14,12 @@ from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
 from .key_manager import KeyManager, load_key_async
-from .renderer import ContentRenderer, ImageLoader
+from .renderer import ContentRenderer, ImageLoader, VideoPlayer
 from .ui import nav as nav_util
 from .ui.feed_view import FeedView
 from .ui.post_widget import PostWidget, TrustStubWidget
 from .ui.sidebar import Sidebar
+from .ui.video_stage import VideoStage
 from .util import collapse as collapse_util
 
 # Ensure package imports work when run as __main__
@@ -159,7 +160,15 @@ class MainWindow(Adw.ApplicationWindow):
         self.key_banner.set_revealed(False)
         self.key_banner.connect("button-clicked", self._on_key_banner_backup)
         self._root_box.append(self.key_banner)
-        self.toast_overlay.set_child(self._root_box)
+        # VID-S1: VideoStage overlay — the in-app expand covers the whole
+        # window content (root_box is its child); toasts live in the outer
+        # ToastOverlay so they always stay above the stage. Hidden until
+        # enter(); the exit button routes through VideoPlayer.stage_exit.
+        self.stage_overlay = Gtk.Overlay()
+        self.stage_overlay.set_child(self._root_box)
+        self.video_stage = VideoStage(on_exit=lambda: VideoPlayer.stage_exit(self))
+        self.stage_overlay.add_overlay(self.video_stage)
+        self.toast_overlay.set_child(self.stage_overlay)
 
         # 2. Main Stack (inside the root box, below the banner)
         # vexpand is REQUIRED: Gtk.Box gives slack space only to vexpand
@@ -2015,6 +2024,9 @@ class GnostrApp(Adw.Application):
             # (@text_color), dimmed so it reads as a note, not an error shout.
             ".video-unsupported { color: alpha(@text_color, 0.75);"
             " padding: 8px 12px; font-size: 0.95em; }"
+            # VID-S1: VideoStage backdrop — near-opaque black so the expanded
+            # video reads as the only content (letterbox bars included).
+            ".video-stage-backdrop { background-color: rgba(0, 0, 0, 0.96); }"
             # DRAFTS-ACCENT: libadwaita flattens headerbar buttons
             # (button.flat), so a bare .suggested-action there renders
             # white-on-transparent (measured on Librem 5). Re-assert the
