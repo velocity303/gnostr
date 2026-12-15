@@ -3,6 +3,7 @@ install_data(
   [
     '__init__.py',
     'sidebar.py',
+    'video_stage.py',
     'onboarding.py',
     'welcome.py',
     'feed_view.py',
