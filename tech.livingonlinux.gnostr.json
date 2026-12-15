@@ -154,13 +154,13 @@
             "name": "yt-dlp",
             "buildsystem": "simple",
             "build-commands": [
-                "pip3 install --verbose --prefix=/app --no-deps --no-build-isolation yt_dlp-2026.10.21-py3-none-any.whl"
+                "pip3 install --verbose --prefix=/app --no-deps --no-build-isolation yt_dlp-2026.12.12-py3-none-any.whl"
             ],
             "sources": [
                 {
                     "type": "file",
-                    "url": "https://files.pythonhosted.org/packages/b7/75/ae700ddc7e0b1095fd06cf7e251627dcf4cafcaff460cce92cdc08023b13/yt_dlp-2026.10.21-py3-none-any.whl",
-                    "sha256": "94a3a3e2c423129d0bbd2f1be000c4171fa1226c29e251c84aff868f2851c247"
+                    "url": "https://files.pythonhosted.org/packages/c8/b0/648ddb4e9c0a03af66f85e363f8034def1ca281c48e73118238e00676299/yt_dlp-2026.12.12-py3-none-any.whl",
+                    "sha256": "76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974"
                 }
             ]
         },
