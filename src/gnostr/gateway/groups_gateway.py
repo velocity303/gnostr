@@ -60,6 +60,9 @@ class SQLiteGroupsGateway:
         self.db_path = db_path or GLib.get_user_data_dir() + "/gnostr/gnostr.db"
         self.lock = threading.Lock()
         self.conn = None
+        # Account scoping (spec nipw-accounts-v1 §2): membership rows carry
+        # the pubkey that joined; "" = unbound legacy bucket.
+        self._acct = ""
 
     # -- lifecycle ---------------------------------------------------------
 
@@ -108,6 +111,7 @@ class SQLiteGroupsGateway:
             )
             self.conn.commit()
             self._migrate_relay_keys()
+            self._migrate_membership_pk()
         except Exception:
             traceback.print_exc()
 
@@ -164,6 +168,74 @@ class SQLiteGroupsGateway:
                     (raw, gid),
                 )
         self.conn.commit()
+
+    def _migrate_membership_pk(self):
+        """ACCOUNT SCOPING (spec nipw-accounts-v1 §2): group_membership gains
+        a pubkey column in the PK so two accounts on one install can join the
+        same group independently. Legacy rows keep "" and are backfilled to
+        the first account that binds. Idempotent (PRAGMA-gated)."""
+        if not self.conn:
+            return
+        cols = [
+            d[1]
+            for d in self.conn.execute("PRAGMA table_info(group_membership)").fetchall()
+        ]
+        if "pubkey" in cols:
+            return
+        self.conn.executescript(
+            """
+            CREATE TABLE group_membership_scoped (
+                pubkey TEXT NOT NULL DEFAULT '',
+                relay TEXT NOT NULL,
+                group_id TEXT NOT NULL,
+                state TEXT,
+                updated_at INTEGER,
+                PRIMARY KEY (pubkey, relay, group_id)
+            );
+            INSERT OR IGNORE INTO group_membership_scoped
+                (relay, group_id, state, updated_at)
+                SELECT relay, group_id, state, updated_at FROM group_membership;
+            DROP TABLE group_membership;
+            ALTER TABLE group_membership_scoped RENAME TO group_membership;
+            """
+        )
+        self.conn.commit()
+
+    def bind_account(self, pubkey):
+        """Bind membership state to the signed-in account ("" = logout).
+        First bind after upgrade backfills legacy ("" ) rows to this account."""
+        pubkey = (pubkey or "").strip().lower()
+        if pubkey == self._acct:
+            return
+        self._acct = pubkey
+        if not self.conn or not pubkey:
+            return
+        try:
+            with self.lock:
+                self.conn.execute(
+                    "UPDATE group_membership SET pubkey = ? "
+                    "WHERE pubkey = '' OR pubkey IS NULL",
+                    (pubkey,),
+                )
+                self.conn.commit()
+        except Exception:
+            traceback.print_exc()
+
+    def purge_account(self, pubkey):
+        """Delete every membership row belonging to pubkey."""
+        pubkey = (pubkey or "").strip().lower()
+        if not self.conn or not pubkey:
+            return 0
+        try:
+            with self.lock:
+                n = self.conn.execute(
+                    "DELETE FROM group_membership WHERE pubkey = ?", (pubkey,)
+                ).rowcount
+                self.conn.commit()
+                return n
+        except Exception:
+            traceback.print_exc()
+            return 0
 
     def close(self):
         with self.lock:
@@ -369,8 +441,9 @@ class SQLiteGroupsGateway:
             with self.lock:
                 self.conn.execute(
                     "INSERT OR REPLACE INTO group_membership"
-                    " (relay, group_id, state, updated_at) VALUES (?, ?, ?, ?)",
-                    (relay, group_id, state, int(time.time())),
+                    " (pubkey, relay, group_id, state, updated_at)"
+                    " VALUES (?, ?, ?, ?, ?)",
+                    (self._acct, relay, group_id, state, int(time.time())),
                 )
                 self.conn.commit()
         except Exception:
@@ -379,13 +452,15 @@ class SQLiteGroupsGateway:
     def get_membership(self, relay, group_id):
         """'member' | 'pending' | 'left' | None. NIPW-P3-FIX-4: relay key
         normalized — a row written via one relay-string form is readable
-        from any other form of the same relay."""
+        from any other form of the same relay. ACCOUNT SCOPING (spec
+        nipw-accounts-v1 §2): only the bound account's row is visible."""
         relay = _norm_relay(relay)
         try:
             with self.lock:
                 row = self.conn.execute(
-                    "SELECT state FROM group_membership WHERE relay=? AND group_id=?",
-                    (relay, group_id),
+                    "SELECT state FROM group_membership"
+                    " WHERE pubkey=? AND relay=? AND group_id=?",
+                    (self._acct, relay, group_id),
                 ).fetchone()
                 return row[0] if row else None
         except Exception:
