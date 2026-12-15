@@ -83,7 +83,18 @@ flatpak override --user --env=GST_VAAPI_DRM_DEVICE=/dev/dri/renderD128 tech.livi
 Gnostr can route all of its traffic (relays, LNURL, media) through a local
 tor SOCKS5 proxy — you run the standard `tor` daemon, gnostr talks to it.
 With the proxy enabled, `.onion` relays work and your IP is hidden from
-clearnet relays. Quick start:
+clearnet relays.
+
+> **Note — what the proxy is for:** routing *everything* through tor is not
+> the goal. It exists so  relays and media work (their hostnames go
+> to tor untouched and never hit your local resolver) and so clearnet relay
+> connections hide your IP. Some clearnet traffic deliberately bypasses the
+> proxy because tor exit nodes are blocked or heavily throttled there —
+> most importantly YouTube downloads (yt-dlp), which fail outright when
+> routed through tor. The proxy is a privacy route for onion/clearnet
+> relays, not a blanket anonymizer for every media host.
+
+Quick start:
 
 ```bash
 sudo dnf install tor        # or: apt install tor / pacman -S tor
