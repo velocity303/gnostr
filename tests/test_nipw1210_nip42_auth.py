@@ -305,6 +305,7 @@ def _relay_ns():
         "_solicit_challenge",
         "_maybe_handle_challenge",
         "_maybe_handle_auth_frame",
+        "_answer_bare_token",
         "_answer_challenge",
         "_remember_event",
         "_defer_event_for_auth",
@@ -472,13 +473,16 @@ def test_auth_frame_challenge_answered():
 def test_auth_frame_bare_token_ignored():
     """aggr.nostr.land (live probe 2026-12-10) sends ["AUTH", <uuid>] — a
     non-standard bare token, not a kind-22242 challenge. It must be
-    ignored, never answered (spec §5: never AUTH to a non-challenge)."""
+    ignored, never answered, UNTIL this very connection has been told
+    auth-required (buzz's Rust relay uses bare tokens; spec §5's
+    unprompted-auth guard is kept by the _auth_required gate)."""
     ns = _relay_ns()
     r = FakeRelay(signer=_fixed_signer)
     _bind(
         r,
         ns,
         "_maybe_handle_auth_frame",
+        "_answer_bare_token",
         "_answer_challenge",
         "_nip11_relay_pk",
         "_nip11_cached_doc",
@@ -486,6 +490,35 @@ def test_auth_frame_bare_token_ignored():
     assert r._maybe_handle_auth_frame("acc1642d-b5fd-400b-8078-c62ced1fce40") is False
     assert r._maybe_handle_auth_frame(None) is False
     assert r.ws.frames_of("AUTH") == []
+
+
+def test_auth_frame_bare_token_answered_after_auth_required():
+    """buzz (live probe 2026-12-15): after the relay demands auth-required,
+    its AUTH frame carries a bare hex token; the client must answer with a
+    kind-22242 event tagged [relay, challenge] on the same socket."""
+    ns = _relay_ns()
+    r = FakeRelay(signer=_fixed_signer)
+    _bind(
+        r,
+        ns,
+        "_maybe_handle_auth_frame",
+        "_answer_bare_token",
+        "_answer_challenge",
+        "_nip11_relay_pk",
+        "_nip11_cached_doc",
+    )
+    r._auth_required = True
+    token = "0f8109a18ea46694a941543eb64b7d2b623ce84de74e873876d7bc26546b8f86"
+    assert r._maybe_handle_auth_frame(token) is True
+    auth = r.ws.frames_of("AUTH")
+    assert len(auth) == 1
+    ev = auth[0][1]
+    assert ev["kind"] == 22242
+    assert ["relay", r.url] in ev["tags"]
+    assert ["challenge", token] in ev["tags"]
+    # second frame while inflight: ignored (single in-flight AUTH)
+    assert r._maybe_handle_auth_frame(token) is False
+    assert len(r.ws.frames_of("AUTH")) == 1
 
 
 def test_challenge_phishing_guard_drops_foreign_relay_key():

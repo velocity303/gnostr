@@ -813,13 +813,59 @@ class NostrRelay(GObject.Object):
         """AUTH-frame handler (NIP-42: the relay may send the challenge
         event in an AUTH message). Anything that is not a valid kind-22242
         challenge for THIS connection — e.g. aggr.nostr.land's non-standard
-        bare-UUID token — is ignored, never answered (spec §5)."""
+        bare-UUID token — is ignored, never answered (spec §5).
+
+        Exception: a bare-token AUTH frame is answered when this connection
+        has ALREADY been told auth-required (buzz's Rust relay sends
+        ["AUTH", <token>] instead of a signed challenge event). The token
+        is single-use and bound to this socket, and we only ever answer
+        after the relay itself demanded auth, so an unrelated relay cannot
+        make us authenticate unprompted."""
         if isinstance(raw, str):
             try:
                 raw = json.loads(raw)
             except (ValueError, TypeError):
-                return False
+                return self._answer_bare_token(raw)
         return self._answer_challenge(raw)
+
+    def _answer_bare_token(self, token):
+        """Answer a non-standard bare-token NIP-42 challenge (buzz): build
+        the kind-22242 response directly from the token — same wire shape
+        _answer_challenge produces from a signed challenge event."""
+        if not isinstance(token, str) or not (8 <= len(token) <= 128):
+            return False
+        if not all(c.isalnum() or c in "-_" for c in token):
+            return False
+        if self._authenticated or getattr(self, "_auth_inflight", False):
+            return False
+        if not getattr(self, "_auth_required", False):
+            # relay never demanded auth on this connection: ignore.
+            return False
+        signer = getattr(self, "_sign_auth", None)
+        if not callable(signer):
+            return False
+        unsigned = {
+            "created_at": int(time.time()),
+            "kind": 22242,
+            # NIP-42 wire order: relay tag first, then challenge tag.
+            "tags": [["relay", self.url], ["challenge", token]],
+            "content": "",
+        }
+        try:
+            signed = signer(unsigned)
+        except Exception:
+            signed = None
+        if not isinstance(signed, dict) or not signed.get("sig"):
+            print(f"[relay] {self.url} bare-token NIP-42 AUTH signing failed")
+            return False
+        try:
+            self.ws.send(json.dumps(["AUTH", signed]))
+        except Exception:
+            return False
+        self._auth_event_id = signed.get("id")
+        self._auth_inflight = True
+        print(f"[relay] {self.url} answered bare NIP-42 token (non-standard)")
+        return True
 
     def _answer_challenge(self, challenge_event):
         """Shared NOTICE/AUTH-frame answer path: verify via auth42, sign,
