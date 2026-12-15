@@ -27,6 +27,7 @@ from . import proxy_opener
 from . import media_resolver
 from . import video_probe
 from . import proxy_env
+from . import proxy_settings
 from .markup import emphasis_to_pango
 
 # VID-DECODE-UX: translatable UI strings. At runtime gnostr.in calls
@@ -1002,9 +1003,12 @@ def _youtube_download(url):
         # VID-PROXY-MEDIA: yt-dlp speaks the curl dialect — socks5h when
         # remote DNS is on (default) so .onion hostnames go to tor verbatim.
         # Read at call time: a Settings toggle applies to the next download.
-        dl_proxy = proxy_env.socks_dl_url()
-        if dl_proxy:
-            cmd += ["--proxy", dl_proxy]
+        # Onion hosts only: clearnet media (YouTube) is blocked or throttled
+        # from tor exits, so proxying it breaks playback for zero gain.
+        if proxy_settings.host_is_onion(url):
+            dl_proxy = proxy_env.socks_dl_url()
+            if dl_proxy:
+                cmd += ["--proxy", dl_proxy]
         cmd.append(url)
         subprocess.run(
             cmd,

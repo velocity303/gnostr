@@ -145,3 +145,40 @@ def test_build_and_deliver_caches_under_cache_key():
         cache_key="https://youtu.be/abc",
     )
     assert "https://youtu.be/abc" in r.VideoPlayer._cache
+
+
+def test_youtube_download_no_proxy_for_clearnet(tmp_path):
+    """Tor-exit block regression: clearnet media must never get --proxy.
+
+    YouTube blocks/throttles tor exit IPs, so routing yt-dlp through the
+    SOCKS proxy (proxy-enabled on) broke playback on the Librem 5.
+    """
+    import gnostr.renderer as r
+
+    with (
+        patch.object(r, "_youtube_cache_dir", return_value=str(tmp_path)),
+        patch.object(r.subprocess, "run") as run,
+        patch.object(
+            r.proxy_env, "socks_dl_url", return_value="socks5h://127.0.0.1:9050"
+        ),
+    ):
+        r._youtube_download("https://youtu.be/x")
+    cmd = run.call_args.args[0]
+    assert "--proxy" not in cmd
+
+
+def test_youtube_download_proxies_onion_media(tmp_path):
+    """VID-PROXY-MEDIA intent preserved: .onion media hosts keep socks5h."""
+    import gnostr.renderer as r
+
+    with (
+        patch.object(r, "_youtube_cache_dir", return_value=str(tmp_path)),
+        patch.object(r.subprocess, "run") as run,
+        patch.object(
+            r.proxy_env, "socks_dl_url", return_value="socks5h://127.0.0.1:9050"
+        ),
+    ):
+        r._youtube_download("http://abcdefghij23456789.onion/clip.mp4")
+    cmd = run.call_args.args[0]
+    assert "--proxy" in cmd
+    assert "socks5h://127.0.0.1:9050" in cmd
