@@ -57,6 +57,15 @@
   </requires>
 
   <releases>
+    <release version="0.3.0" date="2026-11-19">
+      <description>
+        <p>Zaps v1: send zaps over NWC Lightning wallets, with verified zap receipts (NIP-57) and zap totals on posts.</p>
+        <p>Tor v1: relay and media traffic can route through Tor with a live status indicator and proxy settings.</p>
+        <p>Relay settings overhaul: per-relay roles and routing, NIP-65 markers, and a redesigned four-page Settings window.</p>
+        <p>Purephone FLX1 video: NV12-direct and zero-copy dmabuf playback tiers eliminate most playback stutter.</p>
+        <p>Stability: startup hangs fixed (async keyring, SQLite WAL + batched writes), settings-freeze and zap-flood lockups resolved.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-10-21">
       <description>
         <p>Rich composer: bold/italic markup, image and video attachments with thumbnails, drag-and-drop and paste.</p>
