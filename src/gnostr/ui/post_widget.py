@@ -181,7 +181,7 @@ class PostWidget(Adw.Bin):
             # Excluding it made the zap icon vanish when opening a thread
             # (regression found in feed-vs-thread parity check).
             if my_pk and pubkey != my_pk and zapable_profile(author):
-                _lbl, self.btn_zap = mk_met(
+                self.lbl_zap, self.btn_zap = mk_met(
                     "thunderbolt-symbolic",
                     ("battery-level-symbolic", "emblem-money-symbolic"),
                     "",
@@ -189,12 +189,17 @@ class PostWidget(Adw.Bin):
         except Exception:
             self.btn_zap = None
 
-        # Zap total chip (spec zaps-payments-v1 §1.4 deliverable 3): bolt +
-        # Σ sats of VERIFIED receipts for this post; tap -> zapper list.
+        # Consolidated zap button (UX request 2026-12): ONE button per post —
+        # the zap button itself carries the Σ-sats total (set_zap_total) and
+        # gains the .zap-active highlight once the current user has a verified
+        # receipt for this event. The old separate total chip survives ONLY as
+        # a read-only fallback for posts that can't be zapped from here (own
+        # posts / LNURL not yet cached) but already have known totals.
         # Created lazily by set_zap_total() — absent at zero, so an
         # unverified zap is indistinguishable from absent (the zaps table
         # only ever holds verified rows).
-        self.lbl_zap = None
+        if self.btn_zap is None:
+            self.lbl_zap = None
         self.btn_zap_total = None
 
         footer.append(self.btn_reply)
@@ -241,6 +246,19 @@ class PostWidget(Adw.Bin):
                 # Zap is wired for the hero too (see creation note above):
                 # the thread root must be zappable from the thread view.
                 self.btn_zap.connect("clicked", self._on_zap)
+                # Highlight if this user already has a verified receipt for
+                # this post (consolidated-button UX: tap = zap again, the
+                # highlight is the "already zapped" affordance).
+                try:
+                    if self.main_window.db.user_zapped_event(event_id, my_pk):
+                        self._set_zapped_style(True)
+                except Exception:
+                    pass
+                # Long-press keeps the zapper-list entry point that the old
+                # separate total chip provided (tap stays = zap flow).
+                lp = Gtk.GestureLongPress()
+                lp.connect("pressed", lambda *a: self._on_zap_total(None))
+                self.btn_zap.add_controller(lp)
             if not is_hero:
                 self.btn_repost.connect("clicked", self._on_repost)
                 self.btn_reply.connect("clicked", self._on_reply)
@@ -502,11 +520,45 @@ class PostWidget(Adw.Bin):
         kind = ev.get("kind", 1) if ev else 1
         from ..zaps.ui import start_zap
 
-        start_zap(self.main_window, self.pubkey, event=(self.event_id, kind))
+        start_zap(
+            self.main_window,
+            self.pubkey,
+            event=(self.event_id, kind),
+            on_zapped=self.mark_zapped,
+        )
+
+    def _set_zapped_style(self, on):
+        """Toggle the .zap-active highlight on the consolidated zap button.
+        'flat' is re-asserted because set_css_classes replaces the list."""
+        if getattr(self, "btn_zap", None) is None:
+            return
+        classes = [c for c in self.btn_zap.get_css_classes()
+                   if c not in ("zap-active", "flat")]
+        classes.append("flat")
+        if on:
+            classes.append("zap-active")
+        self.btn_zap.set_css_classes(classes)
+
+    def mark_zapped(self):
+        """Public: this user's zap for this post succeeded (called from the
+        zap flow on payment success, and from main.on_zap_received when our
+        own verified receipt lands). Highlight + refresh the total."""
+        self._set_zapped_style(True)
+        try:
+            totals = self.main_window.db.zap_totals_for_events([self.event_id])
+            self.set_zap_total(totals.get(self.event_id, 0) // 1000)
+        except Exception:
+            pass
 
     def set_zap_total(self, sats):
-        """Show/refresh the zap-total chip (bolt + Σ sats of verified
-        receipts). sats<=0 removes the chip — no 'maybe zap' state."""
+        """Show/refresh the Σ sats of verified receipts. Consolidated UX:
+        the total renders INSIDE the zap button's label when one exists;
+        the separate read-only chip is the fallback only for posts that
+        aren't zappable from this card (own posts, LNURL uncached).
+        sats<=0 clears it — no 'maybe zap' state."""
+        if self.btn_zap is not None and getattr(self, "lbl_zap", None) is not None:
+            self.lbl_zap.set_label(f"{sats:,}" if sats > 0 else "")
+            return
         if sats <= 0:
             if getattr(self, "btn_zap_total", None) is not None:
                 self._footer_box.remove(self.btn_zap_total)

@@ -1392,6 +1392,10 @@ class MainWindow(Adw.ApplicationWindow):
             return  # TrustStubWidget: no zap chip
         totals = self.db.zap_totals_for_events([eid])
         widget.set_zap_total(totals.get(eid, 0) // 1000)
+        # Our own receipt landing: highlight the consolidated zap button
+        # (covers zaps sent from another device/session too).
+        if info.get("sender") == self.pub_key and hasattr(widget, "mark_zapped"):
+            widget.mark_zapped()
 
     def _sweep_publishes(self):
         # Callback for GLib.timeout_add_seconds — returns True to keep repeating.
@@ -1964,6 +1968,11 @@ class GnostrApp(Adw.Application):
         css.load_from_string(
             ".liked { color: @accent_color; }"
             ".liked image { color: @accent_color; }"
+            # Consolidated zap button: highlighted once this user has a
+            # verified receipt for the post (mirrors .liked; separate class
+            # so zap state never couples to like state).
+            ".zap-active { color: @accent_color; }"
+            ".zap-active image { color: @accent_color; }"
             ".toast { min-width: 0px; }"
             # DM chat bubbles (contract: 16px radius; 70% max width is
             # enforced in code via set_max_width_chars — GTK CSS has no

@@ -341,3 +341,22 @@ def test_db_aggregates_and_lists(vectors, db):
     rows = db.zaps_for_event(t)
     assert sorted(r["msat"] for r in rows) == [500000, 1000000]
     assert db.zap_totals_for_events(["nope"]) == {}
+
+
+# --- user_zapped_event (consolidated zap-button highlight) -------------------
+
+
+def test_user_zapped_event_true_for_sender(vectors, db):
+    t = vectors["v2_zap_request"]["tags"][-2][1]
+    db.save_zap(_fake_verified(vectors, "lnbcZ", "reqZ", t, 21000))
+    assert db.user_zapped_event(t, vectors["keys"]["sender_pub"]) is True
+
+
+def test_user_zapped_event_false_for_others(vectors, db):
+    t = vectors["v2_zap_request"]["tags"][-2][1]
+    db.save_zap(_fake_verified(vectors, "lnbcZ", "reqZ", t, 21000))
+    # Someone else zapping must not highlight MY button, and an event with
+    # no receipts (or missing args) is always False.
+    assert db.user_zapped_event(t, "cd" * 32) is False
+    assert db.user_zapped_event("ff" * 32, vectors["keys"]["sender_pub"]) is False
+    assert db.user_zapped_event(t, None) is False
