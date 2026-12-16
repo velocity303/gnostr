@@ -73,6 +73,8 @@ _METHODS = (
     "_arm_resolve_deadline",
     "_on_resolve_deadline",
     "_show_resolve_failed",
+    "_on_sub_eose",
+    "_classify_meta_eose",
 )
 
 
@@ -199,6 +201,11 @@ def _make_page(self_pk=None, machine=None):
     fake._resolve_deadline_id = None
     fake._join_timeout_id = None
     fake._leave_timeout_id = None
+    fake._meta_eose_seen = False  # t_627822be mirror of production __init__
+    fake._nip11_settled = False
+    fake._persisted = []
+    fake._persist_membership = lambda state: fake._persisted.append(state)
+    fake._sync_registry = lambda add=True: None
     fake.title_lbl = _Rec("Test Group")
     fake.about_lbl = _Rec("Loading group info…")
     fake.flags_lbl = _Rec("")
@@ -489,3 +496,65 @@ def test_post_rejection_toasts_without_disturbing_membership():
         fake.client, pid2, True, "", RELAY, "Group post"
     )
     assert len(fake.main_window.toasts) == 1, "accepted post acks stay silent"
+
+
+# --- t_627822be: the NIP-11 doc is OPTIONAL once the fetch settles -----------
+
+
+def test_nip11_failure_no_longer_forces_premature_retry():
+    """Post-fix contract: a failed fetch_nip11 must NOT flip the page to
+    resolve_failed + Retry (that was HEAD: Retry UI the instant fetch failed,
+    after up to 13.3 s of blocking). The page stays 'resolving' behind the
+    39000 snapshot + resolve deadline; the fetch result is recorded as
+    SETTLED and drives classification, not a verdict."""
+    fake = _make_page(self_pk=None)
+    fake.machine.begin()
+    fake.retry_btn.set_visible(False)  # production: Retry hidden during resolve
+    fake._on_nip11(None)
+    assert fake.machine.state == "resolving"
+    assert fake._nip11_settled is True
+    assert fake.retry_btn.visible is False, "no premature Retry UI"
+    assert fake._resolve_deadline_id is not None, "resolve deadline must be armed"
+
+
+def test_settled_failure_classifies_once_on_empty_eose():
+    """Settled + empty 39000 EOSE = the honest terminal: resolve_failed +
+    Retry — exactly once (the classification disarms the deadline, so the
+    two failure paths can never double-fire)."""
+    fake = _make_page(self_pk=None)
+    fake.machine.begin()
+    fake.retry_btn.set_visible(False)
+    fake._on_nip11(None)
+    assert fake.machine.state == "resolving"
+    sub = groups.sub_id_for("gmeta", GID)
+    fake._sub_ids.append(sub)
+    fake._on_sub_eose(None, sub, RELAY)
+    assert fake.machine.state == "resolve_failed"
+    assert fake.retry_btn.visible is True
+    assert fake._resolve_deadline_id is None  # deadline disarmed by classify
+    # a re-EOSE cannot reclassify or loop
+    fake._on_sub_eose(None, sub, RELAY)
+    assert fake.machine.state == "resolve_failed"
+
+
+def test_membership_39002_flows_after_settled_failure():
+    """The join confirmation path must not stall on a missing relay self key:
+    with the fetch settled, a 39002 membership push processes through the
+    gate and lands the machine on 'member' (FLX1: users re-opened groups
+    after the 13.3 s failure and were stuck at 'Join requested')."""
+    fake = _make_page(self_pk=None, machine=_preview_machine())
+    fake._nip11_settled = True  # fetch done, no self key available
+    members = _signed(
+        {
+            "pubkey": RELAY_PK,
+            "created_at": 1763000010,
+            "kind": groups.KIND_GROUP_MEMBERS,
+            "tags": [["h", GID], ["p", USER_PK]],
+            "content": "",
+        },
+        RELAY_PRIV,
+    )
+    fake._process_group_event(members)
+    assert fake._pre_nip11_events == [], "settled: 39002 is NOT buffered"
+    assert fake.machine.state == "member"
+    assert fake._persisted == ["member"]

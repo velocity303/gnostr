@@ -75,15 +75,15 @@ def test_groups_page_nip11_fetch_passes_proxy_opener():
         )
 
 
-def test_groups_page_pinned_line401_anchor():
-    """The contract pins the anchor groups_page.py:401 — keep it checkable:
-    if the fetch moves off line 401 this test names the drift explicitly."""
+def test_groups_page_pinned_line409_anchor():
+    """The contract pins the anchor groups_page.py:409 — keep it checkable:
+    if the fetch moves off line 409 this test names the drift explicitly."""
     line = _src().splitlines()[
-        400
-    ]  # re-pinned 401->406->401: NIPW-UA vocab pass shifted, then
-    # NAV-BACKBUTTON removed the GroupsPage manual back row (5 lines)
+        408
+    ]  # re-pinned 401->406->401->409: NAV-BACKBUTTON removed 5 lines, then
+    # t_627822be added the resolve-budget comment above the fetch (+8)
     assert "groups.fetch_nip11" in line, (
-        "pinned anchor drifted: line 401 is no longer the NIP-11 fetch — "
+        "pinned anchor drifted: line 409 is no longer the NIP-11 fetch — "
         "re-pin the contract anchor with the lead, do not 'fix' this test"
     )
     assert "opener=proxy_opener.proxy_opener()" in line

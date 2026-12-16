@@ -5,12 +5,18 @@ explicit failure — no silent stalls (FLX1: feeds sometimes loaded, sometimes
 not; description sometimes missing; join sometimes stuck on 'Join requested').
 
 Contracts:
-- groups.fetch_nip11: retries transient failures (timeout + 2 retries),
-  caches successes per relay (TTL), never caches failures, force bypasses.
-- GroupJoinMachine: NIP-11 fetch failure is a RETRYABLE resolve_failed state
-  (not the old terminal 'aborted: relay does not support groups'); Retry
-  round-trips resolving -> resolve_failed -> resolving; a join with no OK
-  reverts join_sent -> preview.
+- groups.fetch_nip11: retries transient failures (timeout + 2 retries) under
+  a hard WALL budget (NIP11_BUDGET_S; t_627822be — FLX1 burned 13.3 s on
+  wss://chat.wisp.talk before failing). Caches successes per relay (TTL)
+  AND full failures (negative TTL: repeat joins to a dead relay are
+  network-free). peek_nip11 keeps negatives invisible. force bypasses;
+  an explicit Retry clears the relay entry via nip11_cache_clear.
+- GroupJoinMachine: a NIP-11 FETCH failure is not a group verdict — the
+  machine STAYS 'resolving' (t_627822be; was resolve_failed) and the join
+  classifies through the 39000 snapshot (empty -> resolve_failed) or the
+  resolve deadline; 'aborted' stays reserved for docs that lack 29 / group
+  not found. Retry round-trips resolve_failed -> resolving; a join with no
+  OK reverts join_sent -> preview.
 - client.is_group_sub_id / sub_closed_reopenable: CLOSED-reason triage —
   idle/timeout sweeps reopen, policy refusals (rate-limit) never do (issue
   #26 ban-spiral rule).
@@ -152,14 +158,70 @@ def test_fetch_nip11_force_bypasses_cache():
     assert groups.fetch_nip11("wss://relay.example", opener=opener, force=True)["a"] == 2
 
 
-def test_fetch_nip11_failures_never_cached():
+def test_fetch_nip11_caches_failures_negatively():
+    """t_627822be: a fully-failed fetch caches NEGATIVELY (NIP11_FAIL_TTL_S).
+    Repeat group joins to a dead relay are network-free inside the TTL —
+    FLX1 re-burned 13.3 s per join attempt. peek_nip11 keeps the negative
+    invisible (hot paths see a miss); an explicit Retry clears the entry,
+    so a recovered relay can succeed on the next resolve."""
     bad = _Opener([], OSError("down"))
     assert (
         groups.fetch_nip11("wss://relay.example", opener=bad, sleep=lambda s: None)
         is None
     )
+    calls_after_fail = bad.calls
+    assert calls_after_fail >= 1
     good = _Opener([{"supported_nips": [29]}])
+    assert groups.fetch_nip11("wss://relay.example", opener=good) is None
+    assert good.calls == 0, "dead relay was re-probed inside negative TTL"
+    assert groups.peek_nip11("wss://relay.example") is None  # negative = miss
+    groups.nip11_cache_clear("wss://relay.example")  # Retry semantics
     assert groups.fetch_nip11("wss://relay.example", opener=good) is not None
+    assert good.calls == 1
+
+
+def test_fetch_nip11_wall_time_capped_at_budget(monkeypatch):
+    """t_627822be (FLX1 log: step=nip11 relay=wss://chat.wisp.talk
+    result=fail ms=13304): attempts AND backoff sleeps must fit inside
+    NIP11_BUDGET_S wall time — with a slow socket the loop stops at the
+    deadline instead of burning `attempts` full timeouts. Virtual clock:
+    each attempt consumes the full socket timeout it is handed."""
+    real_mono = time.monotonic
+    elapsed = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: real_mono() + elapsed[0])
+    seen = []
+
+    class _Slow:
+        def open(self, req, timeout=None):
+            seen.append(timeout)
+            # socket burns the full allowance, then dies
+            elapsed[0] = elapsed[0] + (timeout or 0.0)
+            raise OSError("read timeout")
+
+    doc = groups.fetch_nip11(
+        "wss://relay.example",
+        opener=_Slow(),
+        sleep=lambda s: None,
+        attempts=10,
+        budget=5.0,
+        timeout=4.0,
+    )
+    assert doc is None
+    assert len(seen) < 10, "budget must cut retries short, not attempts"
+    # First socket gets the full 4s; the second only the 1s REMAINING of the
+    # budget; the loop then stops. No fresh 4s allowance is ever re-granted.
+    assert seen[0] == pytest.approx(4.0)
+    assert seen[1] == pytest.approx(1.0, abs=0.01)  # clipped to REMAINING budget
+    assert sum(seen) <= 5.0 + 1e-6, "wall-time budget exceeded"
+    assert all(t <= 4.0 for t in seen)
+
+
+def test_fetch_nip11_default_budget_is_5s():
+    """The group-join path calls fetch_nip11 with production defaults: the
+    budget default itself is the contract — a group join can never spend
+    more than ~5 s here no matter what the relay does."""
+    assert groups.NIP11_BUDGET_S <= 5.0
+    assert groups.NIP11_FAIL_TTL_S > 0  # failures cache, not just successes
 
 
 # --- GroupJoinMachine: resolve_failed + join timeout --------------------------
@@ -173,13 +235,23 @@ def _meta():
     return groups.GroupMeta("wss://relay.example", "g1", name="X")
 
 
-def test_nip11_fetch_failure_is_retryable_not_abort():
+def test_nip11_fetch_failure_keeps_machine_resolving():
+    """t_627822be contract change (was: on_nip11(None) -> resolve_failed). A
+    fetch failure is NOT a group verdict: the machine stays 'resolving' and
+    the join classifies via the 39000 snapshot (empty -> resolve_failed) or
+    the resolve deadline. The NIP-11 doc is OPTIONAL after the fetch settles."""
     m = _machine()
     m.begin()
-    assert m.on_nip11(None) == "resolve_failed"
-    assert m.state == "resolve_failed"
+    assert m.on_nip11(None) == "resolving"
+    assert m.state == "resolving"
     assert m.abort_reason is None  # NOT the old terminal abort
-    assert "NIP-11" in m.resolve_reason
+    assert m.resolve_reason is None  # no premature failure label
+    # the retryable failure is exactly one classification away:
+    assert m.on_resolve_failed("relay could not be reached") == "resolve_failed"
+    assert m.abort_reason is None
+    assert m.retry_resolve() == "resolving"
+    # a late success proceeds normally
+    assert m.on_nip11({"supported_nips": [29]}) == "resolving"
 
 
 def test_nip11_no_groups_support_stays_terminal_abort():

@@ -1,8 +1,9 @@
 """NIPW1126-P1 relay capability sentinel (spec nipw1126-p1-final-v1).
 
 Pure module: no GTK, no side effects on the event flow. It reads a relay's
-NIP-11 doc through gnostr.groups.fetch_nip11 — THE one success-only TTL
-cache (groups.py), this module keeps no second cache — normalizes it into a
+NIP-11 doc through gnostr.groups.fetch_nip11 — THE one TTL cache (groups.py;
+successes AND, since t_627822be, failures cache — peek_nip11 hides the
+negatives), this module keeps no second cache — normalizes it into a
 RelayCapability record, tracks session observations (OK acks and CLOSED
 reasons) in a small overlay, and answers the client's gate/chunk questions
 BEFORE anything is sent.
