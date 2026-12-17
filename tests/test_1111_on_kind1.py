@@ -5,7 +5,7 @@ pipeline (client._handle_event longform hook), so comments left on ordinary
 posts were invisible — a 24h probe found 1,212 such events across our
 relays. The fix has four surfaces, each pinned here:
 
-- fetch_thread REQs {kinds:[1111], #e:[root], limit:50} alongside replies.
+- fetch_thread REQs {kinds:[1111], #e:[root], limit:200} alongside replies.
 - _handle_event counts a 1111 into metrics[root]["replies"] like a kind-1
   reply (distinct events — no double-count; relay re-delivery is deduped).
 - _handle_event fires event-received for 1111 (live render in the open
@@ -88,9 +88,9 @@ def test_fetch_thread_reqs_1111_comments():
     _, filters = self.subscribed[0]
     # root + kind-1 replies + reactions/reposts + NIP-22 comments
     assert filters[0] == {"ids": [_ROOT]}
-    assert filters[1] == {"kinds": [1], "#e": [_ROOT], "limit": 50}
-    assert filters[2] == {"kinds": [6, 7], "#e": [_ROOT], "limit": 100}
-    assert filters[3] == {"kinds": [1111], "#e": [_ROOT], "limit": 50}
+    assert filters[1] == {"kinds": [1], "#e": [_ROOT], "limit": 200}
+    assert filters[2] == {"kinds": [6, 7], "#e": [_ROOT], "limit": 500}
+    assert filters[3] == {"kinds": [1111], "#e": [_ROOT], "limit": 200}
 
 
 # --- 2/3. metrics counting + event-received for 1111 ------------------------
