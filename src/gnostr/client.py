@@ -1766,7 +1766,19 @@ class NostrClient(GObject.Object):
         # never instantiated here either — no connect attempts, no retry
         # storms, and they never touch the aggregate status-changed.
         def _connect_loop():
-            for url in list(self.relay_urls):
+            # Preference order (spec relays-and-settings-v1 §A): the entry
+            # list order IS the user's preference, but the derived
+            # relay_urls is a set — iterating it made first-connect order
+            # arbitrary per run (PYTHONHASHSEED). Read the ordered entry
+            # list directly (same __dict__ lookup as the relay_urls
+            # property); fall back to the legacy set only when no entry
+            # model exists (legacy fakes / pre-migration).
+            entries = self.__dict__.get("relay_entries")
+            if entries:
+                urls = gnostr.relay_entries.enabled_urls(entries)
+            else:
+                urls = list(self.relay_urls)
+            for url in urls:
                 GLib.idle_add(self.add_relay_connection, url)
                 time.sleep(0.2)
 
