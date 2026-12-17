@@ -177,7 +177,7 @@ class ProfileView(Adw.Bin):
         if prof and prof.get("lud16"):
             lud16 = prof["lud16"]
             lud16_row = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER)
-            bolt = Gtk.Image(icon_name="emblem-important-symbolic")
+            bolt = Gtk.Label(label="⚡")
             lud16_row.append(bolt)
             lbl_lud16 = Gtk.Label(label=lud16, css_classes=["caption", "dim-label"])
             lbl_lud16.set_ellipsize(Pango.EllipsizeMode.END)
