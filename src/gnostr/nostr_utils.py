@@ -310,6 +310,47 @@ def build_reaction_event(
     return build_event(pubkey, 7, content, tags, created_at)
 
 
+# --- EMOJI-TALLY reaction buckets (engagement audit t_f330cafe item 3) ---
+# Emoji reactions outnumber plain '+' likes in the wild (710 vs 678 in the
+# 24h probe) but were folded into the heart integer. The metrics layer buckets
+# kind-7 content three ways so the UI can show them apart:
+#   '' / '+'  -> 'like'     heart like
+#   '-'       -> 'dislike'  NIP-25 retraction
+#   emoji     -> 'emoji'    NIP-25/NIP-30 emoji reaction (tallied per emoji)
+# Anything else (free text like 'Great!') stays 'like' — the pre-split
+# behavior for text reactions, unchanged on purpose.
+# Emoji test: first codepoint inside the emoji blocks U+1F000-U+1FAFF
+# (pictographs, emoticons, transport, flags, supplemental), U+2600-U+27BF
+# (misc symbols + dingbats: ❤ ✨ ✅ ☮ ⚡) or U+2B00-U+2BFF (geometric
+# shapes: ⭐ ⭕). Deliberately narrow: ASCII/latin/CJK never match.
+_EMOJI_RANGES = ((0x1F000, 0x1FAFF), (0x2600, 0x27BF), (0x2B00, 0x2BFF))
+
+
+def _is_emoji_start(ch):
+    cp = ord(ch)
+    return any(lo <= cp <= hi for lo, hi in _EMOJI_RANGES)
+
+
+def reaction_bucket(content):
+    """Bucket a kind-7 reaction's content: 'like' | 'dislike' | 'emoji'."""
+    c = (content or "").strip()
+    if c in ("", "+"):
+        return "like"
+    if c == "-":
+        return "dislike"
+    if c and _is_emoji_start(c[0]):
+        return "emoji"
+    return "like"
+
+
+def normalize_reaction_emoji(content):
+    """Tally key for an emoji reaction: text with variation selectors
+    stripped so the text-style and emoji-style forms of the same glyph
+    (❤ vs ❤️) share one bucket. Skin-tone modifiers are kept (👍 and 👍🏼
+    stay distinct buckets — v1 decision, documented)."""
+    return (content or "").strip().replace("\ufe0f", "")
+
+
 def build_repost_event(
     pubkey, target_event_id, target_pubkey, target_kind, original_event, created_at=None
 ):

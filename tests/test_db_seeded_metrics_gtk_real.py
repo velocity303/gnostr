@@ -10,6 +10,9 @@ PostWidget + real Database, isolated via XDG_DATA_HOME):
     the counts on restart);
   * a kind-7 like followed by an unlike from the same author nets to zero
     in the seeded label (audit item 1 in the seeded path);
+  * EMOJI-TALLY (audit item 3): kind-7 emoji reactions do NOT inflate the
+    heart label — they render as a compact chip ('❤ 1  👀 1') on the card
+    at construction, hidden on a post with no emoji reactions;
   * the client session base is seeded with the same tallies (live
     metrics-updated totals ride on top instead of clobbering them);
   * a post with no stored engagement keeps its 0 labels (invariant).
@@ -120,6 +123,10 @@ class FakeClient:
                 for k in ("likes", "reposts", "replies"):
                     if t[k] > cur[k]:
                         cur[k] = t[k]
+                dst = cur.setdefault("reactions", {})
+                for key, n in (t.get("reactions") or {}).items():
+                    if n > (dst.get(key) or 0):
+                        dst[key] = n
         return tallies
 
 
@@ -162,8 +169,9 @@ CLEAN = {
     "sig": "",
 }
 
-# 3 raw kind-7 events from 3 authors, but author 'f' likes then unlikes
-# (nets 0) -> expected likes = 2. One repost, two replies.
+# 3 kind-7 authors: 'e' plain like, 'f' likes then unlikes (nets 0), and
+# TWO emoji reactions (❤ and 👀, audit item 3) — the emoji bucket must NOT
+# inflate the heart label. One repost, two replies. Expected likes = 1.
 ENGAGEMENT = [
     {
         "id": "1" * 64,
@@ -228,6 +236,15 @@ ENGAGEMENT = [
         "content": "reply two",
         "sig": "",
     },
+    {
+        "id": "8" * 64,
+        "pubkey": "4" * 64,
+        "kind": 7,
+        "created_at": TS + 8,
+        "tags": [["e", POST_ID], ["p", PUB]],
+        "content": "\U0001f440",
+        "sig": "",
+    },
 ]
 
 
@@ -255,23 +272,37 @@ def main():
         w.lbl_reposts.get_label(),
         w.lbl_replies.get_label(),
     )
-    assert got == ("2", "1", "2"), "seeded labels wrong: %r" % (got,)
+    assert got == ("1", "1", "2"), "seeded labels wrong: %r" % (got,)
     print("PASS: labels seeded from DB before any thread open: %r" % (got,))
+
+    # 1b. EMOJI-TALLY (audit item 3): the two stored emoji reactions
+    #     render as a compact chip, and did NOT inflate the heart label
+    #     (assertion 1: likes stayed 1, not 3).
+    chip = w.lbl_reactions
+    assert chip.get_visible(), "emoji chip hidden despite stored emoji reactions"
+    chip_text = chip.get_label()
+    assert chip_text == "\u2764 1  \U0001f440 1", "emoji chip wrong: %r" % (chip_text,)
+    print(f"PASS: emoji chip rendered: {chip_text!r} (heart label stayed 1)")
 
     # 2. The client session base carries the same tallies (live totals
     #    increment on top of this instead of clobbering it).
-    assert mw.client.metrics.get(POST_ID) == {
-        "likes": 2,
-        "reposts": 1,
-        "replies": 2,
-    }, "client base not seeded: %r" % (mw.client.metrics,)
-    print("PASS: client metrics base seeded: %r" % (mw.client.metrics[POST_ID],))
+    base = mw.client.metrics.get(POST_ID) or {}
+    assert base.get("likes") == 1, "client base not seeded: %r" % (base,)
+    assert base.get("reposts") == 1 and base.get("replies") == 2, (
+        "client base not seeded: %r" % (base,)
+    )
+    assert base.get("reactions") == {"\u2764": 1, "\U0001f440": 1}, (
+        "client base missing reactions: %r" % (base,)
+    )
+    print("PASS: client metrics base seeded: %r" % (base,))
 
     # 3. Unlike nets to zero per author in the SEEDED path (audit item 1):
-    #    author f's '+' then '-' pair is absent from the like count.
+    #    author f's '+' then '-' pair is absent from the like count, and
+    #    the emoji bucket tallies per normalized glyph (audit item 3).
     tallies = db.engagement_tallies_for_events([POST_ID])
-    assert tallies[POST_ID]["likes"] == 2, tallies
-    print("PASS: like->unlike pair nets to zero in the DB tally")
+    assert tallies[POST_ID]["likes"] == 1, tallies
+    assert tallies[POST_ID]["reactions"] == {"\u2764": 1, "\U0001f440": 1}, tallies
+    print("PASS: like->unlike pair nets to zero; emoji tallied separately")
 
     # 4. Invariant: a post with no stored engagement keeps its 0 labels.
     w2 = pw_mod.PostWidget(mw, PUB, CLEAN["content"], CLEAN_ID, CLEAN["tags"])
@@ -281,8 +312,9 @@ def main():
         w2.lbl_replies.get_label(),
     )
     assert got2 == ("0", "0", "0"), "clean card not zero: %r" % (got2,)
-    assert POST_ID not in mw.client.metrics or mw.client.metrics[POST_ID]["likes"] == 2
-    print("PASS: card with no stored engagement keeps 0 labels")
+    assert not w2.lbl_reactions.get_visible(), "clean card shows an emoji chip"
+    assert POST_ID not in mw.client.metrics or mw.client.metrics[POST_ID]["likes"] == 1
+    print("PASS: card with no stored engagement keeps 0 labels + hidden chip")
 
     print("ALL PASS")
 

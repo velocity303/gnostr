@@ -76,8 +76,8 @@ def test_tallies_count_likes_reposts_replies(tmp_path, monkeypatch):
 
 def test_unlike_nets_to_zero_per_author(tmp_path, monkeypatch):
     # Author c likes then unlikes (nets 0); author d unlikes then likes
-    # (counts); author e likes (counts). Emoji reactions count as likes
-    # (parity with the live path until the emoji-tally card lands).
+    # (counts); author e reacts ❤ (emoji bucket, NOT a like — audit item
+    # 3 supersedes the interim 'emoji counts as likes' parity).
     events = [
         _ev("1" * 64, "c" * 64, 7, [["e", POST]], "+", created_at=100),
         _ev("2" * 64, "c" * 64, 7, [["e", POST]], "-", created_at=200),
@@ -87,7 +87,8 @@ def test_unlike_nets_to_zero_per_author(tmp_path, monkeypatch):
     ]
     db = _mkdb(tmp_path, monkeypatch, events)
     t = db.engagement_tallies_for_events([POST])
-    assert t[POST]["likes"] == 2
+    assert t[POST]["likes"] == 1
+    assert t[POST]["reactions"] == {"❤": 1}
 
 
 def test_only_first_etag_is_the_target(tmp_path, monkeypatch):
@@ -170,12 +171,11 @@ def test_client_has_seed_and_backfill():
 
 def test_live_path_treats_dash_as_unlike():
     # Audit item 1: a kind-7 '-' must not inflate the like count.
-    # Re-pinned during the t_a13738ef rebase port: main (#126 skip) and
-    # this branch (#129 decrement) collided on the same block; the port
-    # unions them — decrement-with-floor, so the pin tracks the guarded
-    # decrement, not the original max() form.
+    # Re-pinned by the EMOJI-TALLY card (t_a13738ef): the live block now
+    # buckets via nostr_utils.reaction_bucket; the guarded decrement from
+    # the #126×#129 rebase-port survives inside the dislike bucket.
     src = (SRC / "client.py").read_text()
-    assert '(ev.get("content") or "") == "-"' in src
+    assert 'gnostr.nostr_utils.reaction_bucket(ev.get("content"))' in src
     assert 'self.metrics[target]["likes"] -= 1' in src
 
 

@@ -423,21 +423,29 @@ class Database:
                 return False
 
     def engagement_tallies_for_events(self, event_ids):
-        """{event_id: {"likes": n, "reposts": n, "replies": n}} computed from
-        stored events (DB-SEEDED-METRICS, audit t_f330cafe Q3).
+        """{event_id: {"likes": n, "reposts": n, "replies": n[, "reactions":
+        {emoji: n}]}} computed from stored events (DB-SEEDED-METRICS, audit
+        t_f330cafe Q3; EMOJI-TALLY item 3).
 
         Feed cards seed their counters from this so counts survive restarts
         instead of living only in session memory while a thread sub is open.
         Tallies mirror the live client.metrics semantics so the seeded base
         and live increments agree:
-          * kind 7 -> like on the FIRST e-tag target (same root convention
-            as client.get_ref_id); latest reaction per author wins, so a
-            like followed by an unlike ('-') nets to zero (audit item 1);
+          * kind 7 -> bucketed on the FIRST e-tag target (same root convention
+            as client.get_ref_id) via nostr_utils.reaction_bucket; latest
+            reaction per author wins, so a like followed by an unlike ('-')
+            nets to zero (audit item 1). Like-bucket content ('', '+', plain
+            text) feeds 'likes'; emoji content feeds a per-emoji 'reactions'
+            tally keyed by the variation-selector-normalized emoji (❤ == ❤️),
+            so emoji stop folding into the heart integer (item 3);
           * kind 6 -> repost;
           * kind 1 -> reply.
         Events with no stored engagement are absent from the map (same
-        "absent at zero" contract as zap_totals_for_events).
+        "absent at zero" contract as zap_totals_for_events); a 'reactions'
+        key appears only when that post has emoji reactions.
         """
+        from . import nostr_utils
+
         ids = [i for i in event_ids if i]
         if not self.conn or not ids:
             return {}
@@ -480,10 +488,68 @@ class Database:
                 tallies[target]["reposts"] += 1
             else:
                 tallies[target]["replies"] += 1
+        # EMOJI-TALLY (audit item 3): emoji-bucket content tallies per emoji in
+        # its own map so it never folds into the 'likes' int; attached to the
+        # tallies afterwards (key present only when non-empty, matching the
+        # absent-at-zero contract).
+        reaction_tally = {}  # target -> {normalized emoji: count}
         for (target, _pk), (_ts, content) in latest_rx.items():
-            if content != "-":
+            bucket = nostr_utils.reaction_bucket(content)
+            if bucket == "emoji":
+                rx = reaction_tally.setdefault(target, {})
+                em = nostr_utils.normalize_reaction_emoji(content)
+                rx[em] = rx.get(em, 0) + 1
+            elif bucket == "like":
                 tallies[target]["likes"] += 1
+            # 'dislike' (a retraction left standing as the author's latest)
+            # nets nothing — audit item 1.
+        for target, rx in reaction_tally.items():
+            tallies[target]["reactions"] = rx
         return {i: t for i, t in tallies.items() if any(t.values())}
+
+    def reactions_for_event(self, event_id):
+        """EMOJI-TALLY (audit t_f330cafe item 3): kind-7 reactions targeting
+        event_id, netted per author (latest reaction wins, mirroring
+        engagement_tallies_for_events) and newest-first:
+        [{"pubkey", "content", "created_at"}]. The display layer groups and
+        buckets them (nostr_utils.reaction_bucket); the DB stays generic.
+        First-'e'-tag target matching is shared with the tally path so a
+        reaction on a reply counts against its thread root, not a wrong id.
+        """
+        if not self.conn or not event_id:
+            return []
+        latest = {}
+        with self.lock:
+            try:
+                cur = self.conn.execute(
+                    "SELECT pubkey, content, created_at, tags FROM events "
+                    "WHERE kind = 7 AND tags LIKE ?",
+                    (f"%{event_id}%",),
+                )
+                rows = cur.fetchall()
+            except Exception as e:
+                print(f"⚠️ DB reactions_for_event Error: {e}")
+                return []
+        for pubkey, content, created_at, tags_json in rows:
+            try:
+                tags = json.loads(tags_json or "[]")
+            except Exception:
+                continue
+            target = None
+            for t in tags:
+                if t and t[0] == "e" and len(t) > 1:
+                    target = t[1]
+                    break
+            if target != event_id:
+                continue
+            prev = latest.get(pubkey)
+            ts = created_at or 0
+            if prev is None or ts >= prev[2]:
+                latest[pubkey] = (pubkey, content, ts)
+        return [
+            {"pubkey": pk, "content": c, "created_at": ts}
+            for pk, c, ts in sorted(latest.values(), key=lambda r: r[2], reverse=True)
+        ]
 
     def zap_totals_for_profiles(self, pubkeys):
         """{recipient_pubkey: msat} over verified receipts."""

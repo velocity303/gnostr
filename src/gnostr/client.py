@@ -178,16 +178,27 @@ def merge_engagement_base(metrics, tallies):
 
     The live metrics path keeps incrementing on top of the seeded base; max()
     prevents double counting when the same events are replayed live (thread
-    open re-fetches what the DB already holds) after the seed.
+    open re-fetches what the DB already holds) after the seed. The per-emoji
+    'reactions' tally (EMOJI-TALLY, audit item 3) rides the same rule: max
+    per emoji, never a lower bound.
     """
     for eid, t in tallies.items():
         cur = metrics.get(eid)
         if cur is None:
             metrics[eid] = dict(t)
+            if metrics[eid].get("reactions"):
+                # never alias the caller's dict — live increments mutate it
+                metrics[eid]["reactions"] = dict(metrics[eid]["reactions"])
         else:
             for k in ("likes", "reposts", "replies"):
                 if t[k] > cur[k]:
                     cur[k] = t[k]
+        rx = t.get("reactions")
+        if rx:
+            dst = metrics[eid].setdefault("reactions", {})
+            for em, n in rx.items():
+                if n > dst.get(em, 0):
+                    dst[em] = n
 
 
 # --- NIPW1126-P1 subscribe guard (spec nipw1126-p1-final-v1 §subscribe_guard)
@@ -1118,6 +1129,11 @@ class NostrClient(GObject.Object):
         "tor-state-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "relay-list-updated": (GObject.SignalFlags.RUN_FIRST, None, ()),
         "metrics-updated": (GObject.SignalFlags.RUN_FIRST, None, (str, int, int, int)),
+        # reactions-updated: (event_id:str, reactions_json:str) — a kind-7
+        # EMOJI-bucket reaction landed (EMOJI-TALLY, audit t_f330cafe item 3);
+        # reactions_json is the session {emoji: count} tally so far for that
+        # event. Emoji no longer rides the metrics-updated heart integer.
+        "reactions-updated": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
         # publish-result: (event_id, accepted:bool, message:str, relay_url:str, label:str)
         "publish-result": (
             GObject.SignalFlags.RUN_FIRST,
@@ -3256,17 +3272,34 @@ class NostrClient(GObject.Object):
                 self.metrics[target] = {"likes": 0, "reposts": 0, "replies": 0}
             updated = False
             if kind == 7:
-                # NIP-25 '-' (audit t_f330cafe item 1) is a retraction.
-                # Rebase-port collision (#126 skip x #129 decrement): with
-                # the per-author DB-seeded base from
-                # engagement_tallies_for_events, decrementing is the
-                # consistent live semantics — a like followed by its own
-                # '-' now nets to zero, matching what the DB tally resolves
-                # for the same events (gnostr's own unlikes used to resurface
-                # as likes on thread reopen). A lone '-' (the like predates
-                # app start) floors at 0 — the #126 negative-count guard —
-                # and a no-op unlike emits no spurious metrics-updated.
-                if (ev.get("content") or "") == "-":
+                # NIP-25 + EMOJI-TALLY (audit t_f330cafe item 3): bucket the
+                # reaction content at the metrics layer so emoji — which
+                # outnumber plain '+' likes in the wild (710 vs 678 in the
+                # 24h probe) — no longer hide inside the heart count.
+                # like bucket ('', '+', free text) increments; a retraction
+                # ('-') decrements when the count can take it (#129 rebase-port
+                # collision #126 skip x #129 decrement: with the per-author
+                # DB-seeded base from engagement_tallies_for_events,
+                # decrementing is the consistent live semantics — a like
+                # followed by its own '-' nets to zero, matching the DB tally;
+                # a lone '-' floors at 0 — the #126 negative-count guard).
+                # Emoji rides the per-emoji 'reactions' tally + the
+                # reactions-updated signal instead. Relay re-delivery is
+                # already dropped by the seen_events dedup above.
+                # Live/DB divergence (documented, same class as #129's floor
+                # case): the live path only increments emoji buckets —
+                # per-author netting (latest wins) is resolved by
+                # engagement_tallies_for_events in the seeded path, which
+                # remains the source of truth for durable cards.
+                bucket = gnostr.nostr_utils.reaction_bucket(ev.get("content"))
+                if bucket == "emoji":
+                    rx = self.metrics[target].setdefault("reactions", {})
+                    em = gnostr.nostr_utils.normalize_reaction_emoji(ev.get("content"))
+                    rx[em] = rx.get(em, 0) + 1
+                    GLib.idle_add(
+                        self.emit, "reactions-updated", target, json.dumps(rx)
+                    )
+                elif bucket == "dislike":
                     if self.metrics[target]["likes"] > 0:
                         self.metrics[target]["likes"] -= 1
                         updated = True

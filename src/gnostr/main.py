@@ -85,6 +85,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.client.connect("contacts-updated", self.on_contacts_updated)
         self.client.connect("profile-updated", self.on_profile_updated)
         self.client.connect("metrics-updated", self.on_metrics_updated)
+        # EMOJI-TALLY (audit t_f330cafe item 3): emoji reactions now ride
+        # their own per-emoji signal instead of the heart integer.
+        self.client.connect("reactions-updated", self.on_reactions_updated)
         self.client.connect("zap-received", self.on_zap_received)
         self.client.connect("publish-result", self.on_publish_result)
         self.client.connect("relay-log-updated", self.on_relay_log_updated)
@@ -1400,6 +1403,19 @@ class MainWindow(Adw.ApplicationWindow):
         widget.lbl_likes.set_label(str(likes))
         widget.lbl_reposts.set_label(str(reposts))
         widget.lbl_replies.set_label(str(replies))
+
+    def on_reactions_updated(self, client, eid, rx_json):
+        # EMOJI-TALLY (audit item 3): rx_json is the current {emoji: count}
+        # map for the target event; render it on the card's chip. TrustStub
+        # widgets (collapsed authors) have no chip — no-op.
+        try:
+            rx = json.loads(rx_json)
+        except Exception:
+            return
+        widget = self.event_widgets.get(eid)
+        if widget is None or not hasattr(widget, "set_reactions"):
+            return
+        widget.set_reactions(rx)
 
     def on_zap_received(self, client, info_json):
         # A §1.4-verified 9735 landed (client already persisted it). Update

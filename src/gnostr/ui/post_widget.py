@@ -167,6 +167,17 @@ class PostWidget(Adw.Bin):
         )
         self.lbl_likes, self.btn_like = mk_met("star-symbolic", (), "0")
 
+        # EMOJI-TALLY (audit t_f330cafe item 3): compact per-emoji tally chip
+        # ('👀 2  ❤ 1') for emoji reactions, which in the wild OUTNUMBER
+        # plain '+' likes (710 vs 678 in the 24h probe) but used to hide
+        # inside the heart integer. Display-only label (no button, no touch
+        # gating): the who-reacted list lives in the thread view's reactions
+        # dialog. Created empty + hidden; set_reactions() fills and shows it.
+        self.lbl_reactions = Gtk.Label(
+            label="", xalign=0, css_classes=["caption", "dim-label"]
+        )
+        self.lbl_reactions.set_visible(False)
+
         # Zap (spec zaps-payments-v1 §2.1): hidden unless the author's cached
         # kind-0 carries an LNURL candidate AND it isn't my own post. The
         # authoritative §1.2 gate runs at click (fetch_metadata).
@@ -205,6 +216,7 @@ class PostWidget(Adw.Bin):
         footer.append(self.btn_reply)
         footer.append(self.btn_repost)
         footer.append(self.btn_like)
+        footer.append(self.lbl_reactions)
         if self.btn_zap is not None:
             footer.append(self.btn_zap)
         self._footer_box = footer
@@ -230,6 +242,9 @@ class PostWidget(Adw.Bin):
                 self.lbl_likes.set_label(str(_t["likes"]))
                 self.lbl_reposts.set_label(str(_t["reposts"]))
                 self.lbl_replies.set_label(str(_t["replies"]))
+                # EMOJI-TALLY (item 3): per-emoji chip rides the same seed
+                # (key present only when the post has stored emoji reactions).
+                self.set_reactions(_t.get("reactions"))
                 _client = getattr(self.main_window, "client", None)
                 if _client is not None and hasattr(_client, "seed_engagement_base"):
                     _client.seed_engagement_base([event_id], tallies={event_id: _t})
@@ -570,6 +585,23 @@ class PostWidget(Adw.Bin):
             self.set_zap_total(totals.get(self.event_id, 0) // 1000)
         except Exception:
             pass
+
+    def set_reactions(self, rx):
+        """EMOJI-TALLY (audit t_f330cafe item 3): render the compact
+        per-emoji chip ('👀 2  ❤ 1') from {normalized emoji: count}.
+        Top 3 by count (ties broken by the emoji key itself so the render
+        is deterministic); the chip hides when empty. Display-only — the
+        who-reacted list is the thread view's dialog. rx is display data:
+        this widget never decides what a reaction means (nostr_utils.
+        reaction_bucket / database.engagement_tallies_for_events bucket it).
+        """
+        if not rx:
+            self.lbl_reactions.set_visible(False)
+            self.lbl_reactions.set_label("")
+            return
+        top = sorted(rx.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+        self.lbl_reactions.set_label("  ".join(f"{em} {n}" for em, n in top))
+        self.lbl_reactions.set_visible(True)
 
     def set_zap_total(self, sats):
         """Show/refresh the Σ sats of verified receipts. Consolidated UX:
