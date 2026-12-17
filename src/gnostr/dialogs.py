@@ -731,8 +731,19 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
     # -- Tor help (tor-v1-docs) -----------------------------------------------
     # v1 tor support is "opt-in SOCKS5 proxy + docs": gnostr never starts or
-    # manages the tor daemon. This group is the in-app entry point to the full
-    # setup guide (docs/tor-setup.md, installed beside the app modules).
+    # manages the tor daemon. This group is the in-app entry point to the
+    # setup guide, which opens as the README Tor section on GitHub.
+    # GNOSTR-TOR-LINK (2026-12-13): the old target was a file:// URI to the
+    # installed docs/tor-setup.md. The file exists inside the Flatpak
+    # (/app/share/gnostr/docs/tor-setup.md) but the host desktop launcher
+    # cannot see sandbox-internal paths — Gtk.UriLauncher failed with
+    # "The application launch failed" (verified on the Librem 5 rig), and
+    # the old code passed a None callback so the error was silently
+    # swallowed: the button did nothing. An https URL launches fine from
+    # inside the sandbox (same probe), so the link is now the public README
+    # anchor; failures surface as a toast instead of silence.
+
+    TOR_GUIDE_URL = "https://github.com/velocity303/gnostr#tor--privacy"
 
     def _build_tor_group(self, page):
         g = Adw.PreferencesGroup(
@@ -754,22 +765,15 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(row)
 
     def on_open_tor_docs(self, _btn):
-        import os
-        from pathlib import Path
+        def done(launcher, res):
+            try:
+                launcher.launch_finish(res)
+            except Exception:
+                # Never silent: a failed launch must be visible (the old
+                # None-callback bug hid the Flatpak failure entirely).
+                self.add_toast(Adw.Toast(title="Could not open the Tor setup guide"))
 
-        here = os.path.dirname(os.path.abspath(__file__))
-        candidates = [
-            os.path.join(here, "docs", "tor-setup.md"),  # installed layout
-            os.path.normpath(os.path.join(here, "..", "..", "docs", "tor-setup.md")),
-        ]
-        for path in candidates:
-            if os.path.exists(path):
-                try:
-                    Gtk.UriLauncher(uri=Path(path).as_uri()).launch(self, None, None)
-                    return
-                except Exception:
-                    break
-        self.add_toast(Adw.Toast(title="Tor setup guide not found"))
+        Gtk.UriLauncher(uri=self.TOR_GUIDE_URL).launch(self, None, done)
 
     def on_save_upload_settings(self, _btn):
         from . import uploader
