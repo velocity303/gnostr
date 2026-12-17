@@ -1949,9 +1949,15 @@ class NostrClient(GObject.Object):
         authors = [p for p in dict.fromkeys(pubkeys or []) if p]
         if not authors:
             return
+        # Engagement audit item 5: the limit applies ACROSS all followed
+        # authors (up to 300), so 50 truncated the snapshot to the 50 newest
+        # receipts for the whole follow graph — zaps on older-but-live posts
+        # never arrived. 200 keeps startup verification cost bounded (every
+        # receipt runs the LNURL verify worker) while covering realistic
+        # follow-graph traffic.
         self.subscribe(
             "sub_zaps",
-            {"kinds": [9735], "#p": authors[:300], "limit": 50},
+            {"kinds": [9735], "#p": authors[:300], "limit": 200},
         )
 
     def _enqueue_zap_receipt(self, ev):
@@ -4914,14 +4920,22 @@ class NostrClient(GObject.Object):
             )
 
     def fetch_thread(self, root_id):
+        # Engagement audit item 5: the old caps (replies 50 / reactions 100 /
+        # comments 50) truncated popular threads silently. Raised to the de
+        # facto relay ceiling — most relays clamp `limit` to 500 anyway, so a
+        # continuation page beyond it would need per-relay EOSE plumbing for
+        # no real gain, and NIP-45 COUNT is advertised by none of the relays
+        # in use (live NIP-11 probe 2026-12-16: nos.lol, primal, damus,
+        # nostr.wine — no count key). Re-delivery is already id-safe via the
+        # seen_events dedup in _handle_event.
         f1 = {"ids": [root_id]}
-        f2 = {"kinds": [1], "#e": [root_id], "limit": 50}
-        f3 = {"kinds": [6, 7], "#e": [root_id], "limit": 100}
+        f2 = {"kinds": [1], "#e": [root_id], "limit": 200}
+        f3 = {"kinds": [6, 7], "#e": [root_id], "limit": 500}
         # Engagement audit item 4: NIP-22 comments (kind 1111) on a regular
         # kind-1 post were only ever fetched by the longform-article pipeline,
         # so they stayed invisible on threads. Same limit as f2 — a comment is
         # a reply and renders alongside the kind-1 replies.
-        f4 = {"kinds": [1111], "#e": [root_id], "limit": 50}
+        f4 = {"kinds": [1111], "#e": [root_id], "limit": 200}
         # NIP-01: f"thread_{root_id}" is 71 chars — relays REQ it but reject
         # its CLOSE ("bad close: invalid subscription id length"), leaking the
         # sub. The clamp keeps the thread_ prefix and hashes the id body.
