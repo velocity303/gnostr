@@ -1,4 +1,4 @@
-# Gnostr Development Tracking
+# gnostr Development Tracking
 
 This document tracks all bugs, issues, and problems that need fixing.
 

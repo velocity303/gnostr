@@ -1,4 +1,4 @@
-# Contributing to Gnostr
+# Contributing to gnostr
 
 ## Dev environment (SOP — every contributor and every agent box)
 
@@ -18,7 +18,7 @@ add it there in the same PR — CI and every other box stay in sync through it.
 
 ## Build & Run
 
-Gnostr is built with Flatpak Builder:
+gnostr is built with Flatpak Builder:
 
 ```bash
 flatpak-builder --force-clean --repo=repo build_dir tech.livingonlinux.gnostr.json

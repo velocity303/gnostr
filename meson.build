@@ -1,4 +1,4 @@
-# GNostr - Flatpak application build configuration
+# gnostr - Flatpak application build configuration
 #
 # This meson.build configures the project for GNOME-style Flatpak builds.
 # Python source files are installed to pkgdatadir/gnostr so the launcher
@@ -117,6 +117,10 @@ if pytest_prog.found()
   # tor-v1-tests V4 (spec §6): docker-compose onion e2e (tor + strfry).
   # Self-skips without GNOSTR_TOR_E2E=1 / a docker daemon — nightly opt-in.
   test('test_tor_e2e_compose', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_tor_e2e_compose.py'], env: test_env, timeout: 600)
+  # GNOSTR-CONV (CONV-1): rename-migration tool verified against fabricated
+  # old-layout fixtures (dconf dump parse/write plan, data-dir moves + split-db
+  # merge, idempotence, schema-mismatch refusal), stdlib-only Tier-1.
+  test('test_gnconv_rename', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_gnconv_rename.py'], env: test_env, timeout: 120)
   endif
 
 # Real-GTK feed harness (tier 2): exercises ui.feed_view.FeedView against a

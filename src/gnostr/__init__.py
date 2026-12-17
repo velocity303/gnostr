@@ -1,5 +1,5 @@
 """
-Gnostr - A native Linux Nostr client.
+gnostr - A native Linux Nostr client.
 """
 
 __version__ = "0.1.0"

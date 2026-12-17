@@ -14,11 +14,19 @@ SRC = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "gnostr"
 )
 
-import gi  # noqa: E402
+try:
+    import gi  # noqa: E402
 
-gi.require_version("Gtk", "4.0")
-gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
+except Exception as e:
+    print("SKIP: real GTK4/Adw unavailable (%s)" % e)
+    sys.exit(77)
+
+if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+    print("SKIP: no display (run under xvfb-run)")
+    sys.exit(77)
 
 
 def _load(modname, rel):

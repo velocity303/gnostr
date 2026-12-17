@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<schemalist gettext-domain="Gnostr">
+<schemalist gettext-domain="gnostr">
+	<!-- CONV-1 audit: path stays /me/velocitynet/Gnostr/ until the rename migration
+	     runs on every install (see docs/gnconv-rename-procedure.md); gettext-domain now
+	     matches the po domain so gsettings strings actually get translated. -->
 	<schema id="tech.livingonlinux.gnostr" path="/me/velocitynet/Gnostr/">
 		<!-- Media upload backend (rich editor scope: gnostr-scopes/editor-gtk-scope.md).
 		     Configurable because upload-server capacity/funding can change; the

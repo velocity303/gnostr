@@ -25,7 +25,7 @@
 from gi.repository import Adw, Gtk
 
 
-@Gtk.Template(resource_path="/me/velocitynet/gnostr/window.ui")
+@Gtk.Template(resource_path="/tech/livingonlinux/gnostr/window.ui")
 class GnostrWindow(Adw.ApplicationWindow):
     __gtype_name__ = "GnostrWindow"
 

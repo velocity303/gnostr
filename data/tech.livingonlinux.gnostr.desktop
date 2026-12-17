@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=Gnostr
+Name=gnostr
 Comment=Native Nostr Client
 Exec=gnostr
 Icon=tech.livingonlinux.gnostr
