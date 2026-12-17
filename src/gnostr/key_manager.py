@@ -28,7 +28,7 @@ class KeyManager:
                 SECRET_SCHEMA,
                 attributes,
                 Secret.COLLECTION_DEFAULT,
-                "Gnostr Private Key",
+                "gnostr Private Key",
                 nsec,
                 None,
             )
@@ -124,7 +124,7 @@ class BunkerSessionManager:
                 SESSION_SCHEMA,
                 attributes,
                 Secret.COLLECTION_DEFAULT,
-                "Gnostr Bunker Session",
+                "gnostr Bunker Session",
                 blob,
                 None,
             )
@@ -177,7 +177,7 @@ class NWCUriManager:
                 NWC_SCHEMA,
                 attributes,
                 Secret.COLLECTION_DEFAULT,
-                "Gnostr NWC Wallet Connection",
+                "gnostr NWC Wallet Connection",
                 uri,
                 None,
             )

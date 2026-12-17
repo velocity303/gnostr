@@ -66,7 +66,7 @@ def _glib_timer(delay, callback):
 class MainWindow(Adw.ApplicationWindow):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.set_title("Gnostr")
+        self.set_title("gnostr")
         self.set_default_size(950, 700)
 
         self.db = Database()

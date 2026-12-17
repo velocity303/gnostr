@@ -5,7 +5,7 @@ Owner: root (`AGENTS.md`); implementation contracts land in `src/gnostr/AGENTS.m
 
 ## Problem
 
-1. **New users have no path in.** Nostr has no account creation — an identity *is* a private key. Gnostr currently only accepts an existing `nsec` paste (`LoginDialog` → libsecret), so first-time users must bring a key from elsewhere.
+1. **New users have no path in.** Nostr has no account creation — an identity *is* a private key. gnostr currently only accepts an existing `nsec` paste (`LoginDialog` → libsecret), so first-time users must bring a key from elsewhere.
 2. **Raw `nsec` paste feels unsafe to users** (correct instinct: plaintext key in clipboard + UI + no safe backup artifact).
 3. **No backup guidance.** After login there is no prompt, export, or verification that the user can survive losing their device.
 

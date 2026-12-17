@@ -1,10 +1,10 @@
-# Gnostr
+# gnostr
 
-Gnostr is a native Linux Nostr client designed specifically for the GNOME Desktop environment. It leverages an adaptive user interface, providing a great experience on both desktop and mobile Linux devices, such as the Librem 5 or PinePhone.
+gnostr is a native Linux Nostr client designed specifically for the GNOME Desktop environment. It leverages an adaptive user interface, providing a great experience on both desktop and mobile Linux devices, such as the Librem 5 or PinePhone.
 
 ## Features
 
-[![Screenshot of Gnostr](screenshot.png)](screenshot.png)
+[![Screenshot of gnostr](screenshot.png)](screenshot.png)
 
 *   **Adaptive UI:** Utilizes `Adw.NavigationSplitView` for a sidebar layout on desktop and a navigation stack on mobile, ensuring a consistent and intuitive experience across different screen sizes.
 *   **Secure Storage:** Private keys (nsec) are stored securely in the system keyring using `libsecret`, preventing exposure of sensitive data in plain text.
@@ -48,7 +48,7 @@ and fall back to software (`avdec_h264` via `org.freedesktop.Platform.ffmpeg-ful
 automatically when no hardware decoder is available or the stream profile is
 not supported in hardware (e.g. H.264 High 4:4:4).
 
-At startup of the first video, Gnostr logs which path it found:
+At startup of the first video, gnostr logs which path it found:
 
 ```
 🎬 [Video] HW decode available: vah264dec, vah265dec, ...
@@ -69,7 +69,7 @@ GPUs, an unusual driver stack, or a software-fallback problem you are diagnosing
 | Hybrid graphics (iGPU + dGPU): pin which GPU decodes | The `va` plugin auto-selects a render node; the modern plugin has no pin knob (`GST_VAAPI_DRM_DEVICE` is legacy gst-vaapi only — *from-source installs*) |
 | gst-vaapi refuses to load a non-default driver (*from-source / distro install only* — the Flatpak manifest already bakes this in via `--env`) | `GST_VAAPI_ALL_DRIVERS=1` |
 
-Because Gnostr ships as a Flatpak, these must be passed through Flatpak, not your
+Because gnostr ships as a Flatpak, these must be passed through Flatpak, not your
 shell:
 
 ```bash
@@ -80,7 +80,7 @@ flatpak override --user --env=GST_VAAPI_DRM_DEVICE=/dev/dri/renderD128 tech.livi
 
 ### Tor / Privacy
 
-Gnostr can route its traffic (relays, LNURL, media) through a local
+gnostr can route its traffic (relays, LNURL, media) through a local
 tor SOCKS5 proxy — you run the standard `tor` daemon, gnostr talks to it.
 With the proxy enabled, `.onion` relays work and your IP is hidden from
 clearnet relays.

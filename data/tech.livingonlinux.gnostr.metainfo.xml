@@ -3,11 +3,11 @@
   <id>tech.livingonlinux.gnostr</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>Gnostr</name>
+  <name>gnostr</name>
   <summary>A native, adaptive Nostr client</summary>
   <description>
-    <p>Gnostr is a lightweight, native Nostr client built for the GNOME desktop. It allows you to connect to the decentralized Nostr network to share notes, follow friends, and interact with the community without relying on central servers.</p>
-    <p>Designed with a modern, adaptive interface, Gnostr scales perfectly from desktop workstations to mobile phones (Librem 5, PinePhone).</p>
+    <p>gnostr is a lightweight, native Nostr client built for the GNOME desktop. It allows you to connect to the decentralized Nostr network to share notes, follow friends, and interact with the community without relying on central servers.</p>
+    <p>Designed with a modern, adaptive interface, gnostr scales perfectly from desktop workstations to mobile phones (Librem 5, PinePhone).</p>
     <p>Features include:</p>
     <ul>
       <li>Global and Following feeds</li>
@@ -20,7 +20,7 @@
 
   <launchable type="desktop-id">tech.livingonlinux.gnostr.desktop</launchable>
 
-  <developer id="me.velocitynet">
+  <developer id="tech.livingonlinux">
     <name>James Jones</name>
   </developer>
 
@@ -75,7 +75,7 @@
     </release>
     <release version="0.1.0" date="2025-10-27">
       <description>
-        <p>Initial release of Gnostr.</p>
+        <p>Initial release of gnostr.</p>
       </description>
     </release>
   </releases>

@@ -5,7 +5,7 @@
 
 ## Why
 
-Gnostr has zero DM support (no kind 4/13/14/44/1059/10050 anywhere in src/). DMs are the single biggest user-expectation gap for an X/Twitter-style client. We skip legacy NIP-04 (kind 4) entirely — it leaks metadata, is deprecated, and dying on relays. We implement the modern stack: **NIP-44 v2 encryption + NIP-59 gift wrap + NIP-17 messaging**.
+gnostr has zero DM support (no kind 4/13/14/44/1059/10050 anywhere in src/). DMs are the single biggest user-expectation gap for an X/Twitter-style client. We skip legacy NIP-04 (kind 4) entirely — it leaks metadata, is deprecated, and dying on relays. We implement the modern stack: **NIP-44 v2 encryption + NIP-59 gift wrap + NIP-17 messaging**.
 
 ## Phase A — `src/gnostr/nip44.py` (pure Python, no new deps)
 
