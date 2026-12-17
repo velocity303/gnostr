@@ -10,6 +10,7 @@ that contract, executable.
 import ast
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -291,26 +292,49 @@ def test_headline_counts_are_reconciled_not_forced():
     assert lines["relay"] != 48 and lines["npub"] != 21 and lines["nsec"] != 14
 
 
-def test_baseline_is_reproducible_by_rerunning_the_tool(tmp_path):
-    """docs/vocab-baseline.json is generated, not hand-written: re-running
-    tools/vocab_inventory.py reproduces counts, inventory and lineage."""
-    import subprocess
-
-    out = tmp_path / "regen.json"
+def _git(cwd, *args):
     proc = subprocess.run(
+        ["git", *args], cwd=str(cwd), capture_output=True, text=True, check=True
+    )
+    return proc.stdout.strip()
+
+
+def _run_tool(repo, out):
+    return subprocess.run(
         [
             sys.executable,
-            str(ROOT / "tools" / "vocab_inventory.py"),
-            str(ROOT),
+            str(Path(repo) / "tools" / "vocab_inventory.py"),
+            str(repo),
             str(out),
         ],
         capture_output=True,
         text=True,
     )
-    assert proc.returncode == 0, proc.stderr[-500:]
-    regen = json.loads(out.read_text())
+
+
+def _clone_repo(tmp_path):
+    """Throwaway clone of this checkout. The future-main simulation needs the
+    recorded anchor commits reachable — exactly like a real CI checkout."""
+    clone = tmp_path / "clone"
+    subprocess.run(
+        ["git", "clone", "--quiet", "--no-checkout", str(ROOT), str(clone)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    _git(clone, "checkout", "-B", "sim-main", _git(ROOT, "rev-parse", "HEAD"))
+    _git(clone, "config", "user.email", "vocab-sim@example.invalid")
+    _git(clone, "config", "user.name", "vocab baseline simulation")
+    return clone
+
+
+def _assert_reproduces_committed(out_path):
+    """The Option-A contract (t_a345c1bf): default mode reproduces the
+    committed file — counts, inventory, lineage — byte-identically."""
+    regen = json.loads(out_path.read_text())
     committed = _baseline()
     assert regen["baseline_commit"] == committed["baseline_commit"]
+    assert regen["lineage_baseline_commit"] == committed["lineage_baseline_commit"]
     assert regen["counts"] == committed["counts"]
     assert (
         regen["visible_literals_with_terms"] == committed["visible_literals_with_terms"]
@@ -318,3 +342,101 @@ def test_baseline_is_reproducible_by_rerunning_the_tool(tmp_path):
     assert regen["inventory"] == committed["inventory"]
     assert regen["glossary_lineage"] == committed["glossary_lineage"]
     assert regen["friendly_token_scan"]["violation_count"] == 0
+    # The contract is byte-identical reproduction, not just field equality.
+    assert out_path.read_bytes() == BASELINE.read_bytes()
+
+
+def test_baseline_is_reproducible_by_rerunning_the_tool(tmp_path):
+    """docs/vocab-baseline.json is generated, not hand-written: default-mode
+    tools/vocab_inventory.py re-scans the anchors RECORDED inside the
+    committed file and reproduces it byte-identically from any checkout
+    (contract t_a345c1bf Option A)."""
+    out = tmp_path / "regen.json"
+    proc = _run_tool(ROOT, out)
+    assert proc.returncode == 0, proc.stderr[-500:]
+    _assert_reproduces_committed(out)
+
+
+def test_reproducibility_survives_future_main_merge(tmp_path):
+    """The assertion this guard exists to protect: any future merge commit on
+    main moves merge-base(HEAD, origin/main) off the recorded anchor. The old
+    live merge-base derivation failed exactly there (the CI treadmill). The
+    self-anchoring tool must stay byte-identical, so the reproducibility
+    assertion may NEVER go red merely because the merge-base moved — only
+    counts/inventory/lineage/re-anchor validity mismatches may fail it."""
+    clone = _clone_repo(tmp_path)
+    # A future UI-touching PR, merged into main with a merge commit...
+    _git(clone, "checkout", "-B", "sim-feature")
+    target = clone / "src" / "gnostr" / "dialogs.py"
+    with target.open("a", encoding="utf-8") as fh:
+        fh.write('\n_SIMULATED_FUTURE_COPY = "Simulated future relay copy"\n')
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-q", "-m", "sim: future UI-touching change")
+    _git(clone, "checkout", "-q", "sim-main")
+    _git(
+        clone,
+        "merge",
+        "-q",
+        "--no-ff",
+        "sim-feature",
+        "-m",
+        "Merge simulated future PR",
+    )
+    # ...and origin/main advanced to the merge commit (the CI checkout state).
+    _git(clone, "update-ref", "refs/remotes/origin/main", "HEAD")
+    merge_commit = _git(clone, "rev-parse", "HEAD")
+    merge_base = _git(clone, "merge-base", "HEAD", "origin/main")
+    committed = _baseline()
+    # The treadmill condition is really present: the old derivation would have
+    # recorded the merge commit and failed the baseline_commit assertion.
+    assert merge_base == merge_commit
+    assert merge_base != committed["baseline_commit"]
+    assert merge_base != committed["lineage_baseline_commit"]
+    # Default-mode regeneration from the post-merge checkout stays green and
+    # byte-identical to the committed file.
+    out = tmp_path / "regen-post-merge.json"
+    proc = _run_tool(clone, out)
+    assert proc.returncode == 0, proc.stderr[-500:]
+    _assert_reproduces_committed(out)
+
+
+def test_unresolvable_recorded_anchor_fails_loudly(tmp_path):
+    """Re-anchor validity: a recorded anchor that does not resolve (history
+    rewrite, shallow clone) must abort loudly — the tool must never silently
+    re-derive anchors from live repo state."""
+    clone = _clone_repo(tmp_path)
+    path = clone / "docs" / "vocab-baseline.json"
+    data = json.loads(path.read_text())
+    data["baseline_commit"] = "0" * 40
+    path.write_text(json.dumps(data, indent=1))
+    proc = _run_tool(clone, tmp_path / "regen.json")
+    assert proc.returncode != 0
+    assert "FATAL" in proc.stderr
+    assert "baseline_commit" in proc.stderr
+
+
+def test_bootstrap_without_committed_file_uses_merge_base(tmp_path):
+    """Bootstrap-only fallback: with no committed baseline file the tool
+    derives the anchor from merge-base(HEAD, origin/main) — the one place
+    live derivation is allowed."""
+    clone = _clone_repo(tmp_path)
+    (clone / "docs" / "vocab-baseline.json").unlink()
+    expected = None
+    for ref in ("origin/main", "main"):
+        proc = subprocess.run(
+            ["git", "merge-base", "HEAD", ref],
+            cwd=str(clone),
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode == 0:
+            expected = proc.stdout.strip()
+            break
+    if expected is None:
+        expected = _git(clone, "rev-parse", "HEAD")
+    out = tmp_path / "regen-bootstrap.json"
+    proc = _run_tool(clone, out)
+    assert proc.returncode == 0, proc.stderr[-500:]
+    regen = json.loads(out.read_text())
+    assert regen["baseline_commit"] == expected
+    assert regen["lineage_baseline_commit"] == expected
