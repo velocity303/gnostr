@@ -31,7 +31,9 @@ AdwClamp = Adw.Clamp
 
 # NIPW-P3-HARDEN: every async step gets a deadline — no silent stalls.
 JOIN_CONFIRM_TIMEOUT_MS = 10_000  # OK/39002 confirmation window after publish
-RESOLVE_META_TIMEOUT_MS = 6_000  # 39000 metadata window after NIP-11 ok
+RESOLVE_META_TIMEOUT_MS = 6_000  # 39000 metadata window after NIP-11 settles
+# (t_627822be: 'settles' includes a budget-capped fetch failure — the doc is
+# optional; the machine only needs the self key to VERIFY 39000s)
 
 
 def _diag(step, result, relay="", ms=None):
@@ -268,6 +270,10 @@ class GroupDetailPage(Gtk.Box):
         # right after the NIP-11 replay instead of waiting for the deadline
         # (NIPW-P3-FIX-3, Bug A).
         self._meta_eose_seen = False
+        # NIP-11 fetch has SETTLED (success OR budget-failure, t_627822be):
+        # while settled with no self pk, the doc is treated as optional and
+        # sub_meta EOSE classifies without deferring.
+        self._nip11_settled = False
 
         # NAV-BACKBUTTON: no manual back bar — MainWindow._push_page wraps
         # the page so the NavigationView injects the automatic back (DM-2
@@ -395,8 +401,10 @@ class GroupDetailPage(Gtk.Box):
         import threading
 
         def _worker():
-            # fetch_nip11 now retries internally (timeout + 2 retries) and
-            # serves the per-relay TTL cache — re-entry is instant.
+            # fetch_nip11 retries internally, but the WHOLE call is capped at
+            # NIP11_BUDGET_S (~5s wall — the FLX1 13.3s stall contract) and
+            # serves the per-relay cache (success AND negative within TTL),
+            # so repeat joins to the same relay are network-free.
             t0 = time.monotonic()
             doc = groups.fetch_nip11(self.relay, opener=proxy_opener.proxy_opener())
             ms = int((time.monotonic() - t0) * 1000)
@@ -513,10 +521,12 @@ class GroupDetailPage(Gtk.Box):
             return
         if "sub_meta" in self._step_logged:
             return  # metadata landed before EOSE: nothing to settle
-        if self._self_pk is None:
+        if self._self_pk is None and not getattr(self, "_nip11_settled", False):
             # NIP-11 still in flight (replay hasn't run): classify after it does.
             self._meta_eose_seen = True
             return
+        # NIP-11 has settled (doc OR settled-failure with doc optional —
+        # t_627822be): an empty 39000 snapshot classifies now, no stall.
         self._classify_meta_eose()
 
     def _classify_meta_eose(self):
@@ -544,8 +554,16 @@ class GroupDetailPage(Gtk.Box):
             self._show_abort()
             return False
         if state == "resolve_failed":
+            # t_627822be: unreachable from a NIP-11 fetch failure (the
+            # machine now stays 'resolving') — kept as machine-drift defense.
             self._show_resolve_failed()
             return False
+        # t_627822be: the NIP-11 fetch has SETTLED. Without a relay self key
+        # (fetch failed inside the 5s budget, or the doc carries no pubkey)
+        # the doc is OPTIONAL from here on: the machine keeps 'resolving'
+        # and classification runs through the 39000 sub + resolve deadline,
+        # so a group join never waits on NIP-11 again.
+        self._nip11_settled = True
         # NIP-11 answered but the 39000 snapshot may still never arrive (sub
         # refused, slow relay): arm a deadline so 'resolving' always ends in
         # either preview or an explicit retryable error.
@@ -558,7 +576,9 @@ class GroupDetailPage(Gtk.Box):
         pending, self._pre_nip11_events = self._pre_nip11_events, []
         for ev in pending:
             self._process_group_event(ev)
-        if getattr(self, "_meta_eose_seen", False) and self._self_pk is not None:
+        if getattr(self, "_meta_eose_seen", False) and (
+            self._self_pk is not None or self._nip11_settled
+        ):
             # gmeta EOSE arrived while NIP-11 was in flight; the replay above
             # just ran — classify the (still) empty snapshot now.
             self._classify_meta_eose()
@@ -591,8 +611,10 @@ class GroupDetailPage(Gtk.Box):
         self.about_lbl.set_text("Loading group info…")
         # resolve_failed -> resolving (begin() alone only leaves 'idle'), then
         # re-open every sub and re-fetch NIP-11 (relay-layer dedup absorbs
-        # no-op repeats; the NIP-11 TTL cache makes the refetch instant when
-        # it already worked).
+        # no-op repeats). t_627822be: the entry for THIS relay is dropped
+        # first so Retry always reaches the network — success or failure —
+        # even though failures now cache negatively.
+        groups.nip11_cache_clear(self.relay)
         self.machine.retry_resolve()
         self._start_resolve()
 
@@ -617,11 +639,16 @@ class GroupDetailPage(Gtk.Box):
                 groups.KIND_GROUP_MEMBERS,
             )
             and self._nip11_pk() is None
+            and not getattr(self, "_nip11_settled", False)
         ):
-            # NIP-11 has not resolved yet — the self-key gate can verify
-            # nothing, and dropping here is what made the first search
-            # half-render (FLX1 device test). Buffer (bounded) and let
+            # NIP-11 still in flight (replay hasn't run): the self-key gate
+            # can verify nothing, and dropping here is what made the first
+            # search half-render (FLX1 device test). Buffer (bounded) and let
             # _on_nip11 replay once the relay self pubkey lands.
+            # t_627822be: once the fetch has SETTLED (no self pk will come),
+            # stop buffering — 39000/39001 still die at the verifier inside
+            # parse_*, but 39002 membership pushes (join confirmations from a
+            # cached preview) must keep flowing.
             if len(self._pre_nip11_events) < 64:
                 self._pre_nip11_events.append(ev)
             return

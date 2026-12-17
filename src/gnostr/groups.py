@@ -513,49 +513,88 @@ def nip11_url(relay_url):
     return scheme + "://" + relay_url.split("://", 1)[1]
 
 
-# NIP-11 per-relay success cache (NIPW-P3-HARDEN): a cold group search does
-# NIP-11 -> 39000 -> preview; one slow/hung fetch stalled the page at
-# 'resolving'. Retries absorb transient failure; the TTL cache makes re-entry
-# instant (second search of the same relay never re-fetches within the hour).
+# NIP-11 per-relay cache (NIPW-P3-HARDEN + PERF t_627822be). A cold group
+# search does NIP-11 -> 39000 -> preview; the FLX1 log 2026-12-12 showed
+# '[GROUP] step=nip11 relay=wss://chat.wisp.talk result=fail ms=13304' — the
+# old 3x(4s timeout)+0.4+0.8 backoff burned 13.2s on every join attempt, and
+# a dead relay was re-attempted on EVERY join (failures were never cached).
+# Contract:
+#   - successes cache NIP11_TTL_S (repeat joins are network-free);
+#   - failures cache NEGATIVELY NIP11_FAIL_TTL_S (repeat joins to a dead
+#     relay return None instantly — no network at all);
+#   - the whole fetch — attempts AND backoff sleeps — is hard-capped at
+#     NIP11_BUDGET_S wall time: an attempt that would overrun the budget gets
+#     a shortened socket timeout and the loop stops at the deadline, so the
+#     group-join flow never blocks on NIP-11 for more than ~5s;
+#   - peek_nip11 stays SUCCESS-only (hot REQ/sentinel contract: a negative
+#     entry reads as a miss there);
+#   - the explicit UI Retry clears the relay entry (groups_page.
+#     _on_retry_clicked) before re-resolving, so Retry always hits the
+#     network — the old "failures never cached" guarantee, moved to the clear.
 NIP11_TTL_S = 3600.0
-_nip11_cache = {}  # relay_url -> (doc, time.time() ts) — successes only
+NIP11_FAIL_TTL_S = 300.0  # negative TTL: a dead relay gets retried after 5 min
+NIP11_BUDGET_S = 5.0  # total fetch wall time cap, retries + backoff included
+_nip11_cache = {}  # relay_url -> (doc or None, ts) — None entry = failure
 
 
-def nip11_cache_clear():
-    """Test hook: drop all cached NIP-11 docs."""
-    _nip11_cache.clear()
+def nip11_cache_clear(relay_url=None):
+    """Test hook / Retry hook: drop cached NIP-11 entries (all, or just one
+    relay). An explicit Retry uses the single-relay form so warm SUCCESS
+    caches of OTHER relays survive."""
+    if relay_url is None:
+        _nip11_cache.clear()
+    else:
+        _nip11_cache.pop(relay_url, None)
 
 
 def peek_nip11(relay_url):
-    """NIPW1126-P1 sentinel accessor: (doc, ts) of the FRESH success-only
-    cache entry, or None — reads THE cache, never fetches (no second cache)."""
+    """NIPW1126-P1 sentinel accessor: (doc, ts) of the FRESH SUCCESS cache
+    entry, or None — reads THE cache, never fetches (no second cache).
+    Negative (failed) entries are deliberately invisible: hot-path consumers
+    treat them as a miss (default capability / no doc)."""
     hit = _nip11_cache.get(relay_url)
-    if hit is not None and (time.time() - hit[1]) < NIP11_TTL_S:
+    if (
+        hit is not None
+        and hit[0] is not None
+        and (time.time() - hit[1]) < NIP11_TTL_S
+    ):
         return hit
     return None
 
 
 def fetch_nip11(relay_url, opener=None, timeout=4, attempts=3, force=False,
-                sleep=None):
+                sleep=None, budget=None):
     """GET the NIP-11 doc (Accept: application/nostr+json). `opener` is an
     injected urllib opener (proxy_opener in production; None = direct).
     Returns the parsed dict or None on any failure — callers treat None as
     'relay could not be reached' (NOT 'does not support groups' — that verdict
-    needs a doc that lacks 29). Up to `attempts` tries with linear backoff;
-    successes are cached per relay for NIP11_TTL_S (failures never cached,
-    so Retry always hits the network)."""
+    needs a doc that lacks 29). Up to `attempts` tries with linear backoff,
+    but the total wall time (attempts + sleeps) is capped at `budget` seconds
+    (default NIP11_BUDGET_S = 5s): the FLX1 13.3s group-join stall cannot
+    recur. Successes cache NIP11_TTL_S; a full failure caches NEGATIVELY
+    (None entry, NIP11_FAIL_TTL_S) so repeat joins to a dead relay are
+    network-free. force=True bypasses the cache entirely (explicit Retry
+    instead clears the entry via nip11_cache_clear)."""
     import urllib.request
 
     if sleep is None:
         sleep = time.sleep
+    budget = NIP11_BUDGET_S if budget is None else budget
     url = nip11_url(relay_url)
     if not url:
         return None
     if not force:
         hit = _nip11_cache.get(relay_url)
-        if hit is not None and (time.time() - hit[1]) < NIP11_TTL_S:
-            return hit[0]
+        if hit is not None:
+            doc, ts = hit
+            ttl = NIP11_TTL_S if doc is not None else NIP11_FAIL_TTL_S
+            if (time.time() - ts) < ttl:
+                return doc
+    deadline = time.monotonic() + budget
     for i in range(max(1, attempts)):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break  # wall-time budget exhausted mid-retry: stop, cache negative
         doc = None
         try:
             req = urllib.request.Request(
@@ -566,7 +605,7 @@ def fetch_nip11(relay_url, opener=None, timeout=4, attempts=3, force=False,
                               "User-Agent": "gnostr/1.0 (Nostr client)"}
             )
             ctx = opener or urllib.request.build_opener()
-            with ctx.open(req, timeout=timeout) as resp:
+            with ctx.open(req, timeout=min(timeout, remaining)) as resp:
                 doc = json.loads(resp.read().decode("utf-8"))
         except Exception:
             doc = None
@@ -574,7 +613,11 @@ def fetch_nip11(relay_url, opener=None, timeout=4, attempts=3, force=False,
             _nip11_cache[relay_url] = (doc, time.time())
             return doc
         if i + 1 < attempts:
-            sleep(0.4 * (i + 1))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            sleep(min(0.4 * (i + 1), remaining))
+    _nip11_cache[relay_url] = (None, time.time())  # negative cache
     return None
 
 
@@ -647,9 +690,14 @@ class GroupJoinMachine:
             return self.state
         if doc is None:
             # Fetch failure (timeout/unreachable) is NOT "does not support
-            # groups" — it is retryable. NIPW-P3-HARDEN: the old abort here
-            # showed a wrong, terminal-looking reason for a dead network.
-            return self.on_resolve_failed("could not reach relay (NIP-11 failed)")
+            # groups". PERF t_627822be: it is no longer a resolve failure
+            # either — the doc is OPTIONAL for the join flow. Stay
+            # 'resolving': the 39000 metadata sub + resolve deadline classify
+            # the outcome (EOSE-empty or deadline -> resolve_failed + Retry),
+            # and a cached group row renders the preview without any doc.
+            # The old path failed the resolve only after burning the full
+            # fetch budget (FLX1: 13.3s) while the WS metadata path was fine.
+            return self.state
         if not nip11_supports_groups(doc):
             return self._abort("relay does not support groups")
         return self.state

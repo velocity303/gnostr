@@ -397,23 +397,36 @@ def check_first_search_preview_race():
 
 
 def check_resolve_failure_shows_retry_state():
-    """NIPW-P3-HARDEN (FLX1: description sometimes never loaded, page stuck
-    at 'resolving'): a failed NIP-11 fetch must end in an explicit
-    resolve_failed state with a visible Retry button — never a silent stall,
-    and never the wrong terminal 'relay does not support groups'."""
+    """t_627822be (revised from NIPW-P3-HARDEN, FLX1 ms=13304): a failed
+    NIP-11 fetch is NOT a group verdict — the doc is OPTIONAL. The page must
+    stay 'resolving' behind the 39000 snapshot + resolve deadline (no
+    premature Retry after a slow/blocked fetch), and land on an explicit
+    retryable resolve_failed + Retry when the metadata window closes —
+    never a silent stall, never the wrong terminal 'does not support
+    groups'. Empty-EOSE classification has its own harness in
+    test_group_revisit_gtk_real.py; the deadline stands in here."""
     client, page = _build_page()  # _no_nip11 -> None
+    assert page.machine.state == "resolving", page.machine.state
+    assert not page.retry_btn.get_visible(), "no premature Retry after fetch fail"
+    page._on_resolve_deadline()  # metadata window closes with nothing seen
     assert page.machine.state == "resolve_failed", page.machine.state
     assert page.retry_btn.get_visible(), "Retry button not shown on failure"
-    assert "NIP-11" in page.status_lbl.get_text(), page.status_lbl.get_text()
+    assert "Retry" in page.about_lbl.get_text(), page.about_lbl.get_text()
     assert not page.join_btn.get_sensitive()
-    print("PASS: NIP-11 failure -> resolve_failed + Retry (no silent stall)")
+    print(
+        "PASS: NIP-11 failure stays resolving; closed metadata window -> "
+        "retryable resolve_failed + Retry (no silent stall, no false abort)"
+    )
 
 
 def check_retry_recovers_preview():
     """Retry after a transient failure re-resolves and reaches preview once
     the metadata event lands."""
     client, page = _build_page()
-    assert page.machine.state == "resolve_failed"
+    # t_627822be: fetch failure settled the page WITHOUT failing it — still
+    # 'resolving' behind the deadline; Retry re-fetches with a now-good
+    # NIP-11, then the metadata event lands.
+    assert page.machine.state == "resolving"
     groups.fetch_nip11 = lambda relay_url, opener=None, timeout=10: dict(NIP11_DOC)
     try:
         page.retry_btn.emit("clicked")
