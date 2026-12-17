@@ -155,21 +155,37 @@ def test_plus_like_still_counts():
     assert any(s[0] == "metrics-updated" for s in c.signals)
 
 
-def test_emoji_reaction_still_counts():
-    """NIP-25 emoji reactions keep incrementing likes (unchanged behavior)."""
+def test_emoji_reaction_rides_reactions_tally():
+    """EMOJI-TALLY (audit t_f330cafe item 3): an emoji reaction must NOT
+    fold into the heart integer anymore — it lands in the per-emoji
+    'reactions' tally (VS16-normalized key) and fires reactions-updated.
+    This supersedes the old 'emoji counts as a like' behavior the #126
+    fix preserved; the audit's 24h probe (710 emoji vs 678 '+') is the
+    rationale."""
     c = FakeClient()
     c._handle_event(_reaction("\u2764\ufe0f"))
-    assert _likes(c) == 1
+    assert _likes(c) == 0
+    assert c.metrics[TARGET]["reactions"] == {"\u2764": 1}
+    rx_signals = [s for s in c.signals if s[0] == "reactions-updated"]
+    assert rx_signals and rx_signals[0][1] == TARGET
+    import json as _json
+
+    assert _json.loads(rx_signals[0][2]) == {"\u2764": 1}
+    assert not any(s[0] == "metrics-updated" for s in c.signals)
 
 
-def test_like_then_unlike_keeps_prior_count():
-    """Documented skip semantics: the immutable '+' event already counted
-    stays counted when its '-' retraction arrives in the same session.
-    (Decrement would fix this case but breaks the negative-count case.)"""
+def test_like_then_unlike_nets_to_zero():
+    """Rebase-port semantics (t_a13738ef stacking of #126 x #129): once the
+    metrics base is DB-seeded (engagement_tallies_for_events resolves
+    latest-per-author), decrementing a retraction is the consistent live
+    semantics — a like followed by its own '-' now nets to zero instead of
+    the pre-seeding documented skip (the old behavior resurfaced gnostr's
+    own unlikes as likes on thread reopen). The negative-count guard
+    survives: the decrement applies only when the count is above zero."""
     c = FakeClient()
     c._handle_event(_reaction("+"))
     c._handle_event(_reaction("-"))
-    assert _likes(c) == 1
+    assert _likes(c) == 0
 
 
 def test_repost_counter_unaffected():

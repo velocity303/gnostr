@@ -5,6 +5,9 @@ gi.require_version("Adw", "1")
 from gi.repository import GLib, Gtk, Adw
 from gnostr.ui.post_widget import PostWidget, TrustStubWidget
 
+import json
+
+from .. import nostr_utils
 from ..util import collapse as collapse_util
 
 # THREAD-TRUNC: the hero collapses at this many characters so replies stay
@@ -56,6 +59,16 @@ class ThreadView(Adw.Bin):
         btn_refresh.set_tooltip_text("Refresh Thread")
         btn_refresh.connect("clicked", lambda b: self.refresh())
         back_row.append(btn_refresh)
+
+        # EMOJI-TALLY (audit t_f330cafe item 3): who reacted with what. The
+        # compact per-emoji tally rides the hero card's chip (PostWidget DB
+        # seed + reactions-updated live ticks); this button opens the full
+        # reactor list from the DB (netted per author). 44px touch floor.
+        btn_reactions = Gtk.Button(label="Reactions", css_classes=["flat"])
+        btn_reactions.set_size_request(-1, 44)
+        btn_reactions.connect("clicked", self._open_reactors_dialog)
+        back_row.append(btn_reactions)
+
         header.append(back_row)
 
         # Title with event ID
@@ -151,6 +164,18 @@ class ThreadView(Adw.Bin):
 
         # Listen for new events to update replies
         self.client.connect("event-received", self.on_event_received)
+
+        # EMOJI-TALLY (audit item 3): live emoji reactions arriving while the
+        # thread is open tick the hero chip (views update their own widgets —
+        # ProfileView/profile-updated pattern). Disconnect on destroy so a
+        # popped thread stops reacting to global traffic.
+        self._rx_handler = self.client.connect(
+            "reactions-updated", self._on_reactions_updated
+        )
+        self.connect(
+            "destroy",
+            lambda w: self.client.disconnect(self._rx_handler),
+        )
 
     def load_parent_context(self, tags):
         """Finds and renders the parent post if this post is a reply."""
@@ -373,3 +398,131 @@ class ThreadView(Adw.Bin):
         self.hero_widget.lbl_likes.set_label(str(m.get("likes", 0)))
         self.hero_widget.lbl_reposts.set_label(str(m.get("reposts", 0)))
         self.hero_widget.lbl_replies.set_label(str(m.get("replies", 0)))
+        # EMOJI-TALLY (audit item 3): chip = max-merge of the durable DB
+        # tally and the live session tally (same rule as
+        # client.merge_engagement_base) so a refresh re-render can never
+        # drop seeded counts.
+        db_rx = {}
+        try:
+            t = self.client.db.engagement_tallies_for_events([self.event_id])
+            db_rx = (t.get(self.event_id) or {}).get("reactions") or {}
+        except Exception:
+            pass
+        merged = dict(db_rx)
+        for em, n in (m.get("reactions") or {}).items():
+            if n > merged.get(em, 0):
+                merged[em] = n
+        self.hero_widget.set_reactions(merged)
+
+    def _on_reactions_updated(self, client, eid, rx_json):
+        # Live tick for THIS thread's root only; other events are noise.
+        if eid != self.event_id:
+            return
+        try:
+            rx = json.loads(rx_json)
+        except Exception:
+            return
+        self.hero_widget.set_reactions(rx)
+
+    def _open_reactors_dialog(self, button):
+        # Reactor list from the DB — durable source of truth (the client
+        # buffers every relay-delivered kind-7), netted per author.
+        rows = self.client.db.reactions_for_event(self.event_id)
+        dlg = _ReactionsDialog(self.main_window, rows)
+        root = self.get_root()
+        if root is not None:
+            dlg.set_transient_for(root)
+        dlg.present()
+
+
+class _ReactionsDialog(Adw.Window):
+    """EMOJI-TALLY (audit t_f330cafe item 3): who reacted with what, grouped
+    by reaction bucket. Rows come pre-netted per author from
+    Database.reactions_for_event (latest reaction wins); an author whose
+    latest is a '-' retraction has no standing reaction and is skipped
+    (audit item 1 in the display path). Emoji groups sort first (by group
+    size), the plain-like bucket ('+') last. Renders cached DB data only —
+    no fetching, no logic (bucketing lives in nostr_utils)."""
+
+    def __init__(self, main_window, rows):
+        super().__init__()
+        self.set_modal(True)
+        self.set_default_size(420, 480)
+
+        groups = {}
+        for r in rows:
+            bucket = nostr_utils.reaction_bucket(r.get("content"))
+            if bucket == "dislike":
+                continue
+            key = (
+                nostr_utils.normalize_reaction_emoji(r.get("content"))
+                if bucket == "emoji"
+                else "+"
+            )
+            groups.setdefault(key, []).append(r)
+
+        self.set_title(f"Reactions ({sum(len(g) for g in groups.values())})")
+
+        toolbar = Adw.ToolbarView()
+        self.set_content(toolbar)
+        toolbar.add_top_bar(Adw.HeaderBar())
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        toolbar.set_content(scroll)
+
+        box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=6,
+            margin_top=12,
+            margin_bottom=12,
+            margin_start=12,
+            margin_end=12,
+        )
+        scroll.set_child(box)
+
+        if not groups:
+            box.append(
+                Gtk.Label(
+                    label="No reactions yet",
+                    xalign=0,
+                    css_classes=["dim-label"],
+                )
+            )
+            return
+
+        db = getattr(main_window, "db", None)
+        # Emoji groups first (count desc, then the glyph for determinism);
+        # the '+' plain-like bucket anchors the bottom of the list.
+        order = sorted(
+            groups.items(), key=lambda kv: (kv[0] == "+", -len(kv[1]), kv[0])
+        )
+        for key, members in order:
+            box.append(
+                Gtk.Label(
+                    label=f"{key} · {len(members)}",
+                    xalign=0,
+                    css_classes=["heading"],
+                )
+            )
+            for r in members:
+                pk = r.get("pubkey") or ""
+                name = pk[:8]
+                try:
+                    prof = db.get_profile(pk) if db is not None else None
+                    if prof:
+                        name = prof.get("display_name") or prof.get("name") or name
+                except Exception:
+                    pass
+                try:
+                    npub12 = nostr_utils.hex_to_npub(pk)[:16]
+                except Exception:
+                    npub12 = pk[:12]
+                lbl = Gtk.Label(xalign=0, css_classes=["caption"])
+                lbl.set_wrap(True)
+                lbl.set_markup(
+                    f"<b>{GLib.markup_escape_text(name)}</b> "
+                    f'<span foreground="#999">{GLib.markup_escape_text(npub12)}…</span>'
+                )
+                box.append(lbl)

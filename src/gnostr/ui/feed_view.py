@@ -57,6 +57,9 @@ class FeedView(Adw.NavigationPage):
         self._hydrate_gen = 0
         # sub_id of the in-flight relay backfill REQ (phase 2), else None.
         self._backfill_inflight = None
+        # DB-SEEDED-METRICS: monotonic timestamp of the last engagement
+        # backfill attempt (throttle for the window-sync trigger).
+        self._engagement_backfill_at = 0.0
         self._syncing = False
         # Scroll-trigger state: the last scroll value seen. A zone fires
         # only when the value actually changes — i.e. a real user scroll.
@@ -327,6 +330,22 @@ class FeedView(Adw.NavigationPage):
         self._sentinel.set_label("Loading more…")
         self._sentinel.set_visible(True)
 
+    ENGAGEMENT_BACKFILL_INTERVAL = 30.0  # s between engagement REQs
+
+    def _maybe_engagement_backfill(self, ids):
+        """Throttled engagement backfill for the current window
+        (DB-SEEDED-METRICS). The attempt timestamp is set whether or not the
+        REQ went out (client-side courtesy may also throttle) so scrolling
+        cannot turn this into a REQ storm."""
+        now = time.monotonic()
+        if now - self._engagement_backfill_at < self.ENGAGEMENT_BACKFILL_INTERVAL:
+            return
+        self._engagement_backfill_at = now
+        try:
+            self.main_window.client.request_engagement_backfill(ids)
+        except Exception:
+            pass  # no relays / no client (tests) — next sync re-arms
+
     def on_backfill_done(self, client, sub_id):
         """A backfill REQ finished (all relays EOSE'd). The events it
         carried are already in the DB — retry the page load if the user
@@ -518,6 +537,12 @@ class FeedView(Adw.NavigationPage):
         else:
             self._pill.set_visible(False)
         self._sentinel.set_visible(bool(m.exhausted) and bool(ids))
+
+        # 4b. Engagement backfill (DB-SEEDED-METRICS, audit Q3): the feed REQ
+        # is kinds:[1] only, so historical likes/reposts for the visible
+        # window exist on relays but were never fetched. One throttled REQ
+        # per window; arrivals land via the normal path and tick the cards.
+        self._maybe_engagement_backfill(ids)
 
         # 5. Restore scroll position.
         if scroll_to_top:
