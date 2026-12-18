@@ -25,6 +25,7 @@ minted on the StartOS LND TEST node (never production wallets).
 Run standalone:  xvfb-run python3 tests/test_invoice_card_gtk_real.py
 With frames:     tools/bolt11_evidence.sh <out-dir>
 """
+
 import json
 import os
 import sys
@@ -47,6 +48,7 @@ except Exception as e:
 if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
     print("SKIP: no display (run under xvfb-run)")
     sys.exit(77)
+
 
 # --- stub-package namespace: real leaf modules, no package __init__ ---------
 def _pkg(name, directory):
@@ -264,8 +266,10 @@ class HarnessApp(Adw.Application):
         )
         ic.InvoiceConfirmDialog = RecordingConfirm
         card._on_pay()
-        if not check("A4 confirm sheet presented, wallet untouched",
-                     len(sheet_instances) == 1 and self.backend.calls == []):
+        if not check(
+            "A4 confirm sheet presented, wallet untouched",
+            len(sheet_instances) == 1 and self.backend.calls == [],
+        ):
             self._fail()
             return False
         if SHOTS:
@@ -295,14 +299,17 @@ class HarnessApp(Adw.Application):
         check(
             "A3 QR dialog opens with segno DrawingArea child",
             len(qr_instances) >= 1
-            and isinstance(qr_instances[-1].get_child().get_first_child(),
-                           Gtk.DrawingArea),
+            and isinstance(
+                qr_instances[-1].get_child().get_first_child(), Gtk.DrawingArea
+            ),
         )
         matrix = segno.make(self.cards[0].invoice_str, error="M").matrix
         check("A3b segno QR matrix non-empty for invoice", len(matrix) > 20)
         self.qr_dialog = qr_instances[-1] if qr_instances else None
         if SHOTS:
-            GLib.timeout_add(700, lambda: (self._capture(3, self._zero_amount_shot), False)[1])
+            GLib.timeout_add(
+                700, lambda: (self._capture(3, self._zero_amount_shot), False)[1]
+            )
         else:
             self._behavior_checks()
         return False
@@ -378,7 +385,8 @@ class HarnessApp(Adw.Application):
         )
         check(
             "A6b error maps to actionable toast",
-            "Your wallet balance is too low for this invoice" in self.win_backend.toast_titles,
+            "Your wallet balance is too low for this invoice"
+            in self.win_backend.toast_titles,
         )
         self._finish()
         return False
@@ -399,7 +407,9 @@ def main():
         sys.exit(77)
     backend = RecordingBackend()
     app = HarnessApp(backend)
-    GLib.timeout_add_seconds(60, lambda: (print("WATCHDOG_TIMEOUT"), app.quit(), False)[2])
+    GLib.timeout_add_seconds(
+        60, lambda: (print("WATCHDOG_TIMEOUT"), app.quit(), False)[2]
+    )
     code = app.run(None)
     failed = [n for n, ok in RESULTS if not ok]
     if code != 0 or failed or len(RESULTS) < 7:
