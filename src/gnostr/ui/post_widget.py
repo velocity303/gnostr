@@ -7,6 +7,7 @@ from gi.repository import Gtk, Adw, GLib, Pango, Gdk
 from ..renderer import ContentRenderer, ImageLoader
 from ..util.scroll_gate import ScrollGate
 from ..util import collapse as collapse_util
+from .. import nip36
 
 
 class PostWidget(Adw.Bin):
@@ -842,3 +843,87 @@ class TrustStubWidget(Adw.Bin):
             "clicked", lambda _b: self.main_window.trust_reveal(self.pubkey)
         )
         self.main_box.append(show)
+
+
+class CWStubWidget(Adw.Bin):
+    """GNOSTR-CWFILTER: collapsed card for a 'content-warning'/'spoiler'
+    tagged note on the global feed (NIP-36/cw convention; decision logic in
+    nip36.should_collapse).
+
+    Identity stays visible (avatar + name — the user hid the BODY, not the
+    author), the warning text from the tag replaces the post content
+    (readable without revealing anything), and a 44px 'Reveal' button (tux
+    Q1 touch floor, FEED-TRUNC 'Show more' idiom) expands it instantly via
+    main_window.cw_reveal — revealed ids stay expanded for the session.
+    Deliberately NOT a PostWidget: no gestures, no footer, no media (a
+    CW card must not risk a tap opening the thread of a post the user has
+    not seen yet). Registers in main_window.event_widgets like every feed
+    card so dedupe/eviction/time-sort treat all three uniformly.
+    """
+
+    def __init__(
+        self, main_window, pubkey, content, event_id, tags=None, created_at=None
+    ):
+        super().__init__(css_classes=["card"])
+        self.main_window = main_window
+        self.pubkey = pubkey
+        self.event_id = event_id
+        self.is_cw_stub = True
+        if created_at is None:
+            ev = main_window.db.get_event_by_id(event_id)
+            created_at = ev.get("created_at") if ev else None
+        self.created_at = created_at
+        main_window.event_widgets[event_id] = self
+
+        cw_text = nip36.content_warning_text(tags or []) or nip36.GENERIC_CW_LABEL
+
+        self.main_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=8,
+            margin_top=12,
+            margin_bottom=12,
+            margin_start=12,
+            margin_end=12,
+        )
+        self.set_child(self.main_box)
+
+        # Identity row: avatar + name + Content-warning pill
+        hb = Gtk.Box(spacing=12)
+        prof = main_window.db.get_profile(pubkey)
+        if not prof:
+            main_window.client.fetch_profile(pubkey)
+        name = (
+            (prof or {}).get("display_name") or (prof or {}).get("name") or pubkey[:8]
+        )
+        self.avatar = Adw.Avatar(size=40, show_initials=True, text=name)
+        if prof and prof.get("picture"):
+            ImageLoader.load_avatars(
+                prof["picture"], lambda t: self.avatar.set_custom_image(t)
+            )
+        hb.append(self.avatar)
+        nb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        nb.set_hexpand(True)
+        nb.append(Gtk.Label(label=name, xalign=0, css_classes=["heading"]))
+        hb.append(nb)
+        hb.append(
+            Gtk.Label(
+                label="Content warning", css_classes=["caption", "pill-low-trust"]
+            )
+        )
+        self.main_box.append(hb)
+
+        # The warning text itself — the whole point of the collapsed card.
+        # The post body is NOT shown, not even a first line.
+        cw_lbl = Gtk.Label(label=cw_text, xalign=0)
+        cw_lbl.set_wrap(True)
+        cw_lbl.set_max_width_chars(48)
+        cw_lbl.add_css_class("dim-label")
+        self.main_box.append(cw_lbl)
+
+        reveal = Gtk.Button(label="Reveal", css_classes=["flat"])
+        reveal.set_halign(Gtk.Align.START)
+        # tux Q1: 44px min-height fingertip target (Librem 5) — same floor
+        # as the FEED-TRUNC 'Show more' row.
+        reveal.set_size_request(-1, 44)
+        reveal.connect("clicked", lambda _b: self.main_window.cw_reveal(self.event_id))
+        self.main_box.append(reveal)

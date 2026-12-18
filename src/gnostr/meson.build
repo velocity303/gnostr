@@ -24,6 +24,8 @@ install_data(
     'vocab.py',
     # NIPW1126-P1: relay capability sentinel + NIP-51 pure planner (gi-free)
     'nip51.py',
+    # GNOSTR-CWFILTER: content-warning detection helpers (gi-free)
+    'nip36.py',
     'relay_sentinel.py',
     'auth42.py',
     'relay_entries.py',

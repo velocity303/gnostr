@@ -67,6 +67,23 @@
 			<summary>Characters shown before a feed post collapses</summary>
 			<description>Feed cards collapse posts longer than this behind a 'Show more' button. 0 disables collapsing. The cut never splits a link or mention.</description>
 		</key>
+		<!-- GNOSTR-CWFILTER: global-feed content gates. The NIP-51 mute list
+		     (kind 10000: p-tags + word tags) hides matching posts on the
+		     global feed, and 'content-warning'/'spoiler' tagged notes render
+		     as a collapsed card with a Reveal button (revealed events stay
+		     expanded for the session). Both default TRUE. The following feed
+		     is NOT gated: its own mute tier stays unconditional per
+		     mute-ux-v1 §4.3. -->
+		<key name="feed-hide-muted" type="b">
+			<default>true</default>
+			<summary>Hide muted authors and words on the global feed</summary>
+			<description>Your NIP-51 mute list filters the global feed by default. Turn off to see the whole firehose, muted posts included. Your following feed always respects your mute list.</description>
+		</key>
+		<key name="feed-hide-content-warnings" type="b">
+			<default>true</default>
+			<summary>Collapse warning-tagged posts on the global feed</summary>
+			<description>Posts tagged 'content-warning' or 'spoiler' show the warning text and a Reveal button instead of the body. Turn off to always show them expanded.</description>
+		</key>
 		<!-- Zaps (spec zaps-payments-v1 §2.5/§3.2): non-secret prefs only.
 		     The NWC connection URI itself is a spending credential and lives
 		     in libsecret via KeyManager, NEVER here. -->

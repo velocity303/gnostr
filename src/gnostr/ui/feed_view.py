@@ -602,6 +602,9 @@ class FeedView(Adw.NavigationPage):
         # Community Shield (proposal P1): MainWindow supplies the row->bool
         # hidden-filter; None when the community-shield flag is off, which
         # keeps the model byte-for-byte the pre-feature feed.
+        # GNOSTR-CWFILTER: the feed kind rides along so MainWindow can gate
+        # the own mute tier on the GLOBAL feed via feed-hide-muted
+        # (following/me keep the unconditional §4.3 behaviour).
         shield_filter = getattr(mw, "shield_feed_filter", None)
         self.feed_model = FeedModel(
             owner_pubkey=mw.pub_key,
@@ -609,7 +612,7 @@ class FeedView(Adw.NavigationPage):
             page_size=50,
             max_window=100,
             source=make_source(kind, mw.db, mw.pub_key),
-            mute_filter=shield_filter() if callable(shield_filter) else None,
+            mute_filter=shield_filter(kind) if callable(shield_filter) else None,
         )
         self.feed_model.load_first()
         self.sync_window()

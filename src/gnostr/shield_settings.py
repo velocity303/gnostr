@@ -16,15 +16,26 @@ DEFAULT_COMMUNITY_SHIELD = False
 # pre-feature app (James flipped P2's default, not this one).
 DEFAULT_FRIEND_MUTE_BRIDGE = False
 
+# GNOSTR-CWFILTER: global-feed content gates. Defaults TRUE (card scope:
+# 'hide muted' + 'hide content warnings' default ON for the global feed).
+# The following feed is NOT gated by these keys — own mute tier stays
+# unconditional there per mute-ux-v1 §4.3.
+DEFAULT_FEED_HIDE_MUTED = True
+DEFAULT_FEED_HIDE_CONTENT_WARNINGS = True
+
 # key -> GVariant type code (must match data/tech.livingonlinux.gnostr.gschema.xml)
 _SHIELD_KEYS = {
     "community-shield": "b",
     "friend-mute-bridge": "b",
+    "feed-hide-muted": "b",
+    "feed-hide-content-warnings": "b",
 }
 
 _DEFAULTS = {
     "community-shield": DEFAULT_COMMUNITY_SHIELD,
     "friend-mute-bridge": DEFAULT_FRIEND_MUTE_BRIDGE,
+    "feed-hide-muted": DEFAULT_FEED_HIDE_MUTED,
+    "feed-hide-content-warnings": DEFAULT_FEED_HIDE_CONTENT_WARNINGS,
 }
 
 

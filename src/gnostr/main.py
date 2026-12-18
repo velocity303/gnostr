@@ -17,7 +17,7 @@ from .key_manager import KeyManager, load_key_async
 from .renderer import ContentRenderer, ImageLoader, VideoPlayer
 from .ui import nav as nav_util
 from .ui.feed_view import FeedView
-from .ui.post_widget import PostWidget, TrustStubWidget
+from .ui.post_widget import CWStubWidget, PostWidget, TrustStubWidget
 from .ui.sidebar import Sidebar
 from .ui.video_stage import VideoStage
 from .util import collapse as collapse_util
@@ -145,6 +145,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.pub_key = None
         self.active_feed_type = "following"
         self.event_widgets = {}
+        # GNOSTR-CWFILTER: session-persistent revealed ids for collapsed
+        # content-warning cards (rebuilt widgets stay expanded until relaunch).
+        self._cw_revealed = set()
         self.active_profile_pubkey = None
 
         # 1. Root: Toast Overlay
@@ -1775,7 +1778,7 @@ class MainWindow(Adw.ApplicationWindow):
             self._shield_state = (self.db.get_mute_state(), active) if active else None
         return self._shield_state
 
-    def shield_feed_filter(self):
+    def shield_feed_filter(self, feed_type=None):
         """FeedView hook (ui/feed_view.py `start_model_feed`): return a
         `row -> True hides the row` callable for FeedModel, or None.
 
@@ -1787,8 +1790,21 @@ class MainWindow(Adw.ApplicationWindow):
         `_shield_active_sets`. None is returned only when there is nothing
         to evaluate at all (empty own list AND no overlay) — the pre-feature
         fast path.
+
+        GNOSTR-CWFILTER: `feed_type` ('following'|'global'|'me') gates the
+        OWN tier ONLY on the global feed via the `feed-hide-muted` toggle
+        (default True). Toggle off on global => None => muted posts show.
+        Following/me feeds ignore the toggle: unchanged behaviour per §4.3.
+        feed_view passes it; no-arg calls (older call sites/tests) keep the
+        old all-feeds behaviour.
         """
         from gnostr import nip51
+
+        if feed_type == "global":
+            from gnostr import shield_settings as cs
+
+            if not cs.shield_get("feed-hide-muted"):
+                return None
 
         own = self.db.get_mute_state()
         own_has = any(own.get(k) for k in ("p", "word", "t", "e"))
@@ -1926,6 +1942,29 @@ class MainWindow(Adw.ApplicationWindow):
                 created_at=ev.get("created_at"),
             )
             return
+        # GNOSTR-CWFILTER: 'content-warning'/'spoiler' tagged notes render as
+        # a collapsed Reveal card — global feed only (nip36.should_collapse
+        # gates the feed type; following-feed path is byte-for-byte the old
+        # PostWidget construction), toggle-gated, and session-revealed ids
+        # skip collapsing entirely.
+        from gnostr import nip36
+        from gnostr import shield_settings as cw_cs
+
+        if nip36.should_collapse(
+            ev,
+            self.active_feed_type,
+            cw_cs.shield_get("feed-hide-content-warnings"),
+            self._cw_revealed,
+        ):
+            CWStubWidget(
+                self,
+                ev["pubkey"],
+                ev["content"],
+                ev["id"],
+                ev.get("tags", []),
+                created_at=ev.get("created_at"),
+            )
+            return
         PostWidget(
             self,
             ev["pubkey"],
@@ -1969,6 +2008,42 @@ class MainWindow(Adw.ApplicationWindow):
             )  # re-registers eid in event_widgets
             parent.insert(self.event_widgets[eid], pos)
             parent.remove(w)
+
+    def cw_reveal(self, event_id):
+        """GNOSTR-CWFILTER 'Reveal' on a collapsed content-warning card:
+        expand instantly (content is already hydrated — no refetch) and keep
+        the event expanded for the session: the id lands in _cw_revealed so
+        every later rebuild (feed switch, hydration) builds the full card.
+        Session-only like trust_reveal — a relaunch re-collapses."""
+        self._cw_revealed.add(event_id)
+        w = self.event_widgets.get(event_id)
+        if w is None or not getattr(w, "is_cw_stub", False):
+            return
+        parent = w.get_parent()
+        if parent is None:
+            return
+        idx = parent.get_first_child()
+        pos = 0
+        while idx is not None and idx is not w:
+            pos += 1
+            idx = idx.get_next_sibling()
+        ev = self.db.get_event_by_id(event_id)
+        if ev is None:
+            return
+        # (cap via a local so test_feed_collapse's exact-string source-pin
+        # keeps counting exactly its two feed sites — trust_reveal precedent)
+        _cap = collapse_util.collapse_chars()
+        PostWidget(
+            self,
+            ev["pubkey"],
+            ev["content"],
+            ev["id"],
+            ev.get("tags", []),
+            created_at=ev.get("created_at"),
+            collapse_cap=_cap,
+        )  # re-registers event_id in event_widgets
+        parent.insert(self.event_widgets[event_id], pos)
+        parent.remove(w)
 
 
 class GnostrApp(Adw.Application):
