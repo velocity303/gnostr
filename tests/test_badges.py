@@ -350,3 +350,71 @@ def test_monogram_css_ink_palette():
     src = open(_MAIN_PATH, encoding="utf-8").read()
     assert ".badge-monogram" in src
     assert "#282620" in src
+
+
+# --- GNOSTR-BADGESCROLL: the '+N' overflow sheet must scroll -------------
+
+
+def test_badge_list_scrolled_window_contract():
+    """Source guard: 20+ rows used to overflow the flat clamp>box sheet and
+    the tail was unreachable. Rows must live in a vertical-only kinetic
+    ScrolledWindow capped by the sheet-height formula, with the summary
+    label appended BEFORE the scroller (pinned above the scroll area)."""
+    src = open(_DIALOG_PATH, encoding="utf-8").read()
+    seg = src[src.index("class BadgeListDialog") :]
+    for needle in (
+        "Gtk.ScrolledWindow()",
+        "set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)",
+        "set_propagate_natural_height(True)",
+        "set_max_content_height",
+        "set_kinetic_scrolling(True)",
+        "scroller.set_child(box)",
+        # Adw.ActionRow IS a GtkListBoxRow: a plain Box row container trips
+        # gtk_list_box_row_grab_focus (Gtk-CRITICAL) and keyboard focus never
+        # reaches the rows — the rows must live in a real Gtk.ListBox.
+        "box = Gtk.ListBox()",
+        "set_selection_mode(Gtk.SelectionMode.NONE)",
+        "box.append(row)",
+    ):
+        assert needle in seg, needle
+    assert "clamp.set_child(box)" not in seg  # the old flat wiring is gone
+    assert seg.index("outer.append(summary)") < seg.index("outer.append(scroller)")
+
+
+def _extract_list_height_helpers():
+    """ast-extract the GTK-free height helpers from badge_dialog.py — the
+    module imports gi at top level and breaks under the mock-gi conftest
+    (house pattern, test_follow_sync._unbound)."""
+    src = open(_DIALOG_PATH, encoding="utf-8").read()
+    tree = ast.parse(src)
+    names = {"_monitor_height", "_scroll_cap", "_list_content_height"}
+    consts = {"_LIST_ROW_H", "_LIST_CHROME_H", "_SCROLL_CAP_FRACTION"}
+    body = [
+        n
+        for n in tree.body
+        if (isinstance(n, ast.FunctionDef) and n.name in names)
+        or (
+            isinstance(n, ast.Assign)
+            and any(isinstance(t, ast.Name) and t.id in consts for t in n.targets)
+        )
+    ]
+    ns = {}
+    exec(compile(ast.Module(body=body, type_ignores=[]), _DIALOG_PATH, "exec"), ns)
+    return ns
+
+
+def test_list_content_height_natural_then_capped():
+    h = _extract_list_height_helpers()["_list_content_height"]
+    # 20+ badges on 1080-class desktop: capped at 70% -> 756, never 1608
+    assert h(24, 1080) == 756
+    assert h(20, 1080) == 756
+    # Librem 5 (720 logical height): cap 504 -> sheet always fits the phone
+    assert h(24, 720) == 504
+    # 0-3 badges stay natural: no scrollbar, no dead space
+    assert h(3, 1080) == 264
+    assert h(2, 1080) == 200
+    assert h(1, 1080) == 136
+    assert h(0, 1080) == 136  # single-row minimum
+    # headless (no display metrics): legacy 520 cap preserved
+    assert h(24, 0) == 520
+    assert h(5, 0) == 392
