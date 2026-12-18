@@ -224,6 +224,18 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         r2.add_suffix(b2)
         self.relay_group.add(r2)
 
+        # RELAY-ROLES: opt-in search-relay seeds. NEVER added automatically
+        # — each row appears only while that relay is not yet an entry, and
+        # the + appends it with the search role ALONE (a search-only entry
+        # is never advertised in kind-10002, so the user's outbox stays
+        # clean; NIP-65 §outbox).
+        self.search_seed_group = Adw.PreferencesGroup(
+            title="Suggested search relays",
+            description="Full-text search (NIP-50). Added only when you tap +.",
+        )
+        self.relays_page.add(self.search_seed_group)
+        self._refresh_seed_rows()
+
         # Relay Activity (tux Q2): collapsed by default, own horizontal
         # scroll region so a long monospace line can never force the page
         # itself sideways at 360px, ~200-line cap (client.relay_log is
@@ -275,7 +287,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
     def _role_summary(roles):
         """Glanceable role text for the row subtitle (tux Q1):
         'Read · Write', 'Read only', 'Write · DM'."""
-        labels = {"read": "Read", "write": "Write", "dm": "DM"}
+        labels = {"read": "Read", "write": "Write", "dm": "DM", "search": "Search"}
         names = [labels[r] for r in (roles or []) if r in labels]
         if not names:
             return "No roles"
@@ -313,6 +325,39 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
                 row.set_expanded(True)
             self.relay_group.add(row)
         self.relay_group.add(self.add_relay_row)
+        self._refresh_seed_rows()
+
+    def _refresh_seed_rows(self):
+        """RELAY-ROLES: keep the opt-in search-relay seeds in sync with the
+        entries — a seed disappears the moment its relay is added."""
+        from . import relay_entries as re_
+
+        g = getattr(self, "search_seed_group", None)
+        if g is None:
+            return
+        if not hasattr(self, "_seed_rows"):
+            self._seed_rows = {}
+        existing = {
+            e["url"] for e in (getattr(self.client, "relay_entries", None) or [])
+        }
+        for url in list(self._seed_rows):
+            if url in existing:
+                g.remove(self._seed_rows.pop(url))
+        for url in re_.DEFAULT_SEARCH_RELAYS:
+            if url in existing or url in self._seed_rows:
+                continue
+            row = Adw.ActionRow(title=url, subtitle="Full-text search (NIP-50)")
+            btn = Gtk.Button(icon_name="list-add-symbolic")
+            btn.set_valign(Gtk.Align.CENTER)
+            btn.connect("clicked", self._on_add_search_seed, url)
+            row.add_suffix(btn)
+            row.set_activatable(False)
+            g.add(row)
+            self._seed_rows[url] = row
+
+    def _on_add_search_seed(self, _btn, url):
+        if self.client.add_relay_entry(url, roles=["search"]):
+            self._refresh_seed_rows()
 
     def _build_relay_row(self, url, entry, proxy_enabled, tor_reachable):
         from gnostr.util.tor_state import host_is_onion
@@ -338,7 +383,13 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
         # Role switches inside the expander (tux Q1): full-width rows, real
         # labels, >=48px targets — no cryptic R/W/DM chips, no tooltips.
-        for role, title in (("read", "Read"), ("write", "Write"), ("dm", "DM")):
+        # RELAY-ROLES: 'search' opts the relay into NIP-50 text search.
+        for role, title in (
+            ("read", "Read"),
+            ("write", "Write"),
+            ("dm", "DM"),
+            ("search", "Search"),
+        ):
             sw = Adw.SwitchRow(title=title)
             sw.set_active(role in (entry.get("roles") or []))
             sw.connect("notify::active", self._on_role_toggled, url)
@@ -350,6 +401,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             ("conn", "Connection"),
             ("err", "Last error"),
             ("pub", "Last publish"),
+            ("nip50", "NIP-50 search"),
         ):
             d = Adw.ActionRow(title=title)
             d.set_sensitive(False)
@@ -390,7 +442,11 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         w = self.relay_rows.get(url)
         if w is None:
             return
-        roles = [r for r in ("read", "write", "dm") if w["switches"][r].get_active()]
+        roles = [
+            r
+            for r in ("read", "write", "dm", "search")
+            if w["switches"][r].get_active()
+        ]
         self.client.set_relay_roles(url, roles)
 
     def _on_enabled_toggled(self, switch, _pspec, url):
@@ -415,6 +471,58 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         )
         w["details"]["err"].set_subtitle(err or "None")
         w["details"]["pub"].set_subtitle(pub or "None")
+        self._fill_nip50(url)
+
+    def _fill_nip50(self, url):
+        """RELAY-ROLES: a search-role relay should advertise NIP-50 in its
+        NIP-11 doc (perf/nip11-cache work answers from the TTL cache; a cold
+        cache triggers one background check). Non-search relays hide the
+        row — it would only be noise there."""
+        w = self.relay_rows.get(url)
+        if w is None:
+            return
+        row = w["details"]["nip50"]
+        from . import relay_entries as re_
+
+        entry = re_.entry_for(getattr(self.client, "relay_entries", None) or [], url)
+        if entry is None or "search" not in (entry.get("roles") or []):
+            row.set_visible(False)
+            return
+        row.set_visible(True)
+        from . import groups
+
+        hit = groups.peek_nip11(url)  # (doc, ts) of a fresh SUCCESS entry
+        if hit is None:
+            row.set_subtitle("Checking…")
+            self._check_nip50(url)
+            return
+        if groups.nip11_supports_nip50(hit[0]):
+            row.set_subtitle("Advertised")
+        else:
+            row.set_subtitle("NOT advertised — searches may return nothing")
+
+    def _check_nip50(self, url):
+        """One background NIP-11 fetch per relay per window (the groups TTL
+        cache dedupes across relays/windows; this set only stops re-entry
+        loops from _fill_details)."""
+        if not hasattr(self, "_nip50_checked"):
+            self._nip50_checked = set()
+        if url in self._nip50_checked:
+            return
+        self._nip50_checked.add(url)
+        import threading
+
+        def worker():
+            from . import groups
+
+            try:
+                groups.fetch_nip11(url)
+            except Exception:
+                pass
+            GLib.idle_add(self._fill_nip50, url)
+            return False
+
+        threading.Thread(target=worker, daemon=True).start()
 
     # -- Media Upload settings (rich editor scope) ---------------------------
     # The upload backend/server are GSettings-backed so users can move to
@@ -1771,15 +1879,21 @@ class EditProfileDialog(Adw.Window):
 
 
 class SearchDialog(Adw.Window):
-    """Search for a user by pasting an npub/nprofile/nsec/hex/nostr: identifier."""
+    """Search (RELAY-ROLES upgrade): a pasted npub/nprofile/nsec/hex/nostr:
+    identifier jumps straight to that profile; any other text is a NIP-50
+    full-text query routed to search-role relays ONLY (client.search_text).
+    With no search-role relay connected the dialog says so inline and points
+    at Settings → Relays instead of pretending the search happened."""
 
     def __init__(self, main_window):
         super().__init__()
         self.main_window = main_window
+        self.client = main_window.client
+        self._active_qid = None
         self.set_transient_for(main_window)
         self.set_modal(True)
-        self.set_default_size(480, 200)
-        self.set_title("Search User")
+        self.set_default_size(480, 420)
+        self.set_title("Search")
 
         c = Adw.ToolbarView()
         self.set_content(c)
@@ -1814,16 +1928,116 @@ class SearchDialog(Adw.Window):
         btn.connect("clicked", self.on_search)
         box.append(btn)
 
+        # Status/hint line: 'Searching…', 'No search relays configured…',
+        # 'No matches.' — one label, reused (plain strings like the role
+        # switches; adding a glossary key here would orphan copy).
+        self.status = Gtk.Label(label="", xalign=0, css_classes=["dim-label"])
+        self.status.set_visible(False)
+        self.status.set_wrap(True)
+        self.status.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self.status.add_css_class("caption")
+        box.append(self.status)
+
+        # Results: one Adw.ActionRow per matching note (author name when
+        # known, first line of the content as subtitle); tapping a row
+        # closes the dialog and opens the thread.
+        self.results_list = Gtk.ListBox()
+        self.results_list.add_css_class("boxed-list")
+        self.results_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_vexpand(True)
+        sw.set_child(self.results_list)
+        box.append(sw)
+
+        # Connect once per dialog; results are filtered by query id so an
+        # older search's late arrival cannot overwrite a newer one.
+        self.client.connect("note-search-results", self._on_search_results)
+
     def on_search(self, *a):
+        text = self.entry.get_text().strip()
+        if not text:
+            return
         from gnostr.nostr_utils import resolve_profile_identifier
 
-        text = self.entry.get_text().strip()
         pubkey = resolve_profile_identifier(text)
-        if not pubkey:
-            self.add_toast(Adw.Toast(title="Not a valid Nostr identifier"))
+        if pubkey:
+            self.main_window.show_profile(pubkey)
+            self.close()
             return
-        self.main_window.show_profile(pubkey)
+        qid = self.client.search_text(text)
+        if qid is None:
+            self._active_qid = None
+            self._clear_results()
+            self.status.set_text(
+                "No search relays configured. Turn on the Search role for a "
+                "relay in Settings → Relays, or add a suggested search relay "
+                "there (wss://relay.ditto.pub, wss://search.nos.today)."
+            )
+            self.status.set_visible(True)
+            return
+        self._active_qid = str(qid)
+        self._clear_results()
+        self.status.set_text("Searching…")
+        self.status.set_visible(True)
+
+    def _clear_results(self):
+        row = self.results_list.get_first_child()
+        while row is not None:
+            self.results_list.remove(row)
+            row = self.results_list.get_first_child()
+
+    def _on_search_results(self, _client, qid, events_json):
+        if qid != self._active_qid:
+            return
+        self._active_qid = None
+        import json
+
+        try:
+            events = json.loads(events_json)
+        except Exception:
+            events = []
+        self._clear_results()
+        if not events:
+            self.status.set_text("No matches.")
+            return
+        self.status.set_text(f"{len(events)} result(s)")
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            row = Adw.ActionRow()
+            row.set_title(self._author_label(ev.get("pubkey", "")))
+            content = (ev.get("content") or "").strip().splitlines()
+            row.set_subtitle(content[0][:120] if content else "")
+            row.set_activatable(True)
+            row.connect("activated", self._open_result, ev)
+            self.results_list.append(row)
+
+    def _author_label(self, pubkey):
+        """Display name when the profile metadata is already known, npub
+        prefix otherwise (no network chase from a search row)."""
+        if not pubkey:
+            return "unknown"
+        try:
+            meta = self.main_window.db.get_profile(pubkey)
+            name = (meta or {}).get("name") or (meta or {}).get("display_name")
+            if name:
+                return name
+        except Exception:
+            pass
+        from gnostr.packs import shortened_handle
+
+        return shortened_handle(pubkey) or pubkey[:12] + "…"
+
+    def _open_result(self, _row, ev):
+        mw = self.main_window
         self.close()
+        mw.show_thread(
+            ev.get("id", ""),
+            ev.get("pubkey", ""),
+            ev.get("content", ""),
+            ev.get("tags", []),
+        )
 
 
 try:  # QR rendering for the bunker connect dialog (pure-python wheel)

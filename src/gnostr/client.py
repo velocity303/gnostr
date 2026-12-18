@@ -284,6 +284,13 @@ def relay_send_req_chunks(relay, sub_id, filters, snapshot=False):
     return sent
 
 
+# RELAY-ROLES card: NIP-50 full-text search fan-out. Search REQs are
+# snapshot subs (auto-close on EOSE); a query is finalized when every
+# search-role relay has echoed EOSE for it or after the wall-clock cap.
+NIP50_SEARCH_TIMEOUT_S = 10
+NIP50_RESULTS_LIMIT = 30
+
+
 class NostrRelay(GObject.Object):
     def __init__(
         self,
@@ -379,6 +386,12 @@ class NostrRelay(GObject.Object):
         # empty-filter solicit, which buzz would bounce as 'auth-required'.
         self._auth_upfront_token = False
         self._auth_gate_until = 0.0  # monotonic deadline the REQ queue holds to
+        # RELAY-ROLES: per-sub one-shot collectors, sub_id -> cb(event).
+        # A collector fires on every EVENT arriving for that sub_id in
+        # parallel with the normal on_event flow (used by NIP-50 search to
+        # collect per-query results with exact attribution). Self-cleans on
+        # EOSE/CLOSED; watch_sub() registers.
+        self._sub_watch = {}
 
     def _refill_tokens(self):
         now = time.monotonic()
@@ -397,13 +410,27 @@ class NostrRelay(GObject.Object):
             return 0.0
         return (1.0 - self._tokens) / REQ_RATE_LIMIT
 
+    def watch_sub(self, sub_id, cb):
+        """RELAY-ROLES: register a per-event collector for one sub_id (used
+        by the NIP-50 search fan-out). Fires cb(event) on every EVENT for
+        that sub in parallel with the normal on_event flow; self-cleans on
+        EOSE/CLOSED (see on_msg)."""
+        self._sub_watch[sub_id] = cb
+
     def start(self):
         def on_msg(ws, m):
             self._last_traffic = time.monotonic()
             try:
                 d = json.loads(m)
                 if d[0] == "EVENT":
-                    self.on_event(d[2])
+                    # RELAY-ROLES: watched subs CONSUME their events — the
+                    # per-sub collector (NIP-50 search) owns the result set
+                    # and keeps it out of the feed/metrics path; only
+                    # unconsumed events take the normal on_event route.
+                    # _consume_watch is a method (not inline) so tier-1
+                    # harnesses can pin the seam.
+                    if not self._consume_watch(d[1], d[2]):
+                        self.on_event(d[2])
                 elif d[0] == "OK":
                     # NIP-01: ["OK", <event_id>, <true|false>, <message>]
                     ok = gnostr.nostr_utils.parse_ok_message(d)
@@ -445,6 +472,12 @@ class NostrRelay(GObject.Object):
                                 tracked[:] = [c for c in tracked if c != sub_id]
                     if self.on_eose:
                         self.on_eose(sub_id, self.url)
+                    # RELAY-ROLES: a per-sub collector (NIP-50 search) is
+                    # done once its sub EOSEs — drop it so the map cannot
+                    # grow across queries.
+                    w = getattr(self, "_sub_watch", None)
+                    if w:
+                        w.pop(sub_id, None)
                 elif d[0] == "CLOSED":
                     # NIP-01: ["CLOSED", <sub_id>, <message>]. The relay
                     # refused the subscription (rate limit, full) or swept
@@ -455,6 +488,11 @@ class NostrRelay(GObject.Object):
                     # handle_sub_closed).
                     sub_id = d[1] if len(d) > 1 else ""
                     reason = d[2] if len(d) > 2 else ""
+                    # RELAY-ROLES: a refused/swept search sub must not leave
+                    # its collector behind (EOSE may never come).
+                    w = getattr(self, "_sub_watch", None)
+                    if w:
+                        w.pop(sub_id, None)
                     self.handle_sub_closed(sub_id, reason)
                 elif d[0] == "NOTICE":
                     print(f"NOTICE [{self.url}]: {d[1]}")
@@ -1208,6 +1246,10 @@ class NostrClient(GObject.Object):
         # empty-but-fine instead of waiting for the dead-sub deadline and
         # re-REQ sweeping (NIPW-P3-FIX-3, Bug A).
         "sub-eose": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
+        # RELAY-ROLES (NIP-50 search): fires exactly once per search_text()
+        # query with (query_id, JSON list of matching events) — when every
+        # search-role relay echoed EOSE, or after NIP50_SEARCH_TIMEOUT_S.
+        "note-search-results": (GObject.SignalFlags.RUN_FIRST, None, (str, str)),
         # tor-state-changed: (state:str) — TorState value ("disabled"|
         # "reachable"|"down"); dispatched on the main thread via GLib.idle_add
         # (spec gnostr-tor-onion-support-v1 §A.2.1).
@@ -1681,6 +1723,108 @@ class NostrClient(GObject.Object):
         self.emit("relay-list-updated")
         self._schedule_relay_list_publish()
         return True
+
+    # -- NIP-50 search routing (RELAY-ROLES card) ----------------------------
+    def _search_relays(self):
+        """Connected relays carrying the search role. Deliberately STRICT:
+        unlike read/write routing there is no fallback to the whole pool —
+        a REQ with a "search" filter is noise on a relay the user did not
+        opt into NIP-50."""
+        re_ = gnostr.relay_entries
+        wanted = set(
+            re_.urls_for_role(getattr(self, "relay_entries", None) or [], "search")
+        )
+        return {u: r for u, r in self.active_relays.items() if u in wanted}
+
+    def search_text(self, query, limit=NIP50_RESULTS_LIMIT):
+        """NIP-50 full-text search: REQ {"search": query, "kinds": [1],
+        "limit": limit} to search-role relays ONLY (never the read/write
+        pool), snapshot-style (auto-close on EOSE). Returns the query_id
+        (int) when routed; None when nothing is connected with the search
+        role — the UI then shows the 'no search relays configured' hint.
+        Results arrive exactly once on the note-search-results signal
+        (query_id, JSON list), when every search relay echoed EOSE for the
+        sub or after NIP50_SEARCH_TIMEOUT_S."""
+        query = (query or "").strip()
+        if not query:
+            return None
+        relays = self._search_relays()
+        if not relays:
+            return None
+        qid = getattr(self, "_search_seq", 0) + 1
+        self._search_seq = qid
+        if not hasattr(self, "_search_pending"):
+            self._search_pending = {}
+        # nip01_sub_id clamp (NIP-01 <64 guard, C6): 'search_N' is short and
+        # passes through byte-identical — the wrap keeps the static audit and
+        # the REQ/CLOSE same-id contract uniform across every producer.
+        sub_id = nip01_sub_id(f"search_{qid}")
+        self._search_pending[qid] = {
+            "sub_id": sub_id,
+            "results": {},  # event id -> event (dedup across relays)
+            "eoses": 0,
+            "expected": len(relays),
+        }
+        for url, r in relays.items():
+            watch = getattr(r, "watch_sub", None)
+            if callable(watch):
+                watch(sub_id, lambda ev, q=qid: self._search_note(q, ev))
+            r.subscribe(
+                sub_id,
+                {"kinds": [1], "limit": limit, "search": query},
+                snapshot=True,
+            )
+        GLib.timeout_add_seconds(
+            NIP50_SEARCH_TIMEOUT_S, lambda: self._finish_search(qid) or False
+        )
+        return qid
+
+    def _search_note(self, qid, ev):
+        """Per-relay collector for an open search query: dedup by event id
+        (the same note can arrive from several search relays)."""
+        p = getattr(self, "_search_pending", {}).get(qid)
+        if (
+            not p
+            or not isinstance(ev, dict)
+            or ev.get("kind") != 1
+            or not ev.get("id")
+        ):
+            return
+        p["results"].setdefault(ev["id"], ev)
+
+    def _search_eose(self, sub_id):
+        """Called from _handle_eose for 'search_N' subs: a query settles as
+        soon as every search relay it was sent to has echoed EOSE."""
+        if not sub_id.startswith("search_"):
+            return
+        try:
+            qid = int(sub_id.split("_", 1)[1])
+        except ValueError:
+            return
+        p = getattr(self, "_search_pending", {}).get(qid)
+        if p is None:
+            return
+        p["eoses"] += 1
+        if p["eoses"] >= p["expected"]:
+            GLib.idle_add(self._finish_search, qid)
+
+    def _finish_search(self, qid):
+        """Emit note-search-results once (idempotent: second call is a
+        no-op). Newest first — the UI shows a feed, not a history."""
+        p = getattr(self, "_search_pending", {}).pop(qid, None)
+        if p is None:
+            return False
+        for r in self.active_relays.values():
+            w = getattr(r, "_sub_watch", None)
+            if w:
+                w.pop(p["sub_id"], None)
+        events = sorted(
+            p["results"].values(),
+            key=lambda e: e.get("created_at", 0),
+            reverse=True,
+        )
+        self.emit("note-search-results", str(qid), json.dumps(events))
+        return False
 
     def set_relay_enabled(self, url, enabled):
         """Park (False) or unpark (True) an entry. Parked entries persist but
@@ -4878,6 +5022,12 @@ class NostrClient(GObject.Object):
         # (nip01_sub_id is applied at every client entry point), so pages can
         # match it against their stored sub ids directly.
         GLib.idle_add(self.emit, "sub-eose", sub_id, relay_url)
+        # RELAY-ROLES: NIP-50 search fan-in — a query settles once every
+        # search-role relay it was sent to has echoed EOSE. getattr guard
+        # (house rule): ast-extracted fakes predate _search_eose.
+        h = getattr(self, "_search_eose", None)
+        if callable(h):
+            h(sub_id)
         bf = getattr(self, "_backfill_pending", {}).get(sub_id)
         if bf is not None:
             # Infinite-scroll phase 2: same fan-in shape as the P4 probes —
