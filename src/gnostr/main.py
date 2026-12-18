@@ -435,6 +435,9 @@ class MainWindow(Adw.ApplicationWindow):
             self.show_articles()
         elif r_id == "goals":
             self.show_goals()
+        elif r_id == "files":
+            if self.pub_key:
+                self.show_my_files()
         self.split_view.set_show_content(True)
 
     def _push_page(self, title, view):
@@ -536,6 +539,21 @@ class MainWindow(Adw.ApplicationWindow):
 
         view = GroupsPage(self)
         self._push_page("Communities", view)
+
+    def show_my_files(self):
+        """Open the My Files shelf (GNOSTR-FILES: NIP-96 upload/list/delete).
+
+        The file server (nip96-server-url, default nostrcheck.me) turns a
+        local picture into a hosted URL in one flow — profile editor and
+        composer both consume the same nip96 module.
+        """
+        try:
+            from gnostr.ui.my_files_page import MyFilesPage
+        except ImportError:
+            from .ui.my_files_page import MyFilesPage
+
+        view = MyFilesPage(self)
+        self._push_page("My Files", view)
 
     def show_group_detail(self, relay, group_id, name=None, invite=None):
         """Open one community (preview-gated join flow lives in the page)."""

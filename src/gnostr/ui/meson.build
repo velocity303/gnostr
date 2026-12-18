@@ -18,6 +18,7 @@ install_data(
     'dm_recipient_view.py',
     'dm_thread_view.py',
     'groups_page.py',
+    'my_files_page.py',
     'articles_page.py',
     'goals_page.py',
     'icons.py',

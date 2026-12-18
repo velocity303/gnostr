@@ -1,4 +1,5 @@
 import collections
+import threading
 
 import gi
 
@@ -422,6 +423,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
     _BACKENDS = [
         ("blossom", "Blossom (recommended)"),
+        ("nip96", "NIP-96 file server (nostrcheck.me)"),
         ("nostr.build", "nostr.build (legacy)"),
     ]
 
@@ -448,10 +450,11 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(self.backend_row)
 
         self.server_row = Adw.EntryRow(title="Server URL")
-        self.server_row.set_text(
-            uploader.settings_get("upload-server-url", uploader.DEFAULT_SERVER_URL)
-        )
+        self.server_row.set_text(self._server_for_backend(cur_backend))
         g.add(self.server_row)
+        # The server URL is per-backend (blossom vs nip96): flipping the
+        # combo swaps the row so the user always edits the ACTIVE one.
+        self.backend_row.connect("notify::selected", self._on_backend_changed)
 
         self.maxmb_row = Adw.SpinRow.new_with_range(0, 200, 1)
         self.maxmb_row.set_title("Max file size (MB)")
@@ -775,17 +778,30 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
         Gtk.UriLauncher(uri=self.TOR_GUIDE_URL).launch(self, None, done)
 
+    def _server_for_backend(self, backend):
+        from . import nip96, uploader
+
+        if backend == "nip96":
+            return uploader.settings_get("nip96-server-url", nip96.DEFAULT_SERVER)
+        return uploader.settings_get("upload-server-url", uploader.DEFAULT_SERVER_URL)
+
+    def _on_backend_changed(self, row, _pspec):
+        names = [name for name, _ in self._BACKENDS]
+        backend = names[min(row.get_selected(), len(names) - 1)]
+        self.server_row.set_text(self._server_for_backend(backend))
+
     def on_save_upload_settings(self, _btn):
         from . import uploader
 
         names = [name for name, _ in self._BACKENDS]
         backend = names[min(self.backend_row.get_selected(), len(names) - 1)]
         url = self.server_row.get_text().strip()
-        if backend == "blossom" and not url.startswith("https://"):
+        if backend in ("blossom", "nip96") and not url.startswith("https://"):
             self.add_toast(Adw.Toast(title="Server URL must start with https://"))
             return
         ok = uploader.settings_set("upload-backend", backend)
-        ok = uploader.settings_set("upload-server-url", url) and ok
+        server_key = "nip96-server-url" if backend == "nip96" else "upload-server-url"
+        ok = uploader.settings_set(server_key, url) and ok
         ok = (
             uploader.settings_set("upload-max-mb", int(self.maxmb_row.get_value()))
             and ok
@@ -1578,6 +1594,16 @@ class EditProfileDialog(Adw.Window):
         self.ent_picture = self._entry_row(
             g2, "Profile Picture URL", prof.get("picture", "")
         )
+        # GNOSTR-FILES: one-flow avatar. Upload a local picture to the
+        # NIP-96 file server and the returned URL lands in this field —
+        # a new account never needs to know what a media host is.
+        pic_btn = Gtk.Button(label="Upload…")
+        pic_btn.set_valign(Gtk.Align.CENTER)
+        pic_btn.set_tooltip_text("Upload a picture and fill this field with its URL")
+        pic_btn.connect("clicked", self.on_upload_picture)
+        self.ent_picture.get_parent().add_suffix(pic_btn)
+        self._pic_chooser = None  # keep alive until response (compose_box)
+        self._pic_uploading = False
         self.ent_banner = self._entry_row(g2, "Banner URL", prof.get("banner", ""))
 
         g3 = Adw.PreferencesGroup(title="Links &amp; Verification")
@@ -1621,6 +1647,72 @@ class EditProfileDialog(Adw.Window):
             self.close()
         else:
             self.add_toast(Adw.Toast(title="No private key loaded — cannot publish"))
+
+    # -- avatar upload (GNOSTR-FILES) ----------------------------------------
+
+    def on_upload_picture(self, _btn):
+        if self._pic_uploading:
+            return
+        parent = self.get_root()
+        chooser = Gtk.FileChooserNative.new(
+            "Upload profile picture",
+            parent if isinstance(parent, Gtk.Window) else None,
+            Gtk.FileChooserAction.OPEN,
+            "_Upload",
+            "_Cancel",
+        )
+        img = Gtk.FileFilter()
+        img.set_name("Images")
+        for m in ("image/png", "image/jpeg", "image/gif", "image/webp"):
+            img.add_mime_type(m)
+        chooser.add_filter(img)
+        chooser.connect("response", self._on_picture_chooser)
+        self._pic_chooser = chooser  # keep alive until response
+        chooser.show()
+
+    def _on_picture_chooser(self, chooser, response):
+        path = None
+        if response == Gtk.ResponseType.ACCEPT:
+            f = chooser.get_file()
+            path = f.get_path() if f else None
+        chooser.destroy()
+        self._pic_chooser = None
+        if not path:
+            return
+        sign_fn = getattr(self.client, "_sign", None)
+        if sign_fn is None:
+            self.add_toast(Adw.Toast(title="No private key loaded — cannot sign the upload"))
+            return
+        from . import nip96, uploader
+
+        server = uploader.settings_get("nip96-server-url", nip96.DEFAULT_SERVER)
+        cap_mb = uploader.settings_get("upload-max-mb", uploader.DEFAULT_MAX_MB)
+        self._pic_uploading = True
+
+        def worker():
+            try:
+                entry = nip96.upload_file(
+                    server,
+                    path,
+                    sign_fn,
+                    max_bytes=(cap_mb * 1024 * 1024) if cap_mb else None,
+                )
+            except Exception as exc:  # Nip96Error messages are already user-showable
+                GLib.idle_add(self._picture_uploaded, None, str(exc))
+                return
+            GLib.idle_add(self._picture_uploaded, entry, None)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _picture_uploaded(self, entry, error):
+        self._pic_uploading = False
+        if error or not entry:
+            self.add_toast(Adw.Toast(title=f"Upload failed: {error}"))
+            return
+        self.ent_picture.set_text(entry.get("url", ""))
+        self.add_toast(
+            Adw.Toast(title="Picture uploaded — press Save Profile to publish it")
+        )
 
 
 class SearchDialog(Adw.Window):
