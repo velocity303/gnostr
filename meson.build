@@ -137,6 +137,15 @@ if xvfb_run.found() and gtk_python.found()
   test('test_feed_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_feed_gtk_real.py'],
     timeout: 120)
+  # Real-GTK EMPTYFEED harness (t_7d656db9): zero-follow discovery swap —
+  # FeedView swap-slot mechanics + the manual matrix (new acct / one follow
+  # / unfollow-all / navigate-away / re-entry) on real widgets, with
+  # root-window evidence shots (EMPTYFEED_SHOTS). 768-tall screen so the
+  # 360x720 phone-shaped window is not clamped.
+  test('test_emptyfeed_gtk_real', xvfb_run,
+    args: ['-a', '-s', '-screen 0 1024x768x24', gtk_python,
+           meson.project_source_root() / 'tests/test_emptyfeed_gtk_real.py'],
+    timeout: 120)
   # Real-GTK layout-fill harness (FLX1 half-height regression): the
   # main_stack inside the banner root box must allocate the full window.
   test('test_layout_fill_gtk_real', xvfb_run,

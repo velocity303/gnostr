@@ -15,6 +15,7 @@ from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
 from .key_manager import KeyManager, load_key_async
 from .renderer import ContentRenderer, ImageLoader, VideoPlayer
+from .service.feed_model import follow_set_is_empty
 from .ui import nav as nav_util
 from .ui.feed_view import FeedView
 from .ui.post_widget import PostWidget, TrustStubWidget
@@ -1357,6 +1358,13 @@ class MainWindow(Adw.ApplicationWindow):
             refresh_goals = getattr(self, "_refresh_goals_row", None)
             if callable(refresh_goals):
                 refresh_goals()
+            # GNOSTR-EMPTYFEED (t_7d656db9): our follow set just churned —
+            # flip the feed root between the model feed and the discovery
+            # swap when shown state and the predicate disagree. Guarded per
+            # the shared-handler rule (tier-1 ducktypes lack the helper).
+            reconcile = getattr(self, "_reconcile_emptyfeed_state", None)
+            if callable(reconcile):
+                reconcile()
 
     def on_profile_updated(self, client, pubkey):
         # Profile metadata (kind 0) arrived — refresh avatars/names in existing
@@ -1721,7 +1729,52 @@ class MainWindow(Adw.ApplicationWindow):
         else:
             return
         self.feed_view.end_feed()
+        # GNOSTR-EMPTYFEED (t_7d656db9): a zero-follow account gets the
+        # find-your-people view swapped into the feed area in-place instead
+        # of a dead-end empty timeline. Feed state, not modal: switching
+        # feeds restores the scroll area (end_feed), and
+        # _reconcile_emptyfeed_state flips back the moment the follow set
+        # goes non-empty. Follows > 0 with an empty feed keeps the normal
+        # 'all caught up' empty state — the predicate is the follow set.
+        if feed_type == "following" and follow_set_is_empty(contacts):
+            self._show_following_discovery()
+            return
         self.feed_view.start_model_feed(feed_type)
+
+    def _show_following_discovery(self):
+        """GNOSTR-EMPTYFEED (t_7d656db9): present the merged find-your-people
+        surface (ui/find_people.py, spec nipw-find-your-people-v1 §9) inside
+        the feed root page. One instance is cached and re-parented — the same
+        component the sidebar row pushes, so the wizard deck and this swap
+        never fork the UI. The instance owns client signal connections for
+        the window's lifetime (its destroy handler cleans them up), which is
+        also what keeps a reattach free of re-REQ churn."""
+        try:
+            from gnostr.ui.find_people import FindPeopleView
+        except ImportError:
+            from .ui.find_people import FindPeopleView
+
+        view = getattr(self, "_emptyfeed_discovery", None)
+        if view is None:
+            view = FindPeopleView(self)
+            self._emptyfeed_discovery = view
+        self.feed_view.show_discovery(view)
+
+    def _reconcile_emptyfeed_state(self):
+        """GNOSTR-EMPTYFEED (t_7d656db9): follow-set transition hook (called
+        from on_contacts_updated for OUR key only). While the 'following'
+        feed is the active feed, the shown state must match the predicate:
+        0 follows -> discovery swap; >= 1 follow -> normal feed (exactly one
+        follow counts — no loop, switch_feed itself re-establishes the
+        match). A no-op whenever state and predicate already agree, so
+        unrelated contacts-updated churn never re-subscribes."""
+        if self.active_feed_type != "following" or not self.pub_key:
+            return
+        showing = bool(getattr(self.feed_view, "discovery_active", lambda: False)())
+        empty = follow_set_is_empty(self.db.get_following_list(self.pub_key))
+        if showing == empty:
+            return
+        self.switch_feed("following")
 
     # --- Community Shield (NIPW-2026-12-03 proposal P1: 10026 -> 30029) ---
     # Flag-gated end to end. community-shield OFF (the gschema default) makes

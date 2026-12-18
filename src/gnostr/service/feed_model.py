@@ -30,6 +30,24 @@ Contracts (TRACKING workstream #0):
 """
 
 
+def follow_set_is_empty(following_list):
+    """GNOSTR-EMPTYFEED predicate (t_7d656db9): True when the loaded kind-3
+    follow set holds ZERO follows — the 'following' feed load path swaps the
+    find-your-people view in instead of a dead-end empty timeline.
+
+    Follow-set test, never a posts test: a NON-empty follow set with an
+    empty feed window is the normal 'all caught up' state and keeps the
+    normal empty-state UI. Pure and deterministic — takes the already-loaded
+    follow list, touches no DB and no widget.
+
+    >>> follow_set_is_empty([])
+    True
+    >>> follow_set_is_empty(["a" * 64])
+    False
+    """
+    return len(following_list or []) == 0
+
+
 class FeedModel:
     """Ordered feed window + bidirectional keyset cursors. GTK-free,
     unit-testable."""
