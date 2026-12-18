@@ -24,6 +24,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 
 from ..nostr_utils import hex_to_npub
 from .icons import resolve_icon
+from .peer_actions import PeerActions, make_identity_button
 
 SKELETON_ROWS = 3
 ROW_MIN_HEIGHT = 64
@@ -235,20 +236,29 @@ class DMInboxView(Gtk.Box):
         prof = self.main_window.db.get_profile(pk) or {}
         name = prof.get("display_name") or prof.get("name") or pk[:8]
         npub = hex_to_npub(pk) or pk
-        row = Adw.ActionRow(title=name, subtitle=f"{npub[:16]}…")
+        row = Adw.ActionRow()
         row.set_activatable(True)
         row.set_size_request(-1, ROW_MIN_HEIGHT)
         row.pubkey = pk
 
-        avatar = Adw.Avatar(size=AVATAR_SIZE, text=name, show_initials=True)
-        if prof.get("picture"):
-            from ..renderer import ContentRenderer, ImageLoader
+        # GNOSTR-DMNAV: the identity block (avatar + name + npub) is a
+        # button that opens the counterparty's profile — strangers in DMs
+        # must be reachable. Long-press (touch) / right-click (desktop) on
+        # the row or the identity opens the peer menu (View Profile /
+        # Copy npub / Copy pubkey). Row tap elsewhere still opens the
+        # thread (unchanged).
+        pa = PeerActions(self.main_window, pk)
+        pic = prof.get("picture")
+        if pic:
+            from ..renderer import ContentRenderer
 
-            if not ContentRenderer.is_video_url(prof["picture"]):
-                ImageLoader.load_avatars(prof["picture"], avatar.set_custom_image)
-        row.add_prefix(avatar)
+            if ContentRenderer.is_video_url(pic):
+                pic = None
+        row.add_prefix(make_identity_button(pa, name, npub, pic))
+        pa.attach(row)
+        row._peer_actions = pa
 
-        # Unread dot (prefix, after the avatar) — only for unread conversations.
+        # Unread dot (prefix, after the identity) — only for unread conversations.
         if conv.get("unread_count"):
             dot = Gtk.Label(label="●")
             dot.add_css_class("dm-unread-dot")
@@ -277,6 +287,10 @@ class DMInboxView(Gtk.Box):
     # ------------------------------------------------------------------
 
     def _on_row_activated(self, list_box, row):
+        pa = getattr(row, "_peer_actions", None)
+        if pa is not None and pa.long_pressed():
+            # Release right after a long-press: the peer menu owns this tap.
+            return
         pk = getattr(row, "pubkey", None)
         if pk:
             self.main_window.show_dm_thread(pk)

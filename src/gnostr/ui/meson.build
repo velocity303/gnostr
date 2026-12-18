@@ -16,6 +16,7 @@ install_data(
     'nav.py',
     'dm_inbox_view.py',
     'dm_recipient_view.py',
+    'peer_actions.py',
     'dm_thread_view.py',
     'groups_page.py',
     'articles_page.py',

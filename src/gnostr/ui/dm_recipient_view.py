@@ -35,6 +35,7 @@ from gi.repository import Adw, Gtk, Pango
 from .. import vocab
 from ..nostr_utils import hex_to_npub, resolve_profile_identifier
 from .icons import resolve_icon
+from .peer_actions import PeerActions, make_identity_button
 
 ROW_MIN_HEIGHT = 64
 AVATAR_SIZE = 40
@@ -167,19 +168,26 @@ class DmRecipientView(Gtk.Box):
         self.scroll.set_child(self.empty_page)
 
     def _make_row(self, pk, name, npub):
-        row = Adw.ActionRow(title=name, subtitle=f"{npub[:16]}…")
+        row = Adw.ActionRow()
         row.set_activatable(True)
         row.set_size_request(-1, ROW_MIN_HEIGHT)
         row.pubkey = pk
 
-        avatar = Adw.Avatar(size=AVATAR_SIZE, text=name, show_initials=True)
+        # GNOSTR-DMNAV: identity block is a button -> the peer's profile
+        # (same contract as the inbox); long-press / right-click opens the
+        # peer menu (View Profile / Copy npub / Copy pubkey). Row tap
+        # elsewhere still starts the thread (unchanged).
+        pa = PeerActions(self.main_window, pk)
         prof = self.main_window.db.get_profile(pk) or {}
-        if prof.get("picture"):
-            from ..renderer import ContentRenderer, ImageLoader
+        pic = prof.get("picture")
+        if pic:
+            from ..renderer import ContentRenderer
 
-            if not ContentRenderer.is_video_url(prof["picture"]):
-                ImageLoader.load_avatars(prof["picture"], avatar.set_custom_image)
-        row.add_prefix(avatar)
+            if ContentRenderer.is_video_url(pic):
+                pic = None
+        row.add_prefix(make_identity_button(pa, name, npub, pic))
+        pa.attach(row)
+        row._peer_actions = pa
         return row
 
     def _make_pinned_row(self, pk):
@@ -203,6 +211,10 @@ class DmRecipientView(Gtk.Box):
             self.main_window.show_dm_thread(pk)
 
     def _on_row_activated(self, list_box, row):
+        pa = getattr(row, "_peer_actions", None)
+        if pa is not None and pa.long_pressed():
+            # Release right after a long-press: the peer menu owns this tap.
+            return
         pk = getattr(row, "pubkey", None)
         if pk:
             self.main_window.show_dm_thread(pk)
