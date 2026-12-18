@@ -1986,11 +1986,7 @@ class MainWindow(Adw.ApplicationWindow):
             parent = w.get_parent()
             if parent is None:
                 continue
-            idx = parent.get_first_child()
-            pos = 0
-            while idx is not None and idx is not w:
-                pos += 1
-                idx = idx.get_next_sibling()
+            prev = w.get_prev_sibling()
             ev = self.db.get_event_by_id(eid)
             if ev is None:
                 continue
@@ -2006,7 +2002,12 @@ class MainWindow(Adw.ApplicationWindow):
                 created_at=ev.get("created_at"),
                 collapse_cap=_cap,
             )  # re-registers eid in event_widgets
-            parent.insert(self.event_widgets[eid], pos)
+            # Gtk.Box has no index-based insert (see insert_time_sorted):
+            # land the full card after the stub's previous sibling, then
+            # drop the stub — the new card occupies the stub's exact slot.
+            # (test_cw_filter_gtk_real caught the old parent.insert() call
+            # raising AttributeError on a real Box under the mocked tier-1.)
+            parent.insert_child_after(self.event_widgets[eid], prev)
             parent.remove(w)
 
     def cw_reveal(self, event_id):
@@ -2022,11 +2023,7 @@ class MainWindow(Adw.ApplicationWindow):
         parent = w.get_parent()
         if parent is None:
             return
-        idx = parent.get_first_child()
-        pos = 0
-        while idx is not None and idx is not w:
-            pos += 1
-            idx = idx.get_next_sibling()
+        prev = w.get_prev_sibling()
         ev = self.db.get_event_by_id(event_id)
         if ev is None:
             return
@@ -2042,7 +2039,7 @@ class MainWindow(Adw.ApplicationWindow):
             created_at=ev.get("created_at"),
             collapse_cap=_cap,
         )  # re-registers event_id in event_widgets
-        parent.insert(self.event_widgets[event_id], pos)
+        parent.insert_child_after(self.event_widgets[event_id], prev)
         parent.remove(w)
 
 

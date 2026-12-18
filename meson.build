@@ -183,6 +183,16 @@ if xvfb_run.found() and gtk_python.found()
   test('test_longpost_collapse_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_longpost_collapse_gtk_real.py'],
     timeout: 180)
+  # Real-GTK content-warning harness (GNOSTR-CWFILTER): a content-warning/
+  # spoiler tagged note renders the collapsed stub card (body absent from
+  # the tree, 44px Reveal), a real 'clicked' runs the cw_reveal in-place
+  # swap (full PostWidget at the same feed position, id pinned session-
+  # wide), a spoiler tag with empty text shows the generic NIP-36 label,
+  # and the real DB row shape (JSON-string tags) decides collapse.
+  # Self-skips 77.
+  test('test_cw_filter_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_cw_filter_gtk_real.py'],
+    timeout: 120)
   # Real-GTK Communities contract (NIPW-LFUX-3, brief §2.1–§2.4.4): the
   # GroupDetailPage header card (title-2, dim relay/status/flags), verb
   # semantics (Join suggested / Leave destructive / Post suggested), apply-

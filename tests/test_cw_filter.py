@@ -140,6 +140,7 @@ class RecorderWindow:
                 is_trust_stub=name == "TrustStubWidget",
                 get_parent=lambda: mw._fake_parent,
                 get_next_sibling=lambda: None,
+                get_prev_sibling=lambda: None,
             )
             mw.event_widgets[eid] = widget
 
@@ -155,7 +156,9 @@ class RecorderWindow:
 
 class FakeParent:
     """FeedFlowBox stand-in for cw_reveal's in-place swap: records
-    insert/remove and sibling-walk order (stub second of two children)."""
+    insert_child_after/remove and sibling-walk order (stub second of two
+    children). Mirrors the real Gtk.Box contract — Gtk.Box has no
+    insert(widget, pos); the production swap uses insert_child_after."""
 
     def __init__(self, first_sibling, stub):
         first_sibling.get_next_sibling = lambda: stub
@@ -166,7 +169,7 @@ class FakeParent:
             return first_sibling
 
         self.get_first_child = _first_child
-        self.insert = lambda w, pos: self.inserted.append((w, pos))
+        self.insert_child_after = lambda w, prev: self.inserted.append((w, prev))
         self.remove = lambda w: self.removed.append(w)
 
 
@@ -462,6 +465,7 @@ class TestCwReveal:
         parent.get_first_child = lambda: parent_first
         parent_first = types.SimpleNamespace()
         parent_first.get_next_sibling = lambda: stub
+        stub.get_prev_sibling = lambda: parent_first
         reveal = _extract(MAIN_PY, "MainWindow", "cw_reveal", extra_ns=ctors_ns)
         return win, parent, stub, reveal
 
@@ -472,8 +476,9 @@ class TestCwReveal:
         ctors = [b["ctor"] for b in win.built]
         assert ctors == ["CWStubWidget", "PostWidget"]
         assert parent.removed == [stub]
-        # inserted at the stub's slot (after the first sibling)
-        assert parent.inserted[0][1] == 1
+        # inserted at the stub's slot: the real Gtk.Box contract lands the
+        # full card right after the stub's previous sibling
+        assert parent.inserted[0][1] is parent.get_first_child()
         assert parent.inserted[0][0] is win.event_widgets[CW_EV["id"]]
         # reveal builds the FULL card with the collapse cap (feed idiom)
         pw = win.built[-1]
