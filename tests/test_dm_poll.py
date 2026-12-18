@@ -111,7 +111,9 @@ def test_tick_reqs_kind4_with_since_window_and_unique_ids():
     assert len(fake.requests) == 1
     sub_id, filt = fake.requests[0]
     assert sub_id.startswith("dm_poll_")
-    assert filt["kinds"] == [4]
+    # GIFTWRAP (t_248e395c): the poll REQ admits kind-13/1059 gift wraps
+    # alongside native kind-4 — re-pinned from the old [4] contract.
+    assert filt["kinds"] == [4, 13, 1059]
     assert filt["#p"] == [fake.my_pubkey]
     assert filt["limit"] == 50
     window = ns["DM_POLL_INTERVAL"] + ns["DM_POLL_SINCE_SLACK"]

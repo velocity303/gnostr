@@ -182,6 +182,16 @@ class SQLiteDMGateway(AbstractDMGateway):
         with self.lock:
             try:
                 cursor = self.conn.cursor()
+                # Dedup gate FIRST (GIFTWRAP t_248e395c): a rumor re-delivered
+                # through a second gift wrap has a different wrap id (passes
+                # the client's seen_events) but the SAME rumor id. Without this
+                # gate the rollup below bumps unread twice before the message
+                # PK collision aborts the save. Same rumor already stored ⇒
+                # the existing row keeps its text and its count: skip whole.
+                if cursor.execute(
+                    "SELECT 1 FROM dm_messages WHERE id = ?", (event.get("id"),)
+                ).fetchone():
+                    return
                 sender = event.get("pubkey")
                 is_inbound = sender != self._our_pubkey()
                 rumor_ts = int(event.get("created_at", 0))
@@ -222,6 +232,7 @@ class SQLiteDMGateway(AbstractDMGateway):
                 )
 
                 # Message row: store the unwrapped plaintext locally only.
+                # PK collision = dedup path (guarded by the SELECT gate above).
                 cursor.execute(
                     """
                     INSERT INTO dm_messages

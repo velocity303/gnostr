@@ -627,7 +627,9 @@ def test_ensure_dm_opens_kind4_subscription(client):
     client.ensure_dm()
     subs = dict(client.subscribed)
     assert "dm_sub" in subs
-    assert subs["dm_sub"]["kinds"] == [4]
+    # GIFTWRAP (t_248e395c): dm_sub admits kind-13/1059 gift wraps next to
+    # native kind-4 — re-pinned from the old [4] contract.
+    assert subs["dm_sub"]["kinds"] == [4, 13, 1059]
     assert subs["dm_sub"]["#p"] == [client.my_pubkey]
 
 

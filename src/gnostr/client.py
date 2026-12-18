@@ -3576,6 +3576,32 @@ class NostrClient(GObject.Object):
             ):
                 self.dm_service.schedule_decrypt(ev)
 
+        elif kind in (13, 1059):
+            # NIP-59 gift wrap addressed to us (13 = legacy-era wrap, 1059 =
+            # current wrap — the same #p REQ admits both; 14 seals and 4/44
+            # sealed-direct rumors ride INSIDE them, never subscribed bare).
+            # Unwrap + decrypt off-thread; the worker persists the unwrapped
+            # rumor through the DM gateway as a plaintext row, so inbox and
+            # thread render the conversation exactly like a native kind-4 —
+            # the wrap envelope itself is never surfaced. Unwrap failures are
+            # dropped silently on purpose: wraps are signed with one-time
+            # keys, so any stranger can push undecryptable garbage addressed
+            # to us, and a toast on each one would be a free UI spam vector.
+            if getattr(self, "dm_service", None) is not None:
+
+                def _on_unwrap(rumor, error):
+                    # Runs on the schedule_unwrap worker thread; the refresh
+                    # signal must hop onto the main context. Views re-query
+                    # the gateway on it and pick up the already-saved row.
+                    if rumor is not None:
+                        GLib.idle_add(
+                            self.emit,
+                            "dm-conversations-updated",
+                            rumor.get("pubkey") or "",
+                        )
+
+                self.dm_service.schedule_unwrap(ev, callback=_on_unwrap)
+
     def _merge_relays(self, new_list):
         # Import-from-profile merge (spec §A): entries keep roles/order, new
         # relays append with defaults. An explicit user Import (flag set by
@@ -3644,11 +3670,16 @@ class NostrClient(GObject.Object):
         self.dm_service = DMService(gateway=gw, our_privkey=self.my_privkey)
 
     def subscribe_dm(self):
-        """Subscribe to kind-4 DM rumors addressed to us (since-tag)."""
+        """Subscribe to kind-4 DM rumors + kind-13/1059 gift wraps addressed
+        to us (since-tag). The extra kinds ride the SAME #p REQ — no added
+        relay traffic; gift-wrapped DMs (NIP-59) surface as normal
+        conversations via the DMService unwrap path."""
         if not self.my_pubkey:
             print("⚠️ DM subscription skipped: no pubkey")
             return
-        self.subscribe("dm_sub", {"kinds": [4], "#p": [self.my_pubkey], "limit": 50})
+        self.subscribe(
+            "dm_sub", {"kinds": [4, 13, 1059], "#p": [self.my_pubkey], "limit": 50}
+        )
 
     def ensure_dm(self):
         """Public hook for the app: build DM gateway + service at login (not
@@ -3686,12 +3717,12 @@ class NostrClient(GObject.Object):
             self._dm_poll_source = None
 
     def _dm_poll_tick(self):
-        """One poll REQ: kind-4 addressed to us over a window of
-        interval+slack (relays carry created_at clock skew; the overlap is
-        absorbed by seen_events dedup in _handle_event). Snapshot REQ:
-        auto-closes on EOSE, never replays on reconnect, never disturbs a
-        live dm_sub. Returns True to keep the timer; False self-removes on
-        logout (pubkey gone)."""
+        """One poll REQ: kind-4 rumors + kind-13/1059 gift wraps addressed to
+        us over a window of interval+slack (relays carry created_at clock
+        skew; the overlap is absorbed by seen_events dedup in _handle_event).
+        Snapshot REQ: auto-closes on EOSE, never replays on reconnect, never
+        disturbs a live dm_sub. Returns True to keep the timer; False
+        self-removes on logout (pubkey gone)."""
         if not self.my_pubkey:
             self._dm_poll_source = None
             return False
@@ -3702,7 +3733,7 @@ class NostrClient(GObject.Object):
             # repeated id would silently swallow the tick.
             self.request_once(
                 f"dm_poll_{self._dm_poll_seq}",
-                {"kinds": [4], "#p": [self.my_pubkey], "since": since, "limit": 50},
+                {"kinds": [4, 13, 1059], "#p": [self.my_pubkey], "since": since, "limit": 50},
             )
         except Exception:
             pass  # a missed tick is fine; the next one is a minute away

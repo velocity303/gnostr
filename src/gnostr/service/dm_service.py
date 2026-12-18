@@ -27,9 +27,23 @@ live in `gnostr.nip44` and are covered by the official NIP-44 vector suite there
 this module is exercised through real round-trips on top of them.
 """
 
+import json
 import threading
 
 from gi.repository import GObject
+
+# NIP-59 wrapper-layer kinds (GIFTWRAP, kanban t_248e395c). The ecosystem
+# renumbered these twice, so the receiver accepts BOTH wire conventions:
+#   legacy  wrap 13  -> rumor 4            (pre-rename NIP-59 / Damus era)
+#   legacy  wrap 13  -> seal 14 -> rumor 4 (pre-rename NIP-59 as merged)
+#   current wrap 1059 -> seal 13 -> rumor 4/14/44 (NIP-59 + NIP-17 today)
+WRAP_KINDS = (13, 1059)  # outer envelope addressed to us via #p
+SEAL_KINDS = (13, 14)  # signed author layer between wrap and rumor
+# Terminal rumor kinds that are DMs: 4 = NIP-44 ciphertext content (the
+# gnostr-native rumor), 14 = NIP-17 chat rumor (plaintext inside the seal),
+# 44 = sealed-direct variant. 15 (file message) and reaction/report rumors
+# are out of scope: they must not land in the thread as text.
+RUMOR_KINDS = (4, 14, 44)
 
 
 class DMService(GObject.Object):
@@ -83,6 +97,11 @@ class DMService(GObject.Object):
         # ImageLoader `_cache`/`_cache_lock` pattern (thread-safe, bounded work).
         self._conv_cache = {}
         self._conv_lock = threading.Lock()
+        # Wrap ids currently being unwrapped on a worker: relays can deliver
+        # the same wrap twice (live sub + poll overlap) before seen_events
+        # settles, and two workers racing on one rumor id is a wasted PK
+        # collision at best. Guarded by the GIL (set add/discard are atomic).
+        self._unwrapping = set()
         self._idle_add = idle_add if idle_add is not None else self._default_idle_add()
 
     def _as_key_bytes(self, key):
@@ -210,6 +229,159 @@ class DMService(GObject.Object):
             raise ValueError("no local private key loaded")
         conv_key = self._conversation_key(peer_pubkey)
         return nip44.encrypt(plaintext, conv_key)
+
+    # ------------------------------------------------------------------
+    # NIP-59 gift-wrap RECEIVE (kanban t_248e395c)
+    # ------------------------------------------------------------------
+
+    def unwrap(self, event):
+        """NIP-59: unwrap a gift wrap addressed to us into (rumor_row, plaintext).
+
+        Accepts both wrapper conventions the ecosystem shipped (see the
+        WRAP_KINDS comment): a kind-13 legacy wrap (rumor directly inside,
+        or a kind-14 seal layer), and the current kind-1059 wrap carrying a
+        kind-13 seal. Layer conversation keys are plain ECDH pairs
+        (our privkey, layer pubkey): the wrap is signed by a one-time key
+        and the seal by the author's real key — in both cases the pubkey on
+        that layer's event is the other ECDH half, so _conversation_key
+        derives each layer's key correctly.
+
+        Terminal rumor kinds (RUMOR_KINDS): kind 4/44 carry NIP-44
+        ciphertext content; kind 14 (current NIP-17 chat rumor) carries the
+        plaintext inside the envelope. NIP-17 impersonation guard: when a
+        seal layer is present, the rumor pubkey MUST equal the seal signer
+        pubkey, or the rumor claims an author the seal never signed.
+
+        Returns (row, plaintext). `row` is the unsigned rumor normalized for
+        the DM gateway: id = NIP-01 sha over the rumor's own wire fields
+        (sig-free but deterministic, so re-delivery through another wrap or
+        a wrapped+native double-send dedups on the dm_messages PRIMARY KEY),
+        created_at = the rumor's canonical timestamp (wrapper timestamps are
+        noise), content = the decrypted plaintext (saved straight into the
+        row like publish_dm's self-copy — no update_content rewrite needed).
+        Raises on any failed, foreign, or non-DM layer.
+        """
+        if not self._our_privkey:
+            raise ValueError("no local private key loaded")
+        # Local import: nostr_utils only for compute_event_id; the tier-1
+        # AST-extraction harness binds this method without module imports
+        # (same rationale as the local nip04 import in decrypt()).
+        from gnostr import nostr_utils
+
+        outer = event.get("kind")
+        if outer not in WRAP_KINDS:
+            raise ValueError(f"not a gift wrap (kind {outer})")
+
+        def _layer_event(layer):
+            conv = self._conversation_key(layer.get("pubkey") or "")
+            inner = json.loads(nip44.decrypt(layer.get("content", ""), conv))
+            if not isinstance(inner, dict) or "pubkey" not in inner:
+                raise ValueError("wrapper layer did not unwrap to an event")
+            return inner
+
+        layer = _layer_event(event)
+        kind = layer.get("kind")
+        if kind in SEAL_KINDS:
+            try:
+                inner = _layer_event(layer)
+            except Exception:
+                if kind != 14:
+                    raise
+                # kind 14 is ambiguous across conventions: a legacy SEAL
+                # (content = nip44(json(rumor))) or a current NIP-17 chat
+                # rumor (plaintext content). A layer that won't nip44-decode
+                # as a nested event is the latter — it IS the rumor.
+                inner = layer
+            if inner is not layer:
+                if inner.get("kind") not in RUMOR_KINDS:
+                    raise ValueError(f"rumor kind {inner.get('kind')} is not a DM")
+                if inner.get("pubkey") != layer.get("pubkey"):
+                    raise ValueError(
+                        "seal/rumor pubkey mismatch (NIP-17 impersonation guard)"
+                    )
+            layer = inner
+        rumor = layer
+        if rumor.get("kind") not in RUMOR_KINDS:
+            raise ValueError(f"rumor kind {rumor.get('kind')} is not a DM")
+
+        sender = rumor.get("pubkey") or ""
+        if len(sender) != 64:
+            raise ValueError("rumor has no sender pubkey")
+        rumor.setdefault("tags", [])
+        rumor.setdefault("created_at", event.get("created_at", 0))
+
+        content = rumor.get("content", "")
+        try:
+            plaintext = nip44.decrypt(content, self._conversation_key(sender))
+        except Exception:
+            if rumor["kind"] == 4:
+                raise  # a native kind-4 rumor must carry NIP-44 ciphertext
+            plaintext = content  # kind 14/44: plaintext rides inside the seal
+        row = {
+            "id": nostr_utils.compute_event_id(rumor),
+            "pubkey": sender,
+            "created_at": rumor["created_at"],
+            "kind": rumor["kind"],
+            "tags": rumor["tags"],
+            "content": plaintext,
+        }
+        return row, plaintext
+
+    def schedule_unwrap(self, event, callback=None):
+        """Unwrap + decrypt a gift wrap off the UI/main thread (NIP-59).
+
+        Same threading contract as schedule_decrypt: the worker thread does
+        all the crypto, results are marshalled back onto the GLib main
+        context. The unwrapped rumor row is persisted through the gateway
+        (threaded lock) BEFORE any signal fires, so the thread/inbox — which
+        read straight from the gateway — render it exactly like a native
+        kind-4 conversation. A dm_messages PK collision here is the dedup
+        path (same rumor via re-wrap or echo): the gateway prints it and
+        the existing row keeps its text.
+
+        `callback(row, error)` may be provided for callers/tests that don't
+        want GObject signals (same worker-thread context as schedule_
+        decrypt's callback; run UI refreshes behind GLib.idle_add). Without
+        a callback, dm-decrypted(row, plaintext) / dm-decrypt-error(wrap,
+        sender, error) are emitted on the main context. Callers SHOULD route
+        unwrap failures silently: wraps are signed by one-time keys, so any
+        stranger can push undecryptable garbage addressed to us, and surfacing
+        it would be a free UI spam vector.
+        """
+
+        def _worker():
+            try:
+                row, plaintext = self.unwrap(event)
+                try:
+                    save = getattr(self._gateway, "save_event", None)
+                    if save is not None:
+                        save(row)
+                except Exception:
+                    pass  # best-effort persistence; signal contract unchanged
+                if callback is not None:
+                    callback(row, None)
+                elif self._idle_add is not None:
+                    self._idle_add(self.emit, "dm-decrypted", row, plaintext)
+                else:
+                    self.emit("dm-decrypted", row, plaintext)
+            except Exception as e:  # noqa: BLE001 - surface every failure via signal
+                sender = event.get("pubkey") or ""
+                if callback is not None:
+                    callback(None, e)
+                elif self._idle_add is not None:
+                    self._idle_add(self.emit, "dm-decrypt-error", event, sender, e)
+                else:
+                    self.emit("dm-decrypt-error", event, sender, e)
+            finally:
+                if wrap_id:
+                    self._unwrapping.discard(wrap_id)
+
+        wrap_id = event.get("id") or ""
+        if wrap_id:
+            if wrap_id in self._unwrapping:
+                return  # same wrap already in flight (live sub + poll overlap)
+            self._unwrapping.add(wrap_id)
+        threading.Thread(target=_worker, daemon=True).start()
 
     def schedule_decrypt(self, event, callback=None):
         """Decrypt off the UI/main thread; never run crypto on the main loop.
