@@ -3,7 +3,8 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Gtk, Adw, GLib, Pango, Gdk
+from gi.repository import Gtk, Adw, GLib, Pango, Gdk, Gio
+from .. import vocab
 from ..renderer import ContentRenderer, ImageLoader
 from ..util.scroll_gate import ScrollGate
 from ..util import collapse as collapse_util
@@ -317,7 +318,15 @@ class PostWidget(Adw.Bin):
             )
             ctrl.connect(
                 "released",
-                lambda c, n, x, y: self._on_card_clicked(
+                # GNOSTR-EVI: the default GestureClick button (0) accepts every
+                # button, so a desktop right-click release lands here too.
+                # Route the secondary button to the card action menu (the
+                # desktop counterpart of the mobile long-press) instead of
+                # opening the thread — right-click is never a swipe and never
+                # wants the thread view.
+                lambda c, n, x, y: self._on_card_long_press(x, y)
+                if c.get_current_button() == 3
+                else self._on_card_clicked(
                     event_id, pubkey, content, tags, x, y, n
                 ),
             )
@@ -332,7 +341,10 @@ class PostWidget(Adw.Bin):
         # gtk-long-press-time setting (~500ms default -> ~750ms), so a casual
         # tap doesn't trigger a copy.
         lp.set_delay_factor(1.5)
-        lp.connect("pressed", lambda g, x, y: self._copy_post())
+        # GNOSTR-EVI: long-press opens the card action menu (Copy post +
+        # Explain this event) instead of copying directly — copy stays one
+        # tap deep for people who only wanted the clipboard.
+        lp.connect("pressed", lambda g, x, y: self._on_card_long_press(x, y))
         # Attach to the same widget BEFORE grouping — gtk_gesture_group()
         # asserts both gestures share a widget (gtk_gesture.c:1587), and
         # lp's widget is only set once it's added to a controller host.
@@ -654,6 +666,54 @@ class PostWidget(Adw.Bin):
         provider = Gdk.ContentProvider.new_for_value(self._full_content)
         clipboard.set_content(provider)
         self.main_window.add_toast(Adw.Toast(title="Copied post"))
+
+    def _on_card_long_press(self, x=None, y=None):
+        """Long-press (mobile) or right-click release (desktop) opens the card
+        action menu (GNOSTR-EVI): Copy post (the classic action, one tap deep)
+        + Explain this event (inspector). Built lazily so PostWidget.__init__
+        stays gesture-only and mock-gi tier-1 tests never build menu machinery.
+        The popover points at the press so the menu appears under the finger/
+        cursor instead of centered on the whole card."""
+        if not hasattr(self, "_card_menu"):
+            self._card_menu = None
+        if self._card_menu is None:
+            menu = Gio.Menu()
+            menu.append(vocab.text("copy_post_item"), "card.copy")
+            menu.append(vocab.text("explain_event_title"), "card.explain")
+            group = Gio.SimpleActionGroup()
+            copy_act = Gio.SimpleAction.new("copy", None)
+            copy_act.connect("activate", lambda *_: self._copy_post())
+            group.add_action(copy_act)
+            explain_act = Gio.SimpleAction.new("explain", None)
+            explain_act.connect("activate", lambda *_: self._open_event_explainer())
+            group.add_action(explain_act)
+            self.insert_action_group("card", group)
+            self._card_menu = Gtk.PopoverMenu(menu_model=menu)
+            self._card_menu.set_parent(self)
+        if x is not None and y is not None:
+            # GtkPopover points at this rect; a 1x1 rect at the press is the
+            # house way to drop a menu under the finger/cursor.
+            rect = Gdk.Rectangle()
+            rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+            self._card_menu.set_pointing_to(rect)
+        self._card_menu.popup()
+
+    def _open_event_explainer(self):
+        """Open the inspector dialog for this card's stored event (pure
+        local verdict — Database.get_event_by_id, no network round-trip)."""
+        from .event_explain_dialog import EventExplainDialog
+
+        row = None
+        try:
+            row = self.main_window.db.get_event_by_id(self.event_id)
+        except Exception:
+            row = None
+        if row is None:
+            self.main_window.add_toast(
+                Adw.Toast(title="Couldn't load the post to explain")
+            )
+            return
+        EventExplainDialog(self.main_window, row).present()
 
     def _on_collapse_toggle(self, _btn):
         """FEED-TRUNC: expand a collapsed feed card in place. Expanding swaps

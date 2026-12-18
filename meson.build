@@ -255,5 +255,12 @@ if xvfb_run.found() and gtk_python.found()
   test('test_db_seeded_metrics_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_db_seeded_metrics_gtk_real.py'],
     timeout: 120)
+  # Real-GTK GNOSTR-EVI harness: the Explain-this-event dialog renders the
+  # verdict, vocab kind, signer, Details drawer and raw JSON for a good and
+  # a tampered event under real GTK.
+  test('test_event_explain_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_event_explain_gtk_real.py'],
+    timeout: 120)
 endif
   test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)
+  test('test_event_explain', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_event_explain.py'], env: test_env, timeout: 120)

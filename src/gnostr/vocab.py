@@ -731,6 +731,22 @@ GLOSSARY = {
         "desktop": "imported",
         "surface": "subtitle",
     },
+    # ---- Event inspector (GNOSTR-EVI "Explain this event") ------------------
+    "explain_event_title": {
+        "technical": "Explain this event",
+        "desktop": "Explain this event",
+        "surface": "label",
+    },
+    "copy_post_item": {
+        "technical": "Copy post",
+        "desktop": "Copy post",
+        "surface": "label",
+    },
+    "copy_event_json_item": {
+        "technical": "Copy event JSON",
+        "desktop": "Copy post data",
+        "surface": "label",
+    },
 }
 
 
@@ -771,3 +787,71 @@ def attach(widget, key):
         widget.set_tooltip_text(t)
     except Exception:
         pass
+
+
+# ---------------------------------------------------------------------------
+# Kind / tag decoding for the "Explain this event" inspector (GNOSTR-EVI).
+# Separate from GLOSSARY: these are data-driven lookups over wire values,
+# not UI copy. They honor the same friendly/technical toggle as text():
+# friendly strings carry no protocol jargon (relay/npub/nsec/zap live only
+# in the technical column, which the inspector shows behind its Details
+# drawer and in technical mode).
+KIND_LABELS = {
+    0: ("Profile info", "kind 0 (profile metadata)"),
+    1: ("Text post", "kind 1 (short text note)"),
+    2: ("Server note (obsolete)", "kind 2 (relay recommendations, obsolete)"),
+    3: ("Contacts list", "kind 3 (contacts)"),
+    4: ("Private post (obsolete)", "kind 4 (direct message, obsolete)"),
+    5: ("Deletion request", "kind 5 (event deletion)"),
+    6: ("Repost", "kind 6 (repost)"),
+    7: ("Reaction", "kind 7 (reaction)"),
+    8: ("Badge award", "kind 8 (badge award)"),
+    9: ("Highlight", "kind 9 (highlight)"),
+    13: ("Unlisted message receipt", "kind 13 (NIP-59 gift wrap receipt)"),
+    1059: ("Unlisted message", "kind 1059 (NIP-59 gift wrap)"),
+    2424: ("Sealed unlisted message", "kind 2424 (NIP-59 encrypted gift wrap)"),
+    9734: ("Support request", "kind 9734 (zap request)"),
+    9735: ("Support receipt", "kind 9735 (zap receipt)"),
+    10000: ("Block list", "kind 10000 (mute list)"),
+    10001: ("Inbox server list", "kind 10001 (inbox relays)"),
+    10002: ("Sync server list", "kind 10002 (relay list)"),
+    10004: ("Bookmark list", "kind 10004 (bookmarks)"),
+    30009: ("Badge design", "kind 30009 (badge definition)"),
+    30023: ("Long article", "kind 30023 (long-form article)"),
+}
+
+TAG_LABELS = {
+    "e": ("Related post", "e"),
+    "p": ("Author mention", "p"),
+    "t": ("Topic", "t"),
+    "a": ("Collection entry", "a"),
+    "d": ("Item id", "d"),
+    "k": ("Post type", "k"),
+    "q": ("Quoted post", "q"),
+    "r": ("External link", "r"),
+    "imeta": ("Media", "imeta"),
+    "url": ("Link", "url"),
+}
+
+
+def kind_name(kind):
+    """Display name for a numeric event kind, honoring the friendly/technical
+    toggle. Unknown kinds degrade to a plain 'Post type N' label."""
+    try:
+        k = int(kind)
+    except (TypeError, ValueError):
+        return "Post type"
+    entry = KIND_LABELS.get(k)
+    if entry is None and 30000 <= k < 40000:
+        entry = ("Saved collection", f"kind {k} (addressable)")
+    if entry is None:
+        entry = (f"Post type {k}", f"kind {k}")
+    return entry[1] if show_technical_names() else entry[0]
+
+
+def tag_label(tag):
+    """Display name for a tag key, honoring the friendly/technical toggle."""
+    entry = TAG_LABELS.get(tag)
+    if entry is None:
+        return tag if show_technical_names() else f"Other ({tag})"
+    return entry[1] if show_technical_names() else entry[0]
