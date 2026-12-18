@@ -80,3 +80,18 @@ def test_gschema_nip96_server_key():
     )
     assert 'name="nip96-server-url"' in xml
     assert "<default>'https://nostrcheck.me'</default>" in xml
+
+
+def test_refresh_rebuild_unparents_rows_via_list_remove():
+    # Live flatpak GUI run (GNOSTR-FILES-EVID): _finish_refresh called
+    # row.destroy(), but GTK4 removed GtkWidget.destroy() — AttributeError
+    # inside the GLib idle callback made Refresh silently keep stale rows
+    # whenever the shelf was non-empty (first paint looked fine only
+    # because the list was empty). Rebuild must unparent via ListBox.remove.
+    src = _read("ui/my_files_page.py")
+    seg = src.split("def _finish_refresh")[1].split("    def ")[0]
+    code = "\n".join(
+        line for line in seg.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert ".destroy()" not in code, "GTK4 removed destroy(); use _list.remove(row)"
+    assert "_list.remove(" in code

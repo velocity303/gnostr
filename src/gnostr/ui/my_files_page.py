@@ -150,7 +150,13 @@ class MyFilesPage(Gtk.Box):
             self._toast(error)
             return
         for row in self._rows:
-            row.destroy()
+            # GTK4 removed GtkWidget.destroy(); rows must be unparented via
+            # ListBox.remove (a destroy() here raises AttributeError inside
+            # the idle callback and Refresh silently keeps stale rows).
+            try:
+                self._list.remove(row)
+            except Exception:
+                pass
         self._rows = []
         for entry in entries:
             row = self._make_row(entry)

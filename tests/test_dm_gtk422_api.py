@@ -25,6 +25,11 @@ BANNED = [
         "removed in GTK 4.10; walk get_first_child()/get_next_sibling()",
     ),
     (
+        "row.destroy(",
+        "GTK4 removed GtkWidget.destroy(); unparent list rows via "
+        "ListBox.remove(row) (MyFilesPage._finish_refresh crash, live run)",
+    ),
+    (
         "text_view.set_placeholder_text",
         "GtkTextView placeholder is GTK 4.24+; compose_box uses an overlay label "
         "(Gtk.Entry.set_placeholder_text is fine — this ban is TextView-only)",
@@ -43,19 +48,22 @@ BANNED = [
     ),
 ]
 
-DM_FILES = [
+UI_FILES = [
     "dm_inbox_view.py",
     "dm_thread_view.py",
     "dm_recipient_view.py",
     "followers_list_view.py",
     "icons.py",
     "compose_box.py",
+    # GNOSTR-FILES-EVID live run: row.destroy() here crashed Refresh inside
+    # the GLib idle callback while every mock stayed green.
+    "my_files_page.py",
 ]
 
 
-def test_dm_views_no_removed_gtk_apis():
+def test_ui_views_no_removed_gtk_apis():
     problems = []
-    for fname in DM_FILES:
+    for fname in UI_FILES:
         path = SRC / fname
         assert path.exists(), f"missing {path}"
         for lineno, line in enumerate(path.read_text().splitlines(), 1):
