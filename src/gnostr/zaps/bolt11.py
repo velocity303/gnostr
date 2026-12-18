@@ -14,6 +14,7 @@ that pairing. Decoding is all the client needs to render sats.
 """
 
 import re
+import time
 
 # bech32 charset -> 5-bit value (BOLT-11 data part).
 _CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
@@ -23,9 +24,25 @@ _CHARSET_MAP = {c: i for i, c in enumerate(_CHARSET)}
 # (1 BTC = 10^11 msat; m=10^-3, u=10^-6, n=10^-9, p=10^-12 BTC):
 _MULT_MSAT = {"m": (10**8, 1), "u": (10**5, 1), "n": (10**2, 1), "p": (1, 10)}
 
-_NETWORKS = {"bc": "mainnet", "tb": "testnet", "bcrt": "regtest"}
+_NETWORKS = {"bc": "mainnet", "tb": "testnet", "tbs": "signet", "bcrt": "regtest"}
 
-_HRP_RE = re.compile(r"^ln(bc|tb|bcrt)(\d*)([mnup]?)$")
+# bcrt/tbs BEFORE bc/tb in the alternation: regex alternation is first-match,
+# and 'lnbcrt1...' must not half-match the 'bc' branch and then choke on 'rt'.
+_HRP_RE = re.compile(r"^ln(bcrt|bc|tbs|tb)(\d*)([mnup]?)$")
+
+# BOLT-11 default expiry when no 'x' tag is present (11-payment-encoding.md:
+# "time-expiry ... default is 3600 seconds").
+DEFAULT_EXPIRY_S = 3600
+
+# Pasted-invoice detection (GNOSTR-BOLT11). Deliberately conservative: word
+# boundaries + a length floor (a real signed invoice carries 120+ data chars)
+# so casual text like "lnbc" never trips. The decode guard at each call site
+# (renderer hook) is the real backstop — a token only becomes a card if
+# decode_invoice() accepts it.
+BOLT11_RE = re.compile(
+    r"(?<![A-Za-z0-9])(ln(?:bcrt|bc|tbs|tb)(?:[1-9][0-9]*[mnup])?1[a-z0-9]{80,})(?![A-Za-z0-9])",
+    re.IGNORECASE,
+)
 
 
 class Bolt11Error(ValueError):
@@ -50,6 +67,7 @@ def decode_invoice(bolt11):
       timestamp    int (seconds; 0 when the t field is absent)
       payment_hash hex str (64 chars) or None
       description  str or None (short-description 'd' field)
+      expiry_s     int ('x' field; spec default 3600 when absent)
 
     Raises Bolt11Error on a malformed string.
     """
@@ -92,6 +110,7 @@ def decode_invoice(bolt11):
 
     payment_hash = None
     description = None
+    expiry_s = None
     i = 7
     # tail = signature (103 values) + recovery flag (1) + bech32 checksum (6)
     end = max(len(vals) - 110, i)
@@ -106,6 +125,8 @@ def decode_invoice(bolt11):
             description = _decode_8(vals[start:stop]).decode("utf-8", "replace")
         elif tag == 1:  # charset index of 'p' = payment_hash
             payment_hash = _decode_8(vals[start:stop]).hex()
+        elif tag == 6:  # charset index of 'x' = time-expiry (seconds)
+            expiry_s = _decode_int(vals[start:stop])
         i = stop
     return {
         "network": network,
@@ -114,6 +135,9 @@ def decode_invoice(bolt11):
         "timestamp": timestamp,
         "payment_hash": payment_hash,
         "description": description,
+        # GNOSTR-BOLT11: 'x' tag when present, else the spec default. The
+        # payable card renders the countdown from this (expiry_deadline()).
+        "expiry_s": DEFAULT_EXPIRY_S if expiry_s is None else expiry_s,
     }
 
 
@@ -134,3 +158,27 @@ def _decode_8(vals):
             nbits -= 8
             out.append((acc >> nbits) & 0xFF)
     return bytes(out)
+
+
+def _decode_int(vals):
+    """5-bit value list -> non-negative int (big-endian base-32)."""
+    acc = 0
+    for v in vals:
+        acc = acc * 32 + v
+    return acc
+
+
+def expiry_deadline(decoded):
+    """Unix ts the invoice stops being payable (None when no timestamp field)."""
+    ts = decoded.get("timestamp") or 0
+    if not ts:
+        return None
+    return ts + decoded.get("expiry_s", DEFAULT_EXPIRY_S)
+
+
+def is_expired(decoded, now=None):
+    """True when the invoice's expiry deadline has passed."""
+    deadline = expiry_deadline(decoded)
+    if deadline is None:
+        return False
+    return deadline <= (now if now is not None else time.time())
