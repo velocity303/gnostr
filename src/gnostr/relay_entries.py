@@ -2,7 +2,9 @@
 
 Pure GTK-free helpers for the ``relay_entries`` config list: ordered
 per-relay entries ``{"url": str, "roles": [...], "enabled": bool}``. Roles are
-``read`` (REQ/feed queries), ``write`` (publishes) and ``dm`` (DM targeting);
+``read`` (REQ/feed queries), ``write`` (publishes), ``dm`` (DM targeting) and
+``search`` (NIP-50 text-search routing — a LOCAL flag; kind-10002 markers
+carry only NIP-65 read/write);
 list order is the user's preference order (display + fallback order);
 ``enabled: false`` parks an entry (kept, never connects).
 
@@ -10,8 +12,14 @@ NostrClient owns the live list; this module owns the shapes and rules so they
 are unit-testable without GObject/GTK (same contract as proxy_settings.py).
 """
 
-RELAY_ROLES = ("read", "write", "dm")
+RELAY_ROLES = ("read", "write", "dm", "search")
 DEFAULT_ROLES = ["read", "write"]
+
+# NIP-50 search capability lives in the LOCAL role model, not in NIP-65
+# markers (kind-10002 knows only read/write). GNOSTR-RELAY-ROLES card:
+# these relays are opt-in seeds surfaced in Settings; they are NEVER
+# auto-added to a user's list.
+DEFAULT_SEARCH_RELAYS = ["wss://relay.ditto.pub", "wss://search.nos.today"]
 
 # NIPW-P3-FIX-3 (Bug B): relays documented to demand NIP-42 AUTH for REQs
 # while gnostr v1 never completes AUTH. Read-role routing pre-skips them so
@@ -23,8 +31,8 @@ KNOWN_AUTH_REQUIRED_READ = frozenset({"wss://aggr.nostr.land"})
 
 
 def normalize_roles(roles):
-    """Canonical-order role list (read, write, dm); unknown entries dropped,
-    empty/None -> []."""
+    """Canonical-order role list (read, write, dm, search); unknown entries
+    dropped, empty/None -> []."""
     if not roles:
         return []
     wanted = {str(r) for r in roles}
@@ -107,6 +115,11 @@ def relay10002_tags(entries):
         roles = set(e.get("roles") or [])
         has_read = "read" in roles
         has_write = ("write" in roles) or ("dm" in roles)
+        if not has_read and not has_write:
+            # search-only (or roleless): nothing NIP-65 to announce. Falling
+            # into the write branch here would advertise a search relay as a
+            # write outbox, misrouting other clients' posts (GNOSTR-RELAY-ROLES).
+            continue
         if has_read and has_write:
             tags.append(["r", e["url"]])
         elif has_read:
@@ -116,16 +129,74 @@ def relay10002_tags(entries):
     return tags
 
 
+def coerce_items(items):
+    """Normalize import sources into entries: a plain url string gets default
+    roles; a dict (e.g. parsed from NIP-65 markers) keeps its parsed roles."""
+    out = []
+    for it in items or []:
+        if isinstance(it, dict):
+            out.append(it)
+        else:
+            out.append({"url": it})
+    return normalize_entries(out)
+
+
+def parse_10002_tags(tags):
+    """Parse NIP-65 markers back out of kind-10002 `r` tags (GNOSTR-RELAY-ROLES).
+
+    [\"r\", url]          -> read + write (NIP-65: no marker = both)
+    [\"r\", url, \"read\"]  -> read only
+    [\"r\", url, \"write\"] -> write only
+    A url repeated with several markers accumulates the union. Unknown
+    markers are ignored (treated like no marker: read+write). Anything that
+    is not a usable ws:// url is skipped. Returns normalized entries in
+    first-seen order — usable directly as import_relays_from_profile input.
+    """
+    by_url = {}
+    order = []
+    for t in tags or []:
+        if not isinstance(t, (list, tuple)) or len(t) < 2 or t[0] != "r":
+            continue
+        url = str(t[1] or "").strip().rstrip("/")
+        if not url.startswith("ws"):
+            continue
+        marker = str(t[2]) if len(t) > 2 else ""
+        if marker == "read":
+            roles = ["read"]
+        elif marker == "write":
+            roles = ["write"]
+        else:
+            roles = list(DEFAULT_ROLES)
+        if url not in by_url:
+            by_url[url] = set()
+            order.append(url)
+        by_url[url].update(roles)
+    return [
+        {
+            "url": url,
+            "roles": [r for r in RELAY_ROLES if r in by_url[url]],
+            "enabled": True,
+        }
+        for url in order
+        if by_url[url]
+    ]
+
+
 def merge_imported(entries, urls):
-    """Import-from-profile merge: new ws:// relays append with default roles;
-    existing entries keep their roles and order (spec section A). Returns the
-    urls that were added."""
+    """Import-from-profile merge: new ws:// relays append (roles from the
+    parsed NIP-65 marker when the source carries one, else default roles);
+    existing entries keep their roles and order (spec section A). Items may
+    be plain urls or parse_10002_tags entries. Returns the urls that were
+    added."""
     existing = {e["url"] for e in entries or []}
     added = []
-    for u in urls or []:
-        u = str(u).strip().rstrip("/")
+    for e in coerce_items(urls):
+        u = e["url"]
         if u.startswith("ws") and u not in existing:
-            entries.append(make_entry(u))
+            entry = make_entry(u)
+            if e.get("roles"):
+                entry["roles"] = e["roles"]
+            entries.append(entry)
             existing.add(u)
             added.append(u)
     return added
@@ -133,18 +204,21 @@ def merge_imported(entries, urls):
 
 def replace_from_profile(entries, urls):
     """Import-from-profile REPLACE: local entries become exactly the profile
-    list (default roles, profile order). An empty/invalid profile list is a
-    no-op — never wipe a working config on a failed fetch. Returns
-    (added, removed) url lists."""
+    list (marker-parsed roles where the source carries them, else default
+    roles, profile order). An empty/invalid profile list is a no-op — never
+    wipe a working config on a failed fetch. Returns (added, removed) url
+    lists."""
     wanted = []
-    for u in urls or []:
-        u = str(u).strip().rstrip("/")
-        if u.startswith("ws") and u not in wanted:
-            wanted.append(u)
+    seen = set()
+    for e in coerce_items(urls):
+        u = e["url"]
+        if u.startswith("ws") and u not in seen:
+            seen.add(u)
+            wanted.append(e)
     if not wanted:
         return ([], [])
     existing = {e["url"] for e in entries or []}
-    added = [u for u in wanted if u not in existing]
-    removed = [u for u in existing if u not in set(wanted)]
-    entries[:] = [make_entry(u) for u in wanted]
+    added = [e["url"] for e in wanted if e["url"] not in existing]
+    removed = [u for u in existing if u not in {e["url"] for e in wanted}]
+    entries[:] = [make_entry(e["url"], roles=e.get("roles") or None) for e in wanted]
     return (added, removed)

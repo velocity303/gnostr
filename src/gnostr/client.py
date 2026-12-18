@@ -3770,10 +3770,20 @@ class NostrClient(GObject.Object):
                 GLib.idle_add(self.emit, "mute-sets-updated", rec["coord"])
 
         elif kind == 10002:
+            # NIP-65 ingest (GNOSTR-RELAY-ROLES): parse read/write markers
+            # back into roles instead of flattening to bare urls. Own list
+            # merges into the local entry model (explicit Import replaces);
+            # a peer's list is stored marker-parsed for outbox routing.
+            parsed = gnostr.relay_entries.parse_10002_tags(tags)
             if pubkey == self.my_pubkey:
-                nr = [t[1] for t in tags if t[0] == "r" and len(t) > 1]
-                if nr:
-                    self._merge_relays(nr)
+                if parsed:
+                    self._merge_relays(parsed)
+            elif parsed:
+                # getattr guard: tier-1 harnesses ast-bind _handle_event onto
+                # fakes that predate the peer store.
+                _store = getattr(self, "_store_peer_relay_list", None)
+                if callable(_store):
+                    _store(pubkey, parsed, ev.get("created_at"))
 
         elif kind == 10050:
             # NIP-17 DM relays: settle any open lookup for this author and
@@ -3868,8 +3878,8 @@ class NostrClient(GObject.Object):
             self.import_relays_from_profile(new_list, replace=replace)
             return
         changed = False
-        for r in new_list:
-            r = r.rstrip("/")
+        for item in gnostr.relay_entries.coerce_items(new_list):
+            r = item["url"]
             if r.startswith("ws") and r not in self.relay_urls:
                 self.relay_urls.add(r)
                 self.add_relay_connection(r)
@@ -3877,6 +3887,33 @@ class NostrClient(GObject.Object):
         if changed:
             self.save_config()
             GLib.idle_add(self.emit, "relay-list-updated")
+
+    def _store_peer_relay_list(self, pubkey, entries, created_at):
+        """Peer kind-10002 storage (NIP-65 outbox groundwork): keep the
+        marker-parsed url->roles map of the NEWEST announced list. The
+        outbox card reads it through get_peer_relay_roles()."""
+        store = getattr(self, "_peer_relay_roles", None)
+        if not isinstance(store, dict):
+            store = {}
+            self._peer_relay_roles = store
+        prev = store.get(pubkey)
+        if isinstance(prev, dict) and (prev.get("created_at") or 0) > (
+            created_at or 0
+        ):
+            return
+        store[pubkey] = {
+            "created_at": created_at,
+            "roles": {e["url"]: list(e.get("roles") or []) for e in entries},
+        }
+
+    def get_peer_relay_roles(self, pubkey):
+        """url -> roles announced by `pubkey` in its newest kind-10002, or
+        None when no parsed list has been seen for that peer."""
+        entry = getattr(self, "_peer_relay_roles", {}).get(pubkey)
+        if not isinstance(entry, dict):
+            return None
+        roles = entry.get("roles")
+        return dict(roles) if isinstance(roles, dict) and roles else None
 
     def set_dm_gateway(self, gateway):
         """Inject a pre-built DM gateway (tests wire their own on an isolated
