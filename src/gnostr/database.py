@@ -142,6 +142,31 @@ class Database:
                 )
             """)
 
+            # GNOSTR-REP (Miku proposal P3): addressable reputation feedback
+            # (Mostro kind 38384 snapshots + gnostr-native kind 38386
+            # endorsements) keyed per SUBJECT pubkey. One row per event id;
+            # re-ingest replaces in place (relay replay / snapshot updates).
+            # Aggregation (latest-per-source + weighted mean) lives in
+            # reputation.aggregate so this table stays append-shaped.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS reputation_events (
+                    event_id TEXT PRIMARY KEY,
+                    subject TEXT NOT NULL,
+                    source TEXT NOT NULL,
+                    kind INTEGER NOT NULL,
+                    reviews INTEGER NOT NULL DEFAULT 0,
+                    avg REAL,
+                    last_rating INTEGER,
+                    created_at INTEGER NOT NULL,
+                    comment TEXT NOT NULL DEFAULT '',
+                    etype TEXT NOT NULL DEFAULT ''
+                )
+            """)
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_reputation_subject "
+                "ON reputation_events(subject)"
+            )
+
             # Zaps (spec zaps-payments-v1 §3.3/§2.5): paid-invoice set for the
             # double-pay guard, and the append-only monthly budget ledger.
             cursor.execute("""
@@ -820,6 +845,72 @@ class Database:
                 return data if isinstance(data, list) else []
             except Exception:
                 return []
+
+    def save_reputation_event(self, row):
+        """Store one normalized reputation feedback row (reputation.py
+        parse_feedback_event output). Idempotent: re-ingesting the same event
+        id replaces it in place (GNOSTR-REP reader-only card)."""
+        if not self.conn or not row:
+            return
+        with self.lock:
+            try:
+                cursor = self.conn.cursor()
+                cursor.execute(
+                    """
+                    INSERT INTO reputation_events (event_id, subject, source, kind,
+                        reviews, avg, last_rating, created_at, comment, etype)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(event_id) DO UPDATE SET
+                        reviews=excluded.reviews, avg=excluded.avg,
+                        last_rating=excluded.last_rating,
+                        created_at=excluded.created_at,
+                        comment=excluded.comment, etype=excluded.etype
+                    """,
+                    (
+                        row["event_id"],
+                        row["subject"],
+                        row["source"],
+                        row["kind"],
+                        row["reviews"],
+                        row["avg"],
+                        row["last_rating"],
+                        row["created_at"],
+                        row.get("comment", ""),
+                        row.get("etype", ""),
+                    ),
+                )
+                self.conn.commit()
+            except Exception as e:
+                print(f"⚠️ DB Reputation Event Error: {e}")
+
+    def get_reputation_events(self, subject):
+        """All stored feedback rows for a SUBJECT pubkey (d-tag), oldest
+        first. Normalization/aggregation is reputation.aggregate's job."""
+        if not self.conn:
+            return []
+        with self.lock:
+            cursor = self.conn.cursor()
+            cursor.execute(
+                "SELECT event_id, subject, source, kind, reviews, avg, last_rating,"
+                " created_at, comment, etype FROM reputation_events"
+                " WHERE subject = ? ORDER BY created_at ASC",
+                (subject,),
+            )
+            return [
+                {
+                    "event_id": r[0],
+                    "subject": r[1],
+                    "source": r[2],
+                    "kind": r[3],
+                    "reviews": r[4],
+                    "avg": r[5],
+                    "last_rating": r[6],
+                    "created_at": r[7],
+                    "comment": r[8],
+                    "etype": r[9],
+                }
+                for r in cursor.fetchall()
+            ]
 
     def save_badge_definition(self, event):
         """Store a NIP-58 badge definition (kind 30009) so badge images can be

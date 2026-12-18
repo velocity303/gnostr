@@ -34,6 +34,7 @@ install_data(
     'textnorm.py',
     'profile_nips.py',
     'trust_shield.py',
+    'reputation.py',
     'trust_settings.py',
     'shield_sync.py',
     # NIPW-2026-12-03 P1: Community Shield settings (gi-free read/write)

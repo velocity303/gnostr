@@ -153,6 +153,13 @@ if xvfb_run.found() and gtk_python.found()
   test('test_blossom_wiring_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_blossom_wiring_gtk_real.py'],
     timeout: 120)
+  # Real-GTK reputation harness (GNOSTR-REP): real signed kind-38384/38386
+  # events -> real verifier/parser/db rows -> the real ProfileView chip +
+  # attribution dialog on real widgets, incl. trust_shield collapse
+  # composition (chip drops collapsed sources; none survive -> no chip).
+  test('test_reputation_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_reputation_gtk_real.py'],
+    timeout: 120)
   # Real-GTK Trust Shield wiring harness (NIPW-P2-FIX): a real
   # notify::active emission on an Adw.SwitchRow built by the real
   # _build_trust_group must reach trust_set (the FLX1 1-arg-lambda bug

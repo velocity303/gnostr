@@ -4,7 +4,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from .. import profile_nips, vocab
+from .. import profile_nips, reputation, vocab
 from ..nostr_utils import hex_to_npub
 from ..renderer import ContentRenderer, ImageLoader, VideoPlayer
 from ..util import collapse as collapse_util
@@ -230,6 +230,21 @@ class ProfileView(Adw.Bin):
         )
         self._render_badges()
 
+        # GNOSTR-REP chip row (Miku proposal P3), directly under the NIP-58
+        # badge row: addressable feedback (Mostro 38384 snapshots +
+        # gnostr-native 38386 endorsements, `d` = this profile's pubkey)
+        # aggregated with source attribution. Same live-refresh + leak
+        # discipline as the badge chips above.
+        self.rep_box = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        header.append(self.rep_box)
+        self._rep_sig = self.main_window.client.connect(
+            "reputation-updated", self._on_reputation_updated
+        )
+        self.connect(
+            "destroy", lambda *_: self.main_window.client.disconnect(self._rep_sig)
+        )
+        self._render_reputation()
+
         # Following count — tappable, opens the Follows list for this pubkey
         # (own or foreign — the list is owner-keyed).
         following = self.main_window.db.get_following_list(pubkey)
@@ -357,6 +372,8 @@ class ProfileView(Adw.Bin):
         # Fetch missing NIP-39/58 data on open
         self.main_window.client.fetch_external_identities(pubkey)
         self.main_window.client.fetch_badges(pubkey)
+        # GNOSTR-REP (Miku proposal P3): addressable reputation REQ (#d).
+        self.main_window.client.fetch_reputation(pubkey)
 
     def _on_profile_updated(self, client, pubkey):
         if pubkey != self.pubkey:
@@ -480,6 +497,78 @@ class ProfileView(Adw.Bin):
             if isinstance(p, list) and p and p[0] == coordinate:
                 self._render_badges()
                 break
+
+    # --- GNOSTR-REP (Miku proposal P3) ---
+
+    def _on_reputation_updated(self, _client, subject):
+        # Live refresh like the badge chips: an event landing after the page
+        # opened re-renders in place; popped pages skip (get_realized guard).
+        if subject == self.pubkey and self.get_realized():
+            self._render_reputation()
+
+    def _render_reputation(self):
+        """Draw the reputation chip under the badge row (GNOSTR-REP).
+
+        trust_shield composition: a feedback SOURCE whose pubkey the ladder
+        would collapse contributes nothing — the exact ladder already used
+        for the posts below (flag off/default => every source counts).
+        No rows (or every source collapsed) => no chip: unverified/absent
+        reputation is indistinguishable from absent by design."""
+        child = self.rep_box.get_first_child()
+        while child:
+            self.rep_box.remove(child)
+            child = self.rep_box.get_first_child()
+        rows = self.main_window.db.get_reputation_events(self.pubkey)
+        if not rows:
+            return
+        keep = [
+            r
+            for r in rows
+            if self.main_window.client.trust_shield_decide(r["source"]) != "collapse"
+        ]
+        agg = reputation.aggregate(keep)
+        label = reputation.chip_label(agg)
+        if not label:
+            return
+        chip = Gtk.Button(label=label, css_classes=["flat"])
+        chip.set_halign(Gtk.Align.CENTER)
+        chip.connect("clicked", lambda b: self._open_reputation_dialog(agg))
+        self.rep_box.append(chip)
+
+    def _reputation_source_name(self, source_pk):
+        """Source attribution label: the provider/rater's profile name when
+        known, else its handle (vocab: 'handle' == npub), else a hex shard."""
+        prof = self.main_window.db.get_profile(source_pk) or {}
+        name = prof.get("display_name") or prof.get("name")
+        if name:
+            return name
+        try:
+            return hex_to_npub(source_pk)[:16] + "…"
+        except Exception:
+            return source_pk[:8]
+
+    def _open_reputation_dialog(self, agg):
+        """Tap the chip -> source-attribution dialog: one line per source
+        with its own tally (Mostro snapshot stars/review count; gnostr-native
+        endorsement type/rating). Reader-only display, no actions."""
+        lines = []
+        for s in agg["sources"]:
+            who = self._reputation_source_name(s["source"])
+            if s["kind"] == reputation.MOSTRO_RATING_KIND:
+                avg = f"★{s['avg']:.1f} " if s["avg"] is not None else ""
+                lines.append(f"{who}: {avg}{s['reviews']} ratings")
+            else:
+                star = f" ★{s['last_rating']}" if s["last_rating"] else ""
+                word = s["etype"] if s["etype"] else "endorsement"
+                lines.append(f"{who}: {word}{star}")
+        dialog = Adw.AlertDialog(
+            heading=reputation.chip_label(agg),
+            body="\n".join(lines) if lines else "No feedback to show.",
+        )
+        dialog.add_response("close", "Close")
+        dialog.set_response_appearance("close", Adw.ResponseAppearance.SUGGESTED)
+        dialog.present(self.main_window)
+        return dialog
 
     def _open_url(self, url):
         try:
