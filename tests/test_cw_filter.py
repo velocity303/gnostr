@@ -120,6 +120,7 @@ class RecorderWindow:
 
     def __init__(self, ev, feed_type, revealed=None, parent=None, built=None):
         self.active_feed_type = feed_type
+        self._global_raw = False  # GNOSTR-CURATE-P1: raw toggle state
         self._cw_revealed = set(revealed or ())
         self.event_widgets = {}
         self.db = types.SimpleNamespace(get_event_by_id=lambda eid: ev)
