@@ -30,6 +30,7 @@ install_data(
     # GNOSTR-CWFILTER: content-warning detection helpers (gi-free)
     'nip36.py',
     'relay_sentinel.py',
+    'relay_quiet.py',
     'auth42.py',
     'relay_entries.py',
     'outbox.py',

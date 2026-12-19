@@ -12,17 +12,20 @@ from gi.repository import GLib, GObject
 
 import gnostr
 
-from . import proxy_settings
-from .proxy_settings import proxy_get, url_allowed
 from . import appdata
-from . import groups
-from . import packs
-from . import longform as gnostr_longform
 from . import goals as gnostr_goals
-from . import trust_settings, trust_shield
-from . import textnorm
-from . import search_core
-from . import shield_settings
+from . import groups
+from . import longform as gnostr_longform
+from . import (
+    packs,
+    proxy_settings,
+    search_core,
+    shield_settings,
+    textnorm,
+    trust_settings,
+    trust_shield,
+)
+from .proxy_settings import proxy_get, url_allowed
 from .util.connection_state import ConnectionState
 from .util.tor_state import TorState, host_is_onion, onion_inert, probe_socks5_detail
 
@@ -1350,6 +1353,13 @@ class NostrClient(GObject.Object):
         # is holding on THIS device because no sync server took them yet (the
         # outbox table). The failure card's device-queue state reads this.
         "device-queue-updated": (GObject.SignalFlags.RUN_FIRST, None, (int,)),
+        # relay-roles-v2 §5: a publish refusal was absorbed into badge state
+        # (url, bucket, badge-or-empty). The settings rows re-read their badge
+        # off relay_quiet.badges(url) when this fires.
+        "relay-refusal": (GObject.SignalFlags.RUN_FIRST, None, (str, str, str)),
+        # Repeated blocked refusals: surface the "remove from Write" suggestion
+        # once per relay per session (main window toast).
+        "relay-write-suggest": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
     }
 
     def __init__(self, db):
@@ -1766,6 +1776,11 @@ class NostrClient(GObject.Object):
             return False
         entry["roles"] = gnostr.relay_entries.normalize_roles(roles)
         self.save_config()
+        # relay-roles-v2 §5: granting Write again IS the user re-enabling the
+        # relay — lift the automatic quiet suspensions (blocked/PoW/kind).
+        quiet = getattr(gnostr, "relay_quiet", None)
+        if quiet is not None and "write" in (entry["roles"] or ()):
+            quiet.reenable(str(url).rstrip("/"))
         self.emit("relay-list-updated")
         self._schedule_relay_list_publish()
         return True
@@ -2041,6 +2056,11 @@ class NostrClient(GObject.Object):
             return False
         entry["enabled"] = bool(enabled)
         self.save_config()
+        if entry["enabled"]:
+            # §5: unparking an entry re-enables it — lift quiet suspensions.
+            quiet = getattr(gnostr, "relay_quiet", None)
+            if quiet is not None:
+                quiet.reenable(str(url).rstrip("/"))
         if not entry["enabled"]:
             if url in self.active_relays:
                 self.active_relays[url].close()
@@ -2711,9 +2731,7 @@ class NostrClient(GObject.Object):
             if not target:
                 return None
             fresh = _lnurl.fetch_metadata(target, force=True)["nostrPubkey"]
-            info, _reason = process_9735(
-                ev, self.db, metadata_lookup=lambda pk: fresh
-            )
+            info, _reason = process_9735(ev, self.db, metadata_lookup=lambda pk: fresh)
             if info is not None:
                 print(
                     f"♻️ zap receipt accepted after nostrPubkey refetch "
@@ -2848,6 +2866,7 @@ class NostrClient(GObject.Object):
             # observations and NIP-11 limits.auth_required. cached_capability
             # is cache-only — routing never blocks on a doc fetch.
             sentinel = getattr(gnostr, "relay_sentinel", None)
+            quiet = getattr(gnostr, "relay_quiet", None)
             keep = {}
             for u, r in out.items():
                 if getattr(r, "_authenticated", False):
@@ -2856,6 +2875,11 @@ class NostrClient(GObject.Object):
                     # relay reads again (the skip below only stands while
                     # unauthenticated).
                     keep[u] = r
+                    continue
+                if quiet is not None and quiet.read_suspended(u):
+                    # relay-roles-v2 §5 row 3: a failed NIP-42 auth round
+                    # skips reads for the session (badge carries the reason)
+                    # instead of re-failing every REQ.
                     continue
                 if getattr(r, "_auth_required", False):
                     continue
@@ -2907,9 +2931,21 @@ class NostrClient(GObject.Object):
         if isinstance(totals, dict) and event.get("id"):
             totals[event["id"]] = len(targets)
         sentinel = getattr(gnostr, "relay_sentinel", None)
+        quiet = getattr(gnostr, "relay_quiet", None)
         sent_urls = set()
         skipped = []
         for url, r in targets.items():
+            if quiet is not None:
+                # relay-roles-v2 §5: a relay that repeatedly blocked us (or
+                # demands PoW) stays out of the default write fan-out until
+                # the user re-enables it; a kind it refused as unsupported is
+                # excluded from that relay for the session.
+                if quiet.write_suspended(url):
+                    skipped.append("blocked")
+                    continue
+                if quiet.kind_excluded(url, event.get("kind")):
+                    skipped.append("kind-not-allowed")
+                    continue
             if sentinel is not None:
                 ok, reason = sentinel.write_allowed(
                     sentinel.cached_capability(url), event
@@ -3003,6 +3039,17 @@ class NostrClient(GObject.Object):
         candidates = set(candidates)
         tried = pending.setdefault("tried", set())
         untried = [u for u in candidates if u not in tried]
+        # relay-roles-v2 §5: a retry must not re-target a relay the quiet
+        # layer already excluded (repeated block, PoW demand, or this kind
+        # was refused as unsupported on that relay this session).
+        quiet = getattr(gnostr, "relay_quiet", None)
+        if quiet is not None:
+            untried = [
+                u
+                for u in untried
+                if not quiet.write_suspended(u)
+                and not quiet.kind_excluded(u, event.get("kind"))
+            ]
         if not untried:
             return False
         sent = [u for u in untried if self._send_to_relay(event, u)]
@@ -3058,6 +3105,15 @@ class NostrClient(GObject.Object):
         # duplicate rejection means the post IS on a server: clear the queue
         # row instead of queueing it (spec §3 anti-duplicate rule).
         self._queue_failed_publish(event_id, pending, message)
+        # relay-roles-v2 §5 toast suppression: rate-limited refusals surface
+        # at most one toast per relay per 10 min (the outbox queue above is
+        # untouched — the post still survives silently). Everything else,
+        # including duplicate's calm one-shot 'Already posted' card, passes.
+        quiet = getattr(gnostr, "relay_quiet", None)
+        if quiet is not None and not quiet.should_surface_publish_failure(
+            relay_url, message
+        ):
+            return
         GLib.idle_add(
             self.emit,
             "publish-result",
@@ -3223,6 +3279,18 @@ class NostrClient(GObject.Object):
         Retry now can re-REQ."""
         if not sub_id:
             return
+        reason_s = str(reason or "")
+        # relay-roles-v2 §5 row 3: a failed NIP-42 auth round must not become
+        # a per-sub toast storm — the quiet layer surfaces exactly ONE toast
+        # per relay per session (the Sign-in badge + read-skip carry the
+        # rest; a later successful AUTH re-opens reads via _routed_relays).
+        quiet = getattr(gnostr, "relay_quiet", None)
+        if (
+            quiet is not None
+            and "auth" in reason_s.lower()
+            and not quiet.record_read_auth_failure(url, reason_s)
+        ):
+            return
         key = (sub_id, url)
         seen = getattr(self, "_subscribe_failed_seen", None)
         if seen is not None and key in seen:
@@ -3232,9 +3300,7 @@ class NostrClient(GObject.Object):
         failed = getattr(self, "_failed_subs", None)
         if failed is not None and filters:
             failed[key] = filters
-        GLib.idle_add(
-            self.emit, "subscribe-failed", str(sub_id), str(url), str(reason or "")
-        )
+        GLib.idle_add(self.emit, "subscribe-failed", str(sub_id), str(url), reason_s)
 
     def retry_failed_subscriptions(self):
         """Card Retry now for subscriptions (spec §4): re-REQ the remembered
@@ -3284,6 +3350,26 @@ class NostrClient(GObject.Object):
                 f"{pending['label']} {'OK' if accepted else 'REJECTED'}"
                 + (f" ({message})" if message else "")
             )
+        # relay-roles-v2 §5: every refusal feeds the quiet layer (badge /
+        # kind-exclusion / write-suspension state). Per-relay OKs never toast
+        # on their own — the visible outcome is decided once, at the
+        # aggregated settle in _fail_publish (should_surface_publish_failure).
+        quiet = getattr(gnostr, "relay_quiet", None)
+        if quiet is not None:
+            if accepted:
+                quiet.record_publish_success(relay_url)
+            else:
+                _kind = (pending.get("event") or {}).get("kind")
+                action = quiet.record_publish_refusal(relay_url, message, _kind)
+                GLib.idle_add(
+                    self.emit,
+                    "relay-refusal",
+                    str(relay_url),
+                    str(action["bucket"]),
+                    str(action.get("badge") or ""),
+                )
+                if action.get("suggest_remove_write"):
+                    GLib.idle_add(self.emit, "relay-write-suggest", str(relay_url))
         if accepted:
             # First acceptance wins: settle now, ignore later relay acks.
             self.pending_publishes.pop(event_id, None)
@@ -4439,9 +4525,7 @@ class NostrClient(GObject.Object):
             store = {}
             self._peer_relay_roles = store
         prev = store.get(pubkey)
-        if isinstance(prev, dict) and (prev.get("created_at") or 0) > (
-            created_at or 0
-        ):
+        if isinstance(prev, dict) and (prev.get("created_at") or 0) > (created_at or 0):
             return
         store[pubkey] = {
             "created_at": created_at,
@@ -4732,7 +4816,12 @@ class NostrClient(GObject.Object):
             # repeated id would silently swallow the tick.
             self.request_once(
                 f"dm_poll_{self._dm_poll_seq}",
-                {"kinds": [4, 13, 1059], "#p": [self.my_pubkey], "since": since, "limit": 50},
+                {
+                    "kinds": [4, 13, 1059],
+                    "#p": [self.my_pubkey],
+                    "since": since,
+                    "limit": 50,
+                },
             )
         except Exception:
             pass  # a missed tick is fine; the next one is a minute away

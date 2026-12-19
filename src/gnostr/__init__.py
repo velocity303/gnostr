@@ -38,6 +38,11 @@ from . import textnorm
 from . import nip51
 from . import relay_sentinel
 
+# relay-roles-v2 §5: error-quieting state (gi-free by contract) — package
+# attribute before client.py's OK/read seams run, including under the
+# ast-extraction harness whose namespace carries `gnostr` only.
+from . import relay_quiet
+
 # NIPW1210-P2: the NIP-42 AUTH helper is stdlib-only (gi-free by contract)
 # and must be a package attribute before client.py's relay seams run —
 # including under the ast-extraction harness, whose namespace carries

@@ -2,8 +2,8 @@
 Root conftest.py - MUST load before any tests import gnostr modules.
 """
 
-import sys
 import os
+import sys
 from unittest.mock import Mock
 
 # Tier-2 real-GTK harnesses (test_*_gtk_real.py) call sys.exit(77) at
@@ -112,9 +112,7 @@ def mock_renderer_modules(monkeypatch):
     # GLib.idle_add delivery). Tests assert synchronously, so run idle
     # callbacks inline; tests also drain the executor via
     # VideoPlayer.drain_for_test().
-    monkeypatch.setattr(
-        mock_gi.GLib, "idle_add", lambda fn, *a, **k: fn(*a, **k)
-    )
+    monkeypatch.setattr(mock_gi.GLib, "idle_add", lambda fn, *a, **k: fn(*a, **k))
     return (mock_gi.Gst, mock_gi.Gtk)
 
 
@@ -128,3 +126,17 @@ def mock_db():
 def mock_kv():
     """Provides a mock key-value store."""
     return Mock()
+
+
+@pytest.fixture(autouse=True)
+def _reset_relay_quiet():
+    """relay-roles-v2 §5: the quiet layer is a session singleton (shared by
+    client + settings UI); give every test a clean slate so refusal state
+    (badges / rate windows / suspensions) never leaks across tests."""
+    try:
+        from gnostr import relay_quiet
+
+        relay_quiet.reset_session_state()
+    except Exception:
+        pass
+    yield
