@@ -10,7 +10,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
 
 from .. import profile_nips  # noqa: E402
 from ..nostr_utils import hex_to_npub  # noqa: E402
@@ -45,6 +45,49 @@ def badge_visual(definition, coord, size):
         label.add_css_class("badge-monogram-lg")
     label.set_size_request(size, size)
     return label
+
+
+# --- Badge sheet geometry (GNOSTR-BADGESCROLL) ---------------------------
+# ~40px visual + row padding per row:
+_LIST_ROW_H = 64
+# dialog header bar + pinned summary label allowance:
+_LIST_CHROME_H = 72
+_SCROLL_CAP_FRACTION = 0.7
+
+
+def _monitor_height():
+    """Logical height of the primary monitor; 0 when no display is present.
+    get_monitors() is a Gio.ListStore (get_item/get_n_items) with the
+    primary first, and works on every backend — get_primary_monitor() is
+    X11-only (AttributeError on Wayland), so it stays a fallback only. The
+    get_monitor(n) C accessor is not exposed by PyGObject on all runtimes."""
+    try:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return 0
+        monitors = display.get_monitors()
+        monitor = monitors.get_item(0) if monitors.get_n_items() else None
+        if monitor is None:
+            monitor = display.get_primary_monitor()
+        geometry = monitor.get_geometry() if monitor is not None else None
+        return int(geometry.height) if geometry is not None else 0
+    except Exception:
+        return 0
+
+
+def _scroll_cap(monitor_h):
+    """Hard ceiling for the sheet: ~70% of the monitor height so it always
+    fits the screen; the legacy 520 cap when no display metrics exist
+    (headless CI/mock). round(), not int(): 1080 * 0.7 is 755.999... in
+    binary floats."""
+    return round(monitor_h * _SCROLL_CAP_FRACTION) if monitor_h > 0 else 520
+
+
+def _list_content_height(n_rows, monitor_h):
+    """Natural sheet height (chrome + rows) clamped by the scroll cap — a
+    short list stays natural (no scrollbar, no dead space), a long one hands
+    the remainder to the ScrolledWindow."""
+    return min(_LIST_CHROME_H + _LIST_ROW_H * max(n_rows, 1), _scroll_cap(monitor_h))
 
 
 class BadgeDialog(Adw.Dialog):
@@ -127,7 +170,15 @@ class BadgeDialog(Adw.Dialog):
 class BadgeListDialog(Adw.Dialog):
     """'+N' overflow sheet: every badge beyond the 16-chip strip cap, as
     rows (40px visual + name + 2-line description). Row tap opens the
-    full BadgeDialog (spec §Q6)."""
+    full BadgeDialog (spec §Q6).
+
+    GNOSTR-BADGESCROLL: the flat row box overflowed the sheet on 20+ badge
+    profiles (20 rows > the old 520px cap) and the tail was unreachable.
+    Rows now live in a vertical-only kinetic ScrolledWindow capped at ~70%
+    of the monitor height — touch drag feels natural on the Librem 5 —
+    with the summary label pinned above the scroll area. Rows sit in a
+    Gtk.ListBox (an Adw.ActionRow needs a real list ancestor for its
+    focus grab — see the grab_focus note in __init__)."""
 
     def __init__(self, main_window, pubkey, pairs):
         super().__init__()
@@ -135,11 +186,31 @@ class BadgeListDialog(Adw.Dialog):
         self.pubkey = pubkey
         self.set_title("Badges")
         self.set_content_width(380)
-        self.set_content_height(min(520, 72 + 64 * max(len(pairs), 1)))
+        monitor_h = _monitor_height()
+        self.set_content_height(_list_content_height(len(pairs), monitor_h))
 
         clamp = Adw.Clamp(maximum_size=380)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
-        clamp.set_child(box)
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        n = len(pairs)
+        summary = Gtk.Label(label=f"{n} badge{'s' if n != 1 else ''}")
+        summary.add_css_class("dim-label")
+        summary.set_xalign(0)
+        scroller = Gtk.ScrolledWindow()
+        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroller.set_propagate_natural_height(True)
+        scroller.set_max_content_height(max(1, _scroll_cap(monitor_h) - _LIST_CHROME_H))
+        scroller.set_kinetic_scrolling(True)
+        # ListBox, not a plain Box: Adw.ActionRow IS a GtkListBoxRow, and
+        # its focus grab calls gtk_list_box_row_grab_focus — inside a plain
+        # Box the ancestor lookup fails (Gtk-CRITICAL 'assertion box !=
+        # NULL' on every sheet open) and keyboard focus cannot reach rows.
+        # Selection NONE: rows activate on tap, never select.
+        box = Gtk.ListBox()
+        box.set_selection_mode(Gtk.SelectionMode.NONE)
+        scroller.set_child(box)
+        outer.append(summary)
+        outer.append(scroller)
+        clamp.set_child(outer)
         self.set_child(clamp)
 
         for coord, award_id in pairs:
