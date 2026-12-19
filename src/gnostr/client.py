@@ -1308,6 +1308,14 @@ class NostrClient(GObject.Object):
         self._zap_queue = queue.Queue()
         self._zap_worker = None
         self._zap_worker_lock = threading.Lock()
+        # GNOSTR-VERIFY (t_74ae6ce2): verify-on-ingest pipeline (see
+        # _ingest_event). Bounded so a hostile relay cannot grow memory
+        # without limit; drops past the bound are counted, never admitted.
+        self._verify_queue = queue.Queue(maxsize=4096)
+        self._verify_worker = None
+        self._verify_worker_lock = threading.Lock()
+        self.dropped_invalid_events = 0
+        self._drop_log_ts = 0.0
         self._zap_seen = collections.deque(maxlen=4096)
         self._zap_seen_set = set()
         self._zap_meta_negative = {}  # recipient_pk -> monotonic expiry
@@ -1942,7 +1950,9 @@ class NostrClient(GObject.Object):
             return
         r = NostrRelay(
             url,
-            lambda ev, u=url: self._handle_event(ev, relay_url=u),
+            # GNOSTR-VERIFY (t_74ae6ce2): relay events enter through the
+            # verify-on-ingest gate, never straight into _handle_event.
+            lambda ev, u=url: self._ingest_event(ev, relay_url=u),
             self._handle_status,
             on_ok=self._handle_ok,
             on_eose=self._handle_eose,
@@ -3313,6 +3323,102 @@ class NostrClient(GObject.Object):
         self._flush_event_buffer()
         self.emit(signal_name, *args)
         return False
+
+    # --- GNOSTR-VERIFY (t_74ae6ce2): verify-on-ingest ----------------------
+    # Every relay event passes here BEFORE the DB/UI: id recompute +
+    # BIP-340 against pubkey, failures dropped and counted. Verification
+    # runs on a dedicated worker (house pattern: _zap_worker) so socket
+    # threads never block on crypto; bursts drain through the randomized
+    # batch MSM in gnostr.verify, which amortizes ~2.3x vs per-event.
+    # Events already in seen_events (verified earlier this session) or
+    # persisted in the DB (admitted by a valid verdict earlier) skip
+    # re-verification per the card's performance constraint.
+
+    def _ingest_event(self, ev, relay_url=None):
+        """Relay-boundary gate wired from the main relay socket callback."""
+        from .verify import parse_event_fields  # local import: ast harnesses
+
+        ok, _reason = parse_event_fields(ev)
+        if not ok:
+            self._count_dropped_event(ev, relay_url)
+            return
+        if ev["id"].lower() in self.seen_events:
+            # Verified earlier this session; _handle_event dedups.
+            self._handle_event(ev, relay_url=relay_url)
+            return
+        try:
+            self._verify_queue.put_nowait((ev, relay_url))
+        except queue.Full:
+            self._count_dropped_event(ev, relay_url)
+            return
+        if self._verify_worker is None:
+            with self._verify_worker_lock:
+                if self._verify_worker is None:
+                    self._verify_worker = threading.Thread(
+                        target=self._verify_worker_loop, daemon=True
+                    )
+                    self._verify_worker.start()
+
+    def _verify_worker_loop(self):
+        while True:
+            batch = [self._verify_queue.get()]
+            try:
+                while len(batch) < 256:
+                    batch.append(self._verify_queue.get_nowait())
+            except queue.Empty:
+                pass
+            try:
+                self._verify_batch(batch)
+            except Exception:
+                pass  # one bad batch must not kill the pipeline
+
+    def _verify_batch(self, batch):
+        from .verify import batch_verify, verify_event
+
+        pending = []
+        for ev, url in batch:
+            eid = ev["id"].lower()
+            if eid in self.seen_events or self.db.has_event(eid):
+                # Already carries a valid verdict (this session / persisted).
+                self._handle_event(ev, relay_url=url)
+                continue
+            pending.append((ev, url))
+        if not pending:
+            return
+        if batch_verify([ev for ev, _ in pending]):
+            for ev, url in pending:
+                self._handle_event(ev, relay_url=url)
+            return
+        # Batch failed (or malformed input): per-event verdicts so one bad
+        # event never poisons its valid siblings.
+        for ev, url in pending:
+            if verify_event(ev):
+                self._handle_event(ev, relay_url=url)
+            else:
+                self._count_dropped_event(ev, url)
+
+    def _count_dropped_event(self, ev, relay_url):
+        self.dropped_invalid_events += 1
+        self.metrics["events_dropped_invalid"] = self.dropped_invalid_events
+        now = time.monotonic()
+        if now - self._drop_log_ts > 10.0:  # rate-limit the diagnostics line
+            self._drop_log_ts = now
+            eid = ev.get("id", "?")[:8] if isinstance(ev, dict) else "?"
+            self._log_relay(
+                f"dropped invalid event {eid} from {relay_url or '?'} "
+                f"(total {self.dropped_invalid_events})"
+            )
+
+    def _ephemeral_event_gate(self, ev, url, state):
+        """GNOSTR-VERIFY: per-event gate for _open_ephemeral snapshot events
+        (arbitrary-relay fetches: quote cards, trust providers)."""
+        from .verify import verify_event
+
+        eid = ev.get("id", "") if isinstance(ev, dict) else ""
+        if (eid and self.db.has_event(eid.lower())) or verify_event(ev):
+            state["events"].append(ev)
+        else:
+            self._count_dropped_event(ev, url)
 
     def _handle_event(self, ev, relay_url=None):
         try:
@@ -5599,7 +5705,11 @@ class NostrClient(GObject.Object):
 
         relay = NostrRelay(
             url,
-            lambda ev: state["events"].append(ev),
+            # GNOSTR-VERIFY (t_74ae6ce2): ephemeral queries talk to ARBITRARY
+            # relays (quote hints, trust providers) — their events are gated
+            # too. Snapshot fetches are small, so verify per-event here;
+            # persisted rows carry a valid verdict and skip re-crypto.
+            lambda ev: self._ephemeral_event_gate(ev, url, state),
             on_status,
             on_eose=lambda sid, _url: finish(True) if sid == sub_id else None,
             on_connect_error=lambda _err: finish(False),
