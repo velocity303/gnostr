@@ -1407,6 +1407,13 @@ class MainWindow(Adw.ApplicationWindow):
     def on_profile_updated(self, client, pubkey):
         # Profile metadata (kind 0) arrived — refresh avatars/names in existing
         # post widgets so previously-missing profile pics/names actually appear.
+        # GNOSTR-FLX2: drop the cache entry (often a cached None from the
+        # pre-arrival read) before reading the fresh row. save_profile already
+        # invalidates on write; this is the signal-side contract and covers
+        # any writer that bypasses it. Guarded: tier-1 fakes duck-type db.
+        inv = getattr(self.db, "invalidate_profile_cache", None)
+        if callable(inv):
+            inv(pubkey)
         prof = self.db.get_profile(pubkey)
         if not prof:
             return
@@ -2098,7 +2105,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         GLib.idle_add(_rebind)
 
-    def make_post_widget(self, event_id, event=None):
+    def make_post_widget(self, event_id, event=None, profiles=None):
         """Hydrate a PostWidget for a window id from the DB (the DB is the
         source of truth — FeedModel stores ids, not content). No-op when
         the widget already exists or the row is missing (e.g. a global/me
@@ -2106,12 +2113,19 @@ class MainWindow(Adw.ApplicationWindow):
 
         `event` lets batch callers (feed hydration prefetch) hand over the
         already-fetched row so no per-widget query runs (VID-FLX1-FREEZE).
+        `profiles` is the same idea for kind-0 metadata (GNOSTR-FLX2): a
+        {pubkey: profile} dict from Database.get_profiles_bulk, so a batch
+        costs one IN query instead of one get_profile per widget.
         """
         if event_id in self.event_widgets:
             return
         ev = event if event is not None else self.db.get_event_by_id(event_id)
         if ev is None:
             return
+        # GNOSTR-FLX2: prefetched author profile when the batch provided one
+        # (falsy/missing falls back to the LRU-cached get_profile inside the
+        # widget).
+        prof = profiles.get(ev["pubkey"]) if profiles else None
         # trust-shield-v1 §3.1: low-rank authors render as a collapsed stub.
         # Flag off (default) => decide() is always 'normal' => untouched path.
         # nipw-bot-guard-v1: the event rides along for the reply-timing rung.
@@ -2127,6 +2141,7 @@ class MainWindow(Adw.ApplicationWindow):
                 ev["content"],
                 ev["id"],
                 created_at=ev.get("created_at"),
+                profile=prof,
             )
             return
         # GNOSTR-CWFILTER: 'content-warning'/'spoiler' tagged notes render as
@@ -2150,6 +2165,7 @@ class MainWindow(Adw.ApplicationWindow):
                 ev["id"],
                 ev.get("tags", []),
                 created_at=ev.get("created_at"),
+                profile=prof,
             )
             return
         PostWidget(
@@ -2160,6 +2176,7 @@ class MainWindow(Adw.ApplicationWindow):
             ev.get("tags", []),
             created_at=ev.get("created_at"),
             collapse_cap=collapse_util.collapse_chars(),
+            profile=prof,
         )
 
     def trust_reveal(self, author_pk):
