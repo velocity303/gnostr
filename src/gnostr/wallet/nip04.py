@@ -746,11 +746,15 @@ def _shared_x(priv_hex, pub_hex):
     return nip44.ecdh_x(bytes.fromhex(priv_hex), bytes.fromhex(pub_hex))
 
 
-def nip04_encrypt(plaintext, priv_hex, pub_hex):
-    """Standard NIP-04: key = sha256(x), random IV, base64 payload."""
+def nip04_encrypt(plaintext, priv_hex, pub_hex, raw_key=False):
+    """Standard NIP-04: key = sha256(x), random IV, base64 payload.
+
+    raw_key=True emits the raw-x-key variant (AES key = ECDH x-coordinate,
+    no sha256) used by pynostr-based wallets (LNbits nwcprovider)."""
     import secrets
 
-    key = hashlib.sha256(_shared_x(priv_hex, pub_hex)).digest()
+    x = _shared_x(priv_hex, pub_hex)
+    key = x if raw_key else hashlib.sha256(x).digest()
     iv = secrets.token_bytes(16)
     ct = aes_cbc_encrypt(key, iv, pkcs7_pad(plaintext.encode()))
     return base64.b64encode(ct).decode() + "?iv=" + base64.b64encode(iv).decode()
