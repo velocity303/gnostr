@@ -22,11 +22,9 @@ draft pointers) between Librem 5 and desktop WITHOUT any server trust:
 * ingest REJECTS unsigned events (NIP-01 id recompute + BIP-340 verify via
   the house verifier in zaps.request) and events missing the ``d`` tag
   (NIP-78 requirement);
-* publish routing (orchestrator decision, spec open question #2): the
-  profile's NIP-65 inbox relays when present — gnostr models them as
-  read-role relay_entries, exactly the URLs its own kind-10002 publishes
-  with a ``read`` marker — else the current write-relay set via
-  ``NostrClient.publish``.
+* publish routing (spec relay-roles-v2 §2.4): the sync-role relay set when
+  any relay carries the ``sync`` role — else the current write-relay set via
+  ``NostrClient.publish`` (sync if any, else write).
 
 Public mute lists stay kind 10000 (NIP-51) — they are NOT app data and
 never go through this module.
@@ -306,7 +304,7 @@ class AppDataStore:
             self.published.append(event)
             self._log(
                 f"appdata {event['id'][:8]} d={d_id} sent to "
-                f"{len(sent)}/{len(targets)} inbox relay(s)"
+                f"{len(sent)}/{len(targets)} sync relay(s)"
             )
         else:
             self._client.publish(event)
@@ -315,14 +313,16 @@ class AppDataStore:
         return event
 
     def publish_targets(self):
-        """NIP-65 inbox relays (gnostr's read-role entries — the URLs its own
-        kind-10002 advertises with a read marker) when present; else None,
-        meaning "use the client's write fan-out" (orchestrator decision)."""
+        """Sync-role relays (spec relay-roles-v2 §2.4: kind 30078 publishes to
+        the sync set when any relay carries the `sync` role) when present; else
+        None, meaning "use the client's write fan-out" — whose own routing for
+        the sync family is sync-if-any-else-write, so the no-sync case lands on
+        the write set (unchanged v1 behavior)."""
         entries = getattr(self._client, "relay_entries", None)
         if entries:
-            inbox = relay_entries.urls_for_role(entries, "read")
-            if inbox:
-                return inbox
+            sync = relay_entries.urls_for_role(entries, "sync")
+            if sync:
+                return sync
         return None
 
     # --- ingest + merge -------------------------------------------------------------

@@ -68,9 +68,7 @@ def _unbound_client(method_name):
         if isinstance(n, ast.ClassDef) and n.name == "NostrClient"
     )
     fns = [
-        n
-        for n in cls.body
-        if isinstance(n, ast.FunctionDef) and n.name == method_name
+        n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == method_name
     ]
     if not fns:
         raise StopIteration(method_name)
@@ -214,9 +212,10 @@ def test_legacy_flat_list_migrates_and_persists():
     # bucket — the client is bound) with both urls enabled
     data = _persisted(c)
     assert data["relay_entries"][0]["url"] == "wss://a.example"
-    assert sorted(
-        gnostr.relay_entries.enabled_urls(data["relay_entries"])
-    ) == ["wss://a.example", "wss://z.example"]
+    assert sorted(gnostr.relay_entries.enabled_urls(data["relay_entries"])) == [
+        "wss://a.example",
+        "wss://z.example",
+    ]
 
 
 def test_entries_config_wins_over_legacy_key():
@@ -279,6 +278,72 @@ def test_parked_entry_never_routes():
     c.subscribe("s", {})
     assert not c.active_relays[PARK_R].published
     assert not c.active_relays[PARK_R].requests
+
+
+# -- sync role routing (spec relay-roles-v2 §2.4, vector V1) --------------------
+
+SYNC_R = "wss://sync.example"
+
+
+def _sync_entries():
+    # V1 shape: a=read+write, b=read, c=dm, d=sync.
+    return gnostr.relay_entries.normalize_entries(
+        [
+            {"url": BOTH_R, "roles": ["read", "write"]},
+            {"url": READ_R, "roles": ["read"]},
+            {"url": DM_R, "roles": ["dm"]},
+            {"url": SYNC_R, "roles": ["sync"]},
+        ]
+    )
+
+
+def _sync_client():
+    c = FakeClient(entries=_sync_entries())
+    for u in (BOTH_R, READ_R, DM_R, SYNC_R):
+        c.active_relays[u] = FakeRelay(u)
+    return c
+
+
+def _kind_event(kind):
+    return {"id": "e" * 64, "kind": kind, "content": "x", "tags": []}
+
+
+def test_sync_family_publishes_to_sync_set():
+    # Every sync-family kind routes to the sync set when one exists — the
+    # user's own lists never touch the public write relays.
+    c = _sync_client()
+    for kind in (3, 10002, 10050, 10000, 30078):
+        sent = c.publish(_kind_event(kind))
+        assert sent == {SYNC_R}, kind
+        assert c.active_relays[SYNC_R].published
+        assert not c.active_relays[BOTH_R].published
+
+
+def test_sync_family_falls_back_to_write_set_without_sync():
+    # V1: with the sync relay removed, kind 30078 publishes to the write set.
+    c = _sync_client()
+    c.relay_entries = [e for e in c.relay_entries if e["url"] != SYNC_R]
+    sent = c.publish(_kind_event(30078))
+    assert sent == {BOTH_R}
+
+
+def test_ordinary_kind_keeps_write_set_with_sync_present():
+    # A sync relay is not a write relay: ordinary kinds still fan out to the
+    # write set only.
+    c = _sync_client()
+    sent = c.publish(_kind_event(1))
+    assert sent == {BOTH_R}
+
+
+def test_sync_family_offline_sync_relay_does_not_leak_to_write():
+    # Config-level fallback (spec §2.4): a configured-but-offline sync relay
+    # keeps private list data off the public write relays — the retry machinery
+    # reconnects it rather than silently publishing to the write set.
+    c = _sync_client()
+    del c.active_relays[SYNC_R]  # sync configured but not connected
+    sent = c.publish(_kind_event(30078))
+    assert sent == set()
+    assert not c.active_relays[BOTH_R].published
 
 
 # -- entry API: add / remove / roles / parking / reorder ---------------------------

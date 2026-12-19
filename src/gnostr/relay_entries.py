@@ -2,9 +2,11 @@
 
 Pure GTK-free helpers for the ``relay_entries`` config list: ordered
 per-relay entries ``{"url": str, "roles": [...], "enabled": bool}``. Roles are
-``read`` (REQ/feed queries), ``write`` (publishes), ``dm`` (DM targeting) and
+``read`` (REQ/feed queries), ``write`` (publishes), ``dm`` (DM targeting),
 ``search`` (NIP-50 text-search routing — a LOCAL flag; kind-10002 markers
-carry only NIP-65 read/write);
+carry only NIP-65 read/write) and ``sync`` (the backup set for the user's own
+replaceable/addressable lists — kinds 3/10002/10050/10000/30078; a LOCAL flag
+with no wire marker, spec relay-roles-v2 §2.4);
 list order is the user's preference order (display + fallback order);
 ``enabled: false`` parks an entry (kept, never connects).
 
@@ -12,8 +14,17 @@ NostrClient owns the live list; this module owns the shapes and rules so they
 are unit-testable without GObject/GTK (same contract as proxy_settings.py).
 """
 
-RELAY_ROLES = ("read", "write", "dm", "search")
+RELAY_ROLES = ("read", "write", "dm", "search", "sync")
 DEFAULT_ROLES = ["read", "write"]
+
+# relay-roles-v2 §2.4: the "sync family" — the user's own replaceable /
+# addressable list kinds. When any relay carries the `sync` role these publish
+# to the sync set; otherwise they fall back to the `write` set (unchanged v1
+# behavior). The fallback is decided on the ROLE CONFIG, not connectivity: a
+# configured-but-offline sync relay keeps private list data off the public
+# write relays (the whole point of the role); the publish-retry machinery
+# reconnects it on demand.
+SYNC_FAMILY_KINDS = frozenset({3, 10002, 10050, 10000, 30078})
 
 # NIP-50 search capability lives in the LOCAL role model, not in NIP-65
 # markers (kind-10002 knows only read/write). GNOSTR-RELAY-ROLES card:
@@ -31,8 +42,8 @@ KNOWN_AUTH_REQUIRED_READ = frozenset({"wss://aggr.nostr.land"})
 
 
 def normalize_roles(roles):
-    """Canonical-order role list (read, write, dm, search); unknown entries
-    dropped, empty/None -> []."""
+    """Canonical-order role list (read, write, dm, search, sync); unknown
+    entries dropped, empty/None -> []."""
     if not roles:
         return []
     wanted = {str(r) for r in roles}
