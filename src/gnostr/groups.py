@@ -639,6 +639,13 @@ def nip11_supports_groups(doc):
     return isinstance(doc, dict) and 29 in (doc.get("supported_nips") or [])
 
 
+def nip11_supports_nip50(doc):
+    """NIP-11 `supported_nips` carries 50 when the relay implements NIP-50
+    full-text search (GNOSTR-RELAY-ROLES: Settings warns a search-role relay
+    that does not advertise it — its REQ would just return nothing)."""
+    return isinstance(doc, dict) and 50 in (doc.get("supported_nips") or [])
+
+
 # --- join state machine (spec §2) ---------------------------------------------
 
 JOIN_STATES = (
