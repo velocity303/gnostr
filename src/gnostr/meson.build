@@ -38,6 +38,8 @@ install_data(
     'goals.py',
     # spam-rungs-v1 (NIPW-1210-P3): shield text normalizer (gi-free)
     'textnorm.py',
+    # search-ux-v1 P1 (GNOSTR-SEARCH2): classifier + quality core (gi-free)
+    'search_core.py',
     'profile_nips.py',
     'trust_shield.py',
     'reputation.py',

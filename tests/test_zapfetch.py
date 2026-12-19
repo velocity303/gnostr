@@ -135,6 +135,10 @@ def make_client(db=None, relays=None):
     c.relay_last_error = {}
     c.emitted_status = []
     c.fetch_profile = lambda pk, ttl=600: CLIENT["fetch_profile"](c, pk, ttl)
+    # main merge-interaction fix: fetch_profile gained the outbox branch
+    # (GNOSTR-OUTBOX) after this harness was written; outbox is OFF by
+    # default, so the flat fan-out path is what the drain test exercises.
+    c.outbox_enabled = lambda: False
     c.fetch_profile_now = lambda pk, timeout=5.0: CLIENT["fetch_profile_now"](
         c, pk, timeout
     )

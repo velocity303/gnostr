@@ -21,6 +21,7 @@ from . import longform as gnostr_longform
 from . import goals as gnostr_goals
 from . import trust_settings, trust_shield
 from . import textnorm
+from . import search_core
 from . import shield_settings
 from .util.connection_state import ConnectionState
 from .util.tor_state import TorState, host_is_onion, onion_inert, probe_socks5_detail
@@ -1769,22 +1770,56 @@ class NostrClient(GObject.Object):
         """Connected relays carrying the search role. Deliberately STRICT:
         unlike read/write routing there is no fallback to the whole pool —
         a REQ with a "search" filter is noise on a relay the user did not
-        opt into NIP-50."""
+        opt into NIP-50.
+
+        GNOSTR-SEARCH2 (spec §2.2 invariant 2): a relay whose NIP-11 doc is
+        cached and does NOT list supported_nips 50 never gets a search REQ —
+        the spec's fallback matrix says skip silently, no user-visible error.
+        No cached doc = unknown capability; the user marked it search-role by
+        hand, which is the explicit consent to tolerate unknown behavior."""
         re_ = gnostr.relay_entries
         wanted = set(
             re_.urls_for_role(getattr(self, "relay_entries", None) or [], "search")
         )
-        return {u: r for u, r in self.active_relays.items() if u in wanted}
+        out = {}
+        for u, r in self.active_relays.items():
+            if u not in wanted:
+                continue
+            # groups.peek_nip11: (doc, ts) of the FRESH SUCCESS entry, or
+            # None (never fetches; negative entries are invisible = unknown).
+            hit = groups.peek_nip11(u)
+            if hit is not None and not groups.nip11_supports_nip50(hit[0]):
+                continue
+            out[u] = r
+        return out
 
-    def search_text(self, query, limit=NIP50_RESULTS_LIMIT):
-        """NIP-50 full-text search: REQ {"search": query, "kinds": [1],
-        "limit": limit} to search-role relays ONLY (never the read/write
-        pool), snapshot-style (auto-close on EOSE). Returns the query_id
-        (int) when routed; None when nothing is connected with the search
-        role — the UI then shows the 'no search relays configured' hint.
-        Results arrive exactly once on the note-search-results signal
-        (query_id, JSON list), when every search relay echoed EOSE for the
-        sub or after NIP50_SEARCH_TIMEOUT_S."""
+    def search_text(
+        self,
+        query,
+        kinds=None,
+        since=None,
+        limit=NIP50_RESULTS_LIMIT,
+        kind_chip=None,
+        since_chip=None,
+        now=None,
+    ):
+        """NIP-50 full-text search: REQ {"search": query, ...} to search-role
+        relays ONLY (never the read/write pool), snapshot-style (auto-close on
+        EOSE). Returns the query_id (int) when routed; None when nothing is
+        connected with the search role — the UI then shows the 'no search
+        relays configured' hint. Results arrive exactly once on the
+        note-search-results signal (query_id, JSON list), when every search
+        relay echoed EOSE for the sub or after NIP50_SEARCH_TIMEOUT_S.
+
+        GNOSTR-SEARCH2 P1 (spec §2.2/§2.3): the REQ frame is built by
+        search_core.build_text_req — sub_id ``gsearch:<hash>:p<page>`` and
+        the §9.2 payload vector — and the emitted result set has already
+        passed the quality pipeline (§5.1 mute drop + §5.2 match
+        verification); per-relay precision lands in
+        ``self.search_quality_report``. ``kinds``/``since`` carry the §2.2
+        chip state (None = the Notes/Any-time defaults); ``kind_chip``/
+        ``since_chip``/``now`` are deterministic overrides for the wire
+        vectors. Pagination (until/page>1) is P2 — no offset, ever (§7)."""
         query = (query or "").strip()
         if not query:
             return None
@@ -1795,74 +1830,201 @@ class NostrClient(GObject.Object):
         self._search_seq = qid
         if not hasattr(self, "_search_pending"):
             self._search_pending = {}
-        # nip01_sub_id clamp (NIP-01 <64 guard, C6): 'search_N' is short and
-        # passes through byte-identical — the wrap keeps the static audit and
-        # the REQ/CLOSE same-id contract uniform across every producer.
-        sub_id = nip01_sub_id(f"search_{qid}")
+        now = int(time.time()) if now is None else int(now)
+        sub_id, filt = search_core.build_text_req(
+            query,
+            kind_chip or search_core.chip_for_kinds(kinds),
+            since_chip or search_core.chip_for_since(since, now),
+            now=now,
+            limit=limit,
+        )
+        # nip01_sub_id clamp (NIP-01 <64 guard, C6): 'gsearch:<8>:p1' is short
+        # and passes through byte-identical — the wrap keeps the static audit
+        # and the REQ/CLOSE same-id contract uniform across every producer.
+        sub_id = nip01_sub_id(sub_id)
         self._search_pending[qid] = {
             "sub_id": sub_id,
             "results": {},  # event id -> event (dedup across relays)
             "eoses": 0,
             "expected": len(relays),
+            "kind": "search",
+            "tokens": search_core.tokenize_query(query),
+            # relay url -> set of event ids that relay sent (precision
+            # denominator, §5.2)
+            "per_relay": {u: set() for u in relays},
         }
         for url, r in relays.items():
             watch = getattr(r, "watch_sub", None)
             if callable(watch):
-                watch(sub_id, lambda ev, q=qid: self._search_note(q, ev))
-            r.subscribe(
-                sub_id,
-                {"kinds": [1], "limit": limit, "search": query},
-                snapshot=True,
-            )
+                watch(
+                    sub_id,
+                    lambda ev, q=qid, u=url: self._search_note(q, ev, u),
+                )
+            r.subscribe(sub_id, filt, snapshot=True)
         GLib.timeout_add_seconds(
             NIP50_SEARCH_TIMEOUT_S, lambda: self._finish_search(qid) or False
         )
         return qid
 
-    def _search_note(self, qid, ev):
-        """Per-relay collector for an open search query: dedup by event id
-        (the same note can arrive from several search relays)."""
-        p = getattr(self, "_search_pending", {}).get(qid)
-        if (
-            not p
-            or not isinstance(ev, dict)
-            or ev.get("kind") != 1
-            or not ev.get("id")
-        ):
+    def search_lookup(self, stages, sequential=False):
+        """§2.1 identifier point lookups: REQ each filter stage to ALL
+        connected read relays (identifier filters are plain NIP-01
+        ids/authors/#d — never gated on NIP-50). ``sequential`` stages only
+        advance when the previous stage came back empty (the 64-hex 'event id
+        or pubkey' case). Results land on note-search-results like a text
+        query. Returns the query_id, or None with no read relays."""
+        relays = self._read_relays()
+        if not relays or not stages:
+            return None
+        qid = getattr(self, "_search_seq", 0) + 1
+        self._search_seq = qid
+        if not hasattr(self, "_search_pending"):
+            self._search_pending = {}
+        self._search_pending[qid] = {
+            "sub_id": None,
+            "results": {},
+            "eoses": 0,
+            "expected": len(relays),
+            "kind": "lookup",
+            "stages": list(stages),
+            "stage": 0,
+            "sequential": bool(sequential),
+            "relays": relays,
+        }
+        self._send_lookup_stage(qid)
+        return qid
+
+    def _send_lookup_stage(self, qid):
+        """REQ the current stage of a lookup query (one filter object per
+        relay per §7; deterministic gsearch-family sub_id per stage)."""
+        p = self._search_pending.get(qid)
+        if p is None:
             return
+        filt = p["stages"][p["stage"]]
+        h = hashlib.sha256(
+            json.dumps(filt, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()[:8]
+        sub_id = nip01_sub_id(f"gsearch:lk:{h}:p{p['stage'] + 1}")
+        p["sub_id"] = sub_id
+        p["eoses"] = 0
+        relays = p["relays"]
+        for url, r in relays.items():
+            watch = getattr(r, "watch_sub", None)
+            if callable(watch):
+                watch(sub_id, lambda ev, q=qid: self._search_note(q, ev))
+            try:
+                r.subscribe(sub_id, filt, snapshot=True)
+            except Exception:
+                p["expected"] -= 1
+        if p["expected"] <= 0:
+            self._finish_search(qid)
+            return
+        GLib.timeout_add_seconds(
+            NIP50_SEARCH_TIMEOUT_S, lambda: self._finish_search(qid) or False
+        )
+
+    def fetch_profiles_batch(self, pubkeys):
+        """§3.2 profile enrichment: ONE batched kind-0 REQ for result authors
+        missing from the local db (cap 50), snapshot-style to read relays.
+        Events land through the normal ingest path (db.save_profile +
+        'profile-updated'), so rows fill in place; no new signal."""
+        pks, seen = [], set()
+        for p in pubkeys or []:
+            if p and p not in seen:
+                seen.add(p)
+                pks.append(p)
+            if len(pks) >= 50:
+                break
+        if not pks:
+            return
+        self._meta_batch_seq = getattr(self, "_meta_batch_seq", 0) + 1
+        sub_id = f"metabatch_{self._meta_batch_seq}"
+        filt = {"kinds": [0], "authors": pks, "limit": len(pks)}
+        for r in self._read_relays().values():
+            try:
+                r.request_once(sub_id, filt)
+            except Exception:
+                pass
+
+    def _search_note(self, qid, ev, relay_url=None):
+        """Per-relay collector for an open search/lookup query: dedup by
+        event id (the same note can arrive from several relays) and record
+        per-relay receipt for the §5.2 precision denominator."""
+        p = getattr(self, "_search_pending", {}).get(qid)
+        if not p or not isinstance(ev, dict) or not ev.get("id"):
+            return
+        if relay_url is not None and relay_url in p.get("per_relay", {}):
+            p["per_relay"][relay_url].add(ev["id"])
         p["results"].setdefault(ev["id"], ev)
 
     def _search_eose(self, sub_id):
-        """Called from _handle_eose for 'search_N' subs: a query settles as
-        soon as every search relay it was sent to has echoed EOSE."""
-        if not sub_id.startswith("search_"):
+        """Called from _handle_eose for gsearch-family subs: a query settles
+        as soon as every relay it was sent to has echoed EOSE. A sequential
+        lookup whose current stage came back empty advances to the next stage
+        instead of settling (§2.1 'then, if empty')."""
+        qid = None
+        for q, p in getattr(self, "_search_pending", {}).items():
+            if p.get("sub_id") == sub_id:
+                qid = q
+                break
+        if qid is None:
             return
-        try:
-            qid = int(sub_id.split("_", 1)[1])
-        except ValueError:
-            return
-        p = getattr(self, "_search_pending", {}).get(qid)
-        if p is None:
-            return
+        p = self._search_pending[qid]
         p["eoses"] += 1
-        if p["eoses"] >= p["expected"]:
-            GLib.idle_add(self._finish_search, qid)
+        if p["eoses"] < p["expected"]:
+            return
+        if (
+            p.get("kind") == "lookup"
+            and p.get("sequential")
+            and p["stage"] + 1 < len(p["stages"])
+            and not p["results"]
+        ):
+            for r in p["relays"].values():
+                w = getattr(r, "_sub_watch", None)
+                if w:
+                    w.pop(p["sub_id"], None)
+            p["stage"] += 1
+            self._send_lookup_stage(qid)
+            return
+        GLib.idle_add(self._finish_search, qid)
 
     def _finish_search(self, qid):
         """Emit note-search-results once (idempotent: second call is a
-        no-op). Newest first — the UI shows a feed, not a history."""
+        no-op). Newest first — the UI shows a feed, not a history. Text
+        queries additionally run the §5.1/§5.2 quality pipeline here: mute
+        drop, match verification, and per-relay precision scoring (the
+        precision numerator counts match-verified events only — mute drop is
+        orthogonal to whether the relay actually matched)."""
         p = getattr(self, "_search_pending", {}).pop(qid, None)
         if p is None:
             return False
         for r in self.active_relays.values():
             w = getattr(r, "_sub_watch", None)
-            if w:
+            if w and p.get("sub_id"):
                 w.pop(p["sub_id"], None)
         events = sorted(
             p["results"].values(),
             key=lambda e: e.get("created_at", 0),
             reverse=True,
         )
+        if p.get("kind") == "search":
+            tokens = p.get("tokens") or []
+            verified = [ev for ev in events if search_core.event_matches(ev, tokens)]
+            muted = search_core.muted_pubkeys(self.db)
+            events = [ev for ev in verified if ev.get("pubkey") not in muted]
+            verified_ids = {ev["id"] for ev in verified}
+            scorer = search_core.PrecisionScorer()
+            report = {}
+            for url, ids in (p.get("per_relay") or {}).items():
+                kept_n = len(ids & verified_ids)
+                scorer.record(url, len(ids), kept_n)
+                report[url] = {
+                    "received": len(ids),
+                    "kept": kept_n,
+                    "precision": scorer.precision(url),
+                    "low_precision": scorer.is_low_precision(url),
+                }
+            self.search_quality_report = report
         self.emit("note-search-results", str(qid), json.dumps(events))
         return False
 
