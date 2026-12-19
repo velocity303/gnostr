@@ -73,6 +73,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self._build_shield_group(self.network_page)
         self._build_friend_bridge_group(self.network_page)
         self._build_muting_group(self.network_page)
+        self._build_feed_filter_group(self.network_page)  # GNOSTR-CWFILTER
         self._build_advanced_group(self.network_page)
         self.refresh()
         self.client.connect("relay-list-updated", self.refresh)
@@ -1040,6 +1041,60 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         btn_add.connect("clicked", _add)
         add.add_suffix(btn_add)
         g.add(add)
+
+    def _build_feed_filter_group(self, page):
+        """GNOSTR-CWFILTER: global-feed content gates (both default ON):
+        'Hide muted posts' applies the NIP-51 kind-10000 mute list to the
+        global feed render path; 'Hide content warnings' collapses
+        'content-warning'/'spoiler' tagged notes behind a Reveal card. The
+        following feed is NOT gated here (own mute tier stays unconditional
+        per mute-ux-v1 §4.3, and CW collapse is a global-feed-only widget
+        decision). A toggle rebinds the live feed through the same
+        idle-coalesced rebind the mute-list updates use."""
+        from . import shield_settings as cs
+
+        g = Adw.PreferencesGroup(
+            title="Global feed filters",
+            description=(
+                "Applied to the Global feed only. Your My Feed always "
+                "hides muted posts. Both filters default on."
+            ),
+        )
+        page.add(g)
+
+        row_muted = Adw.SwitchRow(
+            title="Hide muted posts",
+            subtitle="Authors and words on your mute list are skipped",
+        )
+        row_muted.set_active(cs.shield_get("feed-hide-muted"))
+        # notify:: emits (object, GParamSpec) — handler must take both args
+        # or the write never runs (FLX1 trust-switch lesson).
+        row_muted.connect(
+            "notify::active",
+            lambda r, _ps: self._feed_filter_changed("feed-hide-muted", r.get_active()),
+        )
+        g.add(row_muted)
+
+        row_cw = Adw.SwitchRow(
+            title="Hide content warnings",
+            subtitle="Warning-tagged posts collapse behind a Reveal button",
+        )
+        row_cw.set_active(cs.shield_get("feed-hide-content-warnings"))
+        row_cw.connect(
+            "notify::active",
+            lambda r, _ps: self._feed_filter_changed(
+                "feed-hide-content-warnings", r.get_active()
+            ),
+        )
+        g.add(row_cw)
+
+    def _feed_filter_changed(self, key, value):
+        from . import shield_settings as cs
+
+        cs.shield_set(key, value)
+        rebind = getattr(self.parent_window, "_schedule_shield_rebind", None)
+        if callable(rebind):
+            rebind()
 
     def _rebuild_shield_rows(self):
         """Set rows: provenance visible (set name + author), per-set enable
