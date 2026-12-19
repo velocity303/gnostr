@@ -936,6 +936,18 @@ class Database:
                 return t[1]
         return ""
 
+    def has_event(self, event_id):
+        """GNOSTR-VERIFY (t_74ae6ce2): cheap PK lookup for the verify-on-
+        ingest skip — an event already persisted was admitted by a valid
+        verdict (this gate or an earlier trust-boundary check), so the
+        worker skips re-verification on relay re-delivery."""
+        if not self.conn:
+            return False
+        with self.lock:
+            cursor = self.conn.cursor()
+            cursor.execute("SELECT 1 FROM events WHERE id = ? LIMIT 1", (event_id,))
+            return cursor.fetchone() is not None
+
     def get_event_by_id(self, event_id):
         """Fetch a single event by ID."""
         if not self.conn:
