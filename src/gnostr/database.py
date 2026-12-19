@@ -1039,6 +1039,28 @@ class Database:
             cursor.execute("SELECT 1 FROM events WHERE id = ? LIMIT 1", (event_id,))
             return cursor.fetchone() is not None
 
+    def has_events(self, event_ids):
+        """Set of ids present in events (GNOSTR-MAINSTALL). The verify
+        worker used to call has_event PER EVENT, one shared-lock acquisition
+        each; during a relay write burst that saturated the lock and starved
+        main-thread reads for seconds. One chunked IN query per batch takes
+        the lock once. Chunks of 500 stay under SQLite's host-parameter
+        cap on every runtime."""
+        out = set()
+        ids = [str(i).lower() for i in (event_ids or [])]
+        if not self.conn or not ids:
+            return out
+        with self.lock:
+            cursor = self.conn.cursor()
+            for i in range(0, len(ids), 500):
+                chunk = ids[i : i + 500]
+                marks = ",".join("?" * len(chunk))
+                cursor.execute(
+                    f"SELECT id FROM events WHERE id IN ({marks})", chunk
+                )
+                out.update(row[0] for row in cursor.fetchall())
+        return out
+
     def get_event_by_id(self, event_id):
         """Fetch a single event by ID."""
         if not self.conn:

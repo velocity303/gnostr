@@ -148,6 +148,9 @@ def make_client(db=None, relays=None):
     c._zap_meta_fetch_waiter = lambda pk: CLIENT["_zap_meta_fetch_waiter"](c, pk)
     c._zap_rule1_retry = lambda ev, pk: CLIENT["_zap_rule1_retry"](c, ev, pk)
     c._handle_status = lambda url, st: CLIENT["_handle_status"](c, url, st)
+    # fetch_profile's outbox branch (client.py, NIP-65) reads this; the fake
+    # pins the shipped default (outbox-mode OFF = flat fan-out).
+    c.outbox_enabled = lambda: False
     c._role_tag = lambda url: ""
     c._log_relay = lambda msg: c.status_log.append(msg)
     c.emit = lambda sig, *a: c.emitted.append((sig, *a))

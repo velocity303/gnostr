@@ -277,6 +277,10 @@ class _FakeDb:
     def has_event(self, eid):
         return eid.lower() in self._persisted
 
+    def has_events(self, eids):
+        # GNOSTR-MAINSTALL: _verify_batch now asks once per batch.
+        return {e.lower() for e in eids} & self._persisted
+
 
 class _FakeClient:
     """Minimal self for the extracted gate methods."""

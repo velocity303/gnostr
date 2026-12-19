@@ -184,6 +184,12 @@ if xvfb_run.found() and gtk_python.found()
   test('test_trust_shield_wiring_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_trust_shield_wiring_gtk_real.py'],
     timeout: 120)
+  # Real-GLib main-loop guard (GNOSTR-MAINSTALL): the mute-sets recompute's
+  # debounce + worker + idle hand-back must run every DB read off the main
+  # thread (FLX1 STALL dumps; the mock harness cannot prove the real seam).
+  test('test_mainstall_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_mainstall_gtk_real.py'],
+    timeout: 120)
   # Real-GTK group timeline harness (NIPW-P3-FIX): real 'group-event-received'
   # emission on a real GroupDetailPage must append kind-1/7/9 rows (the FLX1
   # get_subtitle_label AttributeError killed every row before the append).
