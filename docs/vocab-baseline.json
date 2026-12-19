@@ -251,6 +251,21 @@
    "file": "src/gnostr/ui/dm_recipient_view.py",
    "literal": "Follow some people, or paste an npub above to start a conversation."
   },
+  "dm_nip05_lookup": {
+   "file": null,
+   "technical": "Looking up {addr}\u2026",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "dm_nip05_notfound": {
+   "file": null,
+   "technical": "Couldn't resolve {addr} \u2014 no nostr.json match, or the server refused the lookup.",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "dm_nip05_mismatch": {
+   "file": null,
+   "technical": "Directory maps {addr} but that key does not list it \u2014 NIP-05 round-trip failed.",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
   "onboarding_wrap_reco": {
    "file": "src/gnostr/ui/onboarding.py",
    "literal": "Recommended: also encrypt your backup with a password (ncryptsec). The encrypted blob is what you store long-term."
@@ -574,7 +589,7 @@
    "EOSE",
    "CLOSED"
   ],
-  "friendly_forms_scanned": 122,
+  "friendly_forms_scanned": 125,
   "parenthetical_mentions_allowed": [
    {
     "key": "net_status",

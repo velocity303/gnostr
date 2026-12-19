@@ -124,7 +124,9 @@ def test_paste_own_npub_rejected():
 
 
 def test_paste_nip05_not_resolved_yet():
-    """NIP-05 addresses resolve only when P2 (lookup_nip05) lands."""
+    """NIP-05 addresses are NOT resolved by the sync paste path — they
+    settle through the async worker (tests/test_dm_recipient_nip05.py);
+    this resolver stays hex/npub-only."""
     view = FakeView()
     assert _resolve_paste(view, "alice@example.com") is None
 

@@ -16,6 +16,8 @@ Usage:  xvfb-run -a python3 tests/test_dm_recipient_gtk_real.py
 
 import os
 import sys
+import threading
+import time
 import types
 import importlib.util
 import tempfile
@@ -29,7 +31,7 @@ try:
 
     gi.require_version("Gtk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Gtk, Adw
+    from gi.repository import Gtk, Adw, GLib
 except Exception as e:  # no PyGObject / GTK4 / Adw on this interpreter
     print("SKIP: real GTK4/Adw unavailable (%s)" % e)
     sys.exit(77)
@@ -189,6 +191,39 @@ def _type(view, text):
     view.search_entry.emit("search-changed")
 
 
+def _wait_for(predicate, timeout=8.0):
+    """Pump the real GLib default context until predicate() holds: the
+    debounce timer, the worker thread's idle_add and the repaint all
+    dispatch here (this is the real main loop, not a stand-in)."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        GLib.MainContext.default().iteration(True)
+        if predicate():
+            return True
+    return predicate()
+
+
+def _row_has_check(view):
+    """True when a rendered row carries the ✓ success suffix label."""
+
+    def walk(widget):
+        child = widget.get_first_child()
+        while child is not None:
+            if isinstance(child, Gtk.Label) and child.get_text() == "✓":
+                return True
+            if walk(child):
+                return True
+            child = child.get_next_sibling()
+        return False
+
+    row = view.list_box.get_first_child()
+    while row is not None:
+        if isinstance(row, Adw.ActionRow) and walk(row):
+            return True
+        row = row.get_next_sibling()
+    return False
+
+
 def main():
     Adw.init()
     mod = _load_view()
@@ -263,10 +298,71 @@ def main():
         )
         return 1
 
+    # 7. NIP-05 (GNOSTR-NIP05-LOOKUP): a settled user@domain resolves
+    # against a local nostr.json stub through the REAL worker thread and
+    # main loop, pins the row with a ✓ (round-trip confirmed), Enter opens
+    # the thread, and garbage gets exactly one inline error row.
+    import http.server
+    import json as _json
+
+    from gnostr import profile_nips, vocab
+
+    NIP05_PK = "dd" * 32
+
+    class _Nip05Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            entry = self.server.routes.get(self.path)
+            if entry is None:
+                self.send_error(404)
+                return
+            data = _json.dumps(entry).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _Nip05Handler)
+    srv.routes = {
+        "/.well-known/nostr.json?name=verified": {"names": {"verified": NIP05_PK}}
+    }
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    domain = "127.0.0.1:%d" % srv.server_address[1]
+    profile_nips._NIP05_SCHEME = "http"
+    win.db.get_profile = lambda pk: (
+        {"nip05": "verified@" + domain} if pk == NIP05_PK else {}
+    )
+    _type(view, "verified@" + domain)
+    if not _wait_for(lambda: any(t.startswith("Message") for t in _row_titles(view))):
+        print("FAIL: nip05 address never pinned a row: %r" % _row_titles(view))
+        return 1
+    if not _row_has_check(view):
+        print("FAIL: nip05 pin lacks the round-trip check mark")
+        return 1
+    view._on_entry_activate(view.search_entry)
+    if win.opened != [PEER_A, NIP05_PK]:
+        print(
+            "FAIL: nip05 activate opened %r, expected [PEER_A, NIP05_PK]" % win.opened
+        )
+        return 1
+    bad = "ghost@" + domain
+    _type(view, bad)
+    want = vocab.text("dm_nip05_notfound", addr=bad)
+    if not _wait_for(lambda: _row_titles(view) == [want]):
+        print(
+            "FAIL: nip05 garbage rows %r, expected one inline error row"
+            % _row_titles(view)
+        )
+        return 1
+    srv.shutdown()
+
     print(
         "PASS: DmRecipientView constructed under real GTK; filter, paste-pin, "
-        "activate, own-key rejection and empty-follows restore all behaved (%d checks)"
-        % 6
+        "activate, own-key rejection, empty-follows restore and NIP-05 "
+        "resolve/error all behaved (%d checks)" % 7
     )
     return 0
 
