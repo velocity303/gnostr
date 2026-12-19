@@ -99,6 +99,9 @@ class MainWindow(Adw.ApplicationWindow):
         # publish-result signal already connected above.
         self.client.connect("subscribe-failed", self.on_subscribe_failed)
         self.client.connect("device-queue-updated", self.on_device_queue_updated)
+        # relay-roles-v2 §5: repeated blocked refusals => suggest removing the
+        # relay from Write (client emits once per relay per session).
+        self.client.connect("relay-write-suggest", self.on_relay_write_suggest)
         # NIPW-P1 (NIP-B7/BUD-03): read-side Blossom recovery for dead
         # content-addressed media. The resolver is fed by the client's
         # kind-10063 relay traffic and consulted from the media loaders'
@@ -1583,6 +1586,19 @@ class MainWindow(Adw.ApplicationWindow):
         if card is not None:
             card.set_queue_count(count if isinstance(count, int) else 0)
 
+    def on_relay_write_suggest(self, _client, url):
+        """relay-roles-v2 §5: a relay has repeatedly refused posts — say so
+        ONCE and point at the switch that stops the fan-out asking again."""
+        self.add_toast(
+            Adw.Toast(
+                title=(
+                    f"{url} keeps blocking your posts — turn off "
+                    "Write for it in Settings → Relays"
+                ),
+                timeout=6,
+            )
+        )
+
     def _on_failure_retry(self):
         # The card's "Retry now" (spec §3/§4): re-fire every queued event
         # (attempt budget reset — the user asked for this round), then re-REQ
@@ -1958,8 +1974,7 @@ class MainWindow(Adw.ApplicationWindow):
             if not own_has:
                 return None
             return lambda row: (
-                nip51.mute_state_match(own, nip51.event_from_feed_row(row))
-                is not None
+                nip51.mute_state_match(own, nip51.event_from_feed_row(row)) is not None
             )
         # Fresh `own` (not the memoized copy): the own tier always wins and
         # must see the current list even when the overlay signature is
@@ -2311,7 +2326,7 @@ class GnostrApp(Adw.Application):
             # by the glyph itself, a symbolic icon needs explicit color).
             ".success { color: @success_color; }"
             ".warning { color: @warning_color; }"
-            ".error { color: @error_color; }"            # VID-DECODE-UX: the label shown over a video area when decodebin3
+            ".error { color: @error_color; }"  # VID-DECODE-UX: the label shown over a video area when decodebin3
             # found no video pad (codec gap or dead/404 media). Brand ink
             # (@text_color), dimmed so it reads as a note, not an error shout.
             ".video-unsupported { color: alpha(@text_color, 0.75);"
@@ -2337,7 +2352,8 @@ class GnostrApp(Adw.Application):
             ".badge-monogram-lg { font-size: 36px; }"
         )
         Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION        )
+            Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+        )
         win = self.props.active_window
         if not win:
             win = MainWindow(application=self)

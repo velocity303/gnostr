@@ -122,13 +122,15 @@ def test_relay_row_is_expander_with_role_switch_rows():
     assert "ToggleButton" not in body
 
 
-def test_relay_row_suffixes_are_up_down_remove_only():
+def test_relay_row_suffixes_are_up_down_remove_plus_badges():
     body = ast.unparse(_method("_build_relay_row"))
     assert "pan-up-symbolic" in body
     assert "pan-down-symbolic" in body
     assert "user-trash-symbolic" in body
-    # the ONLY suffixes are the three buttons (role switches live inside)
-    assert body.count("row.add_suffix") == 3
+    # the suffixes are the three buttons + the §5 refusal-badge box
+    # (relay-roles-v2 §5: Blocked / Sign-in needed / Payment / PoW needed)
+    assert body.count("row.add_suffix") == 4
+    assert "_set_row_badges" in body
 
 
 def test_reorder_wiring_calls_move_relay_entry():

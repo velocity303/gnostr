@@ -10,8 +10,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 import gnostr.nostr_utils as nostr_utils
 from gnostr.key_manager import KeyManager
 
-from . import search_core
-from . import vocab
+from . import search_core, vocab
 from .util import collapse as collapse_util
 
 
@@ -82,6 +81,8 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.client.connect("relay-log-updated", self.on_relay_log_line)
         self.client.connect("status-changed", self._update_details)
         self.client.connect("publish-result", self._on_publish_result)
+        # relay-roles-v2 §5: refusal badges refresh live as refusals arrive.
+        self.client.connect("relay-refusal", self._on_relay_refusal)
         # tor-v1 §A.2.4: inert-row subtitles must follow the probe result.
         self.client.connect("tor-state-changed", self.refresh)
 
@@ -243,7 +244,9 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         # already maxlen=200; the local deque mirrors it).
         g3 = Adw.PreferencesGroup()
         self.relays_page.add(g3)
-        self.activity_expander = Adw.ExpanderRow(title=vocab.text("relay_activity_title"))
+        self.activity_expander = Adw.ExpanderRow(
+            title=vocab.text("relay_activity_title")
+        )
         vocab.attach(self.activity_expander, "relay_activity_title")
         # collapsed by default; the enable-switch stays hidden (Adw default:
         # show-enable-expansion is off, and it doesn't exist on the Librem 5
@@ -405,9 +408,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         widgets = {"switches": {}, "details": {}}
 
         # Park/unpark switch (spec §A enabled flag; the only UI for it).
-        en = Adw.SwitchRow(
-            title="Enabled", subtitle=vocab.text("relay_off_desc")
-        )
+        en = Adw.SwitchRow(title="Enabled", subtitle=vocab.text("relay_off_desc"))
         en.set_active(bool(entry.get("enabled", True)))
         # AdwSwitchRow has no "toggled" (that's GtkSwitch); the house signal
         # for its state is notify::active.
@@ -488,7 +489,45 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         rm.set_size_request(44, 44)
         rm.connect("clicked", lambda b, u=url: self.client.remove_relay_entry(u))
         row.add_suffix(rm)
+
+        # relay-roles-v2 §5: refusal badges (Blocked / Sign-in needed /
+        # Payment / PoW needed) — observed refusals merged with cached
+        # NIP-11 flags; cache-only, never a network call on row build.
+        badge_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        badge_box.set_valign(Gtk.Align.CENTER)
+        row.add_suffix(badge_box)
+        self._set_row_badges(url, badge_box)
+        self.relay_rows[url]["badges"] = badge_box
         return row
+
+    def _set_row_badges(self, url, badge_box):
+        """Re-render one relay row's §5 refusal badges. Labels come from
+        relay_quiet.badges() (plain language, fixed order); the box stays
+        empty when the relay has nothing to report."""
+        child = badge_box.get_first_child()
+        while child is not None:
+            badge_box.remove(child)
+            child = badge_box.get_first_child()
+        try:
+            from . import relay_quiet
+
+            badges = relay_quiet.badges(url)
+        except Exception:
+            badges = []
+        for text in badges:
+            tag = Gtk.Label(label=text)
+            tag.add_css_class("caption")
+            tag.add_css_class("warning")
+            badge_box.append(tag)
+
+    def _on_relay_refusal(self, _client, url, bucket, badge):
+        """§5: a publish refusal was absorbed into badge state — re-render
+        that row's badges. (The toast side is the failure card / main
+        window's job; rows only carry the badge.)"""
+        url = (url or "").rstrip("/")
+        widgets = self.relay_rows.get(url)
+        if widgets and widgets.get("badges") is not None:
+            self._set_row_badges(url, widgets["badges"])
 
     def _on_role_toggled(self, _switch, _pspec, url):
         w = self.relay_rows.get(url)
@@ -712,9 +751,11 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             ok = collapse_util.set_collapse_chars(int(row.get_value()))
             self.main_window.add_toast(
                 Adw.Toast(
-                    title="Feed collapse saved"
-                    if ok
-                    else "Could not save (settings unavailable)"
+                    title=(
+                        "Feed collapse saved"
+                        if ok
+                        else "Could not save (settings unavailable)"
+                    )
                 )
             )
 
@@ -759,17 +800,13 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(self.nwc_uri_row)
 
         self.nwc_label_row = Adw.EntryRow(title="Connection label")
-        self.nwc_label_row.set_text(
-            wallet_budget.wallet_get("nwc-connection-label")
-        )
+        self.nwc_label_row.set_text(wallet_budget.wallet_get("nwc-connection-label"))
         g.add(self.nwc_label_row)
 
         self.zap_budget_row = Adw.SpinRow.new_with_range(1000, 10_000_000, 1000)
         self.zap_budget_row.set_title(vocab.text("zap_budget_row"))
         vocab.attach(self.zap_budget_row, "zap_budget_row")
-        self.zap_budget_row.set_value(
-            float(wallet_budget.monthly_budget_sats())
-        )
+        self.zap_budget_row.set_value(float(wallet_budget.monthly_budget_sats()))
         g.add(self.zap_budget_row)
 
         # Connection state dot + monthly spend from the zap ledger (spec §3.2).
@@ -799,9 +836,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             self.connect(
                 "close-request",
                 lambda *_: (
-                    self._wallet_live_backend.remove_status_listener(
-                        _on_wallet_status
-                    ),
+                    self._wallet_live_backend.remove_status_listener(_on_wallet_status),
                     False,
                 )[1],
             )
@@ -911,9 +946,12 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         ok = wallet_budget.wallet_set(
             "nwc-connection-label", self.nwc_label_row.get_text().strip()
         )
-        ok = wallet_budget.wallet_set(
-            "monthly-zap-budget-sats", int(self.zap_budget_row.get_value())
-        ) and ok
+        ok = (
+            wallet_budget.wallet_set(
+                "monthly-zap-budget-sats", int(self.zap_budget_row.get_value())
+            )
+            and ok
+        )
         self.add_toast(
             Adw.Toast(title="Wallet settings saved")
             if ok
@@ -948,9 +986,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             if not local_uri:
                 GLib.idle_add(
                     lambda: (
-                        self.add_toast(
-                            Adw.Toast(title="No NWC URI configured")
-                        ),
+                        self.add_toast(Adw.Toast(title="No NWC URI configured")),
                         False,
                     )[1]
                 )
@@ -973,8 +1009,11 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
             GLib.idle_add(
                 lambda: (
-                    (self.add_toast(Adw.Toast(title=result)),
-                     self._refresh_wallet_status(), False)[2]
+                    (
+                        self.add_toast(Adw.Toast(title=result)),
+                        self._refresh_wallet_status(),
+                        False,
+                    )[2]
                 )
             )
 
@@ -1220,9 +1259,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
                 if cands:
                     from gnostr.nostr_utils import hex_to_npub
 
-                    self.trust_provider_row.set_text(
-                        hex_to_npub(cands[0]["provider"])
-                    )
+                    self.trust_provider_row.set_text(hex_to_npub(cands[0]["provider"]))
 
             self.client.trust_shield_discover(_fill)
 
@@ -1239,7 +1276,11 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
         def _save(*_g):
             val = self.trust_provider_row.get_text().strip()
-            if val and not ts.provider_hex_or_none(val) and not ts.relay_hint_or_none(val):
+            if (
+                val
+                and not ts.provider_hex_or_none(val)
+                and not ts.relay_hint_or_none(val)
+            ):
                 self.trust_provider_row.add_css_class("error")
                 return
             self.trust_provider_row.remove_css_class("error")
@@ -1402,7 +1443,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             author = coord.split(":")[1]
             title = (rec.get("title") if rec else "") or d_tag
             rules = (
-                sum(len((rec.get("state") or {}).get(k, ())) for k in nip51.MUTE_TAG_ORDER)
+                sum(
+                    len((rec.get("state") or {}).get(k, ()))
+                    for k in nip51.MUTE_TAG_ORDER
+                )
                 if rec
                 else 0
             )
@@ -1463,9 +1507,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             title="Enable friend lists",
             subtitle="Friends' mute lists hide matching posts",
         )
-        self.friend_bridge_enabled_row.set_active(
-            cs.shield_get("friend-mute-bridge")
-        )
+        self.friend_bridge_enabled_row.set_active(cs.shield_get("friend-mute-bridge"))
         self.friend_bridge_enabled_row.connect(
             "notify::active",
             lambda r, _ps: cs.shield_set("friend-mute-bridge", r.get_active()),
@@ -1585,7 +1627,9 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.muting_row.add_suffix(btn)
         g.add(self.muting_row)
 
-        self.client.connect("mute-list-updated", lambda *_: self._refresh_muting_count())
+        self.client.connect(
+            "mute-list-updated", lambda *_: self._refresh_muting_count()
+        )
 
     def _muted_count_text(self):
         n = len(self.client.db.get_mute_state().get("p") or ())
@@ -2000,7 +2044,9 @@ class EditProfileDialog(Adw.Window):
             return
         sign_fn = getattr(self.client, "_sign", None)
         if sign_fn is None:
-            self.add_toast(Adw.Toast(title="No private key loaded — cannot sign the upload"))
+            self.add_toast(
+                Adw.Toast(title="No private key loaded — cannot sign the upload")
+            )
             return
         from . import nip96, uploader
 
