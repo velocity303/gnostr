@@ -336,6 +336,11 @@ class MainWindow(Adw.ApplicationWindow):
         GLib.timeout_add_seconds(300, self.on_auto_refresh)
         # Surface publishes that never got a relay OK (~30s expiry, sweep every 15s).
         GLib.timeout_add_seconds(15, self._sweep_publishes)
+        # req-budget-v1 §3.1/§4.3: expire TTL'd queued subs and timed-out parked
+        # subs (drop + surface via §6) and admit any that now fit. 10s cadence
+        # so a parked mandatory sub's bounded wait (30s) and a queued search's
+        # TTL (60s) are honoured even with no other relay activity.
+        GLib.timeout_add_seconds(10, self._sweep_sub_budgets)
 
         # Populate the feed from the DB right away so Back never lands on a blank
         # feed (the startup subscribe is a no-op until relays connect; on_status_changed
@@ -1508,6 +1513,19 @@ class MainWindow(Adw.ApplicationWindow):
                 pass
         return True
 
+    def _sweep_sub_budgets(self):
+        # req-budget-v1 §3.1/§4.3: expire TTL'd queued subs and timed-out parked
+        # subs (drop + surface via §6) and admit any that now fit. Callback for
+        # GLib.timeout_add_seconds — returns True to keep repeating. getattr
+        # guard: ast-extracted FakeClients in the suites predate the hook.
+        sweep = getattr(self.client, "sweep_sub_budgets", None)
+        if callable(sweep):
+            try:
+                sweep()
+            except Exception:
+                pass
+        return True
+
     def on_publish_result(self, client, event_id, accepted, message, relay_url, label):
         # Feedback for whether likes/follows/reposts/replies reached a relay.
         if accepted:
@@ -1566,6 +1584,20 @@ class MainWindow(Adw.ApplicationWindow):
     # --- NIPW-UA 3.7 failure-card channels (spec legible-failures-v1 §2-§4) ---
 
     def on_subscribe_failed(self, client, sub_id, relay_url, reason):
+        # req-budget-v1 §6.2: a sub_limit event (a 'too many concurrent REQs'
+        # NOTICE, a local budget drop, or a parked sub) is honest degradation,
+        # not a connection failure — one throttled toast naming the relay, NOT
+        # the generic 'Couldn't reach your sync servers' card (that storm is
+        # what this spec kills). The client already applied the shared 10-min
+        # per-relay window before emitting.
+        if str(reason) == "sub_limit":
+            host = str(relay_url or "").split("//")[-1].split("/")[0] or relay_url
+            self.add_toast(
+                Adw.Toast(
+                    title=f"Subscriptions limited on {host} — some content may be missing"
+                )
+            )
+            return
         # A live subscription was refused and could not be re-opened: the feed
         # may be INCOMPLETE, so the user must know it (spec §4). The CLOSED
         # line itself stays in Details.
