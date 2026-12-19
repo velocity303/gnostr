@@ -509,26 +509,35 @@ def test_merge_is_per_namespace():
     ]
 
 
-# --- gate 9: relay routing (NIP-65 inbox, else write fan-out) ------------------
+# --- gate 9: relay routing (sync set, else write fan-out) ----------------------
+# spec relay-roles-v2 §2.4: kind 30078 publishes to the sync set when any relay
+# carries `sync`; otherwise it falls back to the write set (unchanged v1).
 
 
-def test_publish_targets_prefer_nip65_inbox_read_role():
+def test_publish_targets_sync_role_when_present():
+    entries = [
+        {"url": "wss://nos.lol", "roles": ["read", "write"], "enabled": True},
+        {"url": "wss://home.lan", "roles": ["sync"], "enabled": True},
+        {"url": "wss://write.only", "roles": ["write"], "enabled": True},
+    ]
+    client = FakeClient(relay_entries=entries)
+    store = make_store(client, debounce_s=0)
+    store.put_namespace("layout", SPEC_PAYLOAD)
+    # Only the sync relay is targeted — never the public write relays.
+    assert store.publish_targets() == ["wss://home.lan"]
+    route, _event = client.published[0]
+    assert route == ("wss://home.lan",)
+    assert any("sync relay" in line for line in client.log)
+
+
+def test_publish_falls_back_to_write_fanout_without_sync():
+    # No sync relay: a read-role inbox no longer captures app data (the v1
+    # read-inbox stopgap is superseded) — app data fans out to the write set.
     entries = [
         {"url": "wss://nos.lol", "roles": ["read", "write"], "enabled": True},
         {"url": "wss://write.only", "roles": ["write"], "enabled": True},
         {"url": "wss://parked", "roles": ["read"], "enabled": False},
     ]
-    client = FakeClient(relay_entries=entries)
-    store = make_store(client, debounce_s=0)
-    store.put_namespace("layout", SPEC_PAYLOAD)
-    assert store.publish_targets() == ["wss://nos.lol"]
-    route, _event = client.published[0]
-    assert route == ("wss://nos.lol",)  # targeted, never the write-only relay
-    assert any("inbox relay" in line for line in client.log)
-
-
-def test_publish_falls_back_to_write_fanout_without_inbox_relays():
-    entries = [{"url": "wss://write.only", "roles": ["write"], "enabled": True}]
     client = FakeClient(relay_entries=entries)
     store = make_store(client, debounce_s=0)
     store.put_namespace("layout", SPEC_PAYLOAD)

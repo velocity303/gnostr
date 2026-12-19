@@ -68,6 +68,7 @@ def test_four_pages_in_order():
     # NIPW-UA vocabulary pass: the Relays page title is now a vocab key;
     # technical mode (the default) must still render 'Relays'.
     from gnostr import vocab as _vocab
+
     assert "vocab.text('relays_page_title')" in src, "missing page: Relays"
     assert _vocab.GLOSSARY["relays_page_title"]["technical"] == "Relays"
     order = [
@@ -145,6 +146,23 @@ def test_role_toggle_persists_via_set_relay_roles():
         assert f"'{role}'" in body
 
 
+def test_advanced_disclosure_holds_search_sync_and_nip11():
+    # spec relay-roles-v2 §4.2: search + sync switches and the NIP-11 facts
+    # live behind a per-row Advanced expander; the visible row is read/write/dm.
+    body = ast.unparse(_method("_build_relay_row"))
+    assert "Advanced" in body, "per-row Advanced expander required"
+    for role in ("search", "sync"):
+        assert f"'{role}'" in body, f"{role} must get a switch"
+    assert "NIP-11 facts" in body, "NIP-11 facts live in the Advanced disclosure"
+    # the Advanced switches/details go on the sub-expander, not the row
+    assert "advanced.add_row" in body
+
+
+def test_role_toggle_includes_sync():
+    body = ast.unparse(_method("_on_role_toggled"))
+    assert "'sync'" in body
+
+
 def test_enabled_toggle_persists_via_set_relay_enabled():
     body = ast.unparse(_method("_on_enabled_toggled"))
     assert "set_relay_enabled" in body
@@ -163,6 +181,7 @@ def test_activity_log_collapsed_own_scroll_capped():
     # NIPW-UA vocabulary pass: title routed through the vocab key;
     # technical mode renders the original 'Relay Activity'.
     from gnostr import vocab as _vocab
+
     assert "vocab.text('relay_activity_title')" in body
     assert _vocab.GLOSSARY["relay_activity_title"]["technical"] == "Relay Activity"
     # no enable-switch on the expander (and no API drift on the phone's
@@ -418,6 +437,7 @@ def test_role_summary_copy():
     assert rs(["read", "write"]) == "Read · Write"
     assert rs(["read"]) == "Read only"
     assert rs(["write", "dm"]) == "Write · DM"
+    assert rs(["sync"]) == "Sync"
     assert rs([]) == "No roles"
 
 
@@ -442,9 +462,7 @@ def _walk_calls(tree):
 def test_no_set_visibility_calls_in_dialogs():
     tree = ast.parse(open(_DIALOGS).read())
     bad = [
-        f"{obj}.{meth}"
-        for obj, meth in _walk_calls(tree)
-        if meth == "set_visibility"
+        f"{obj}.{meth}" for obj, meth in _walk_calls(tree) if meth == "set_visibility"
     ]
     assert bad == [], f"widgets have no set_visibility(): {bad}"
 

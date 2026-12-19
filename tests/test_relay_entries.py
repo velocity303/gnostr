@@ -9,7 +9,6 @@ import-from-profile merge.
 
 from gnostr import relay_entries as re_
 
-
 # -- roles -------------------------------------------------------------------
 
 
@@ -76,7 +75,11 @@ def _entries():
             {"url": "wss://write-only.example", "roles": ["write"]},
             {"url": "wss://dm.example", "roles": ["dm"]},
             {"url": "wss://both.example", "roles": ["read", "write"]},
-            {"url": "wss://parked.example", "roles": ["read", "write"], "enabled": False},
+            {
+                "url": "wss://parked.example",
+                "roles": ["read", "write"],
+                "enabled": False,
+            },
         ]
     )
 
@@ -103,6 +106,29 @@ def test_urls_for_role_order_is_preference_order():
     assert re_.urls_for_role(e, "dm") == ["wss://dm.example"]
     # parked entry carries read+write but must never route
     assert "wss://parked.example" not in re_.urls_for_role(e, "read")
+
+
+def test_normalize_roles_accepts_sync_last_in_canonical_order():
+    # relay-roles-v2 §2.3: sync is a valid role, canonical order read,write,
+    # dm,search,sync.
+    assert re_.normalize_roles(["sync", "read", "write"]) == ["read", "write", "sync"]
+    assert "sync" in re_.RELAY_ROLES
+
+
+def test_default_roles_unchanged_no_sync():
+    # spec §4: DEFAULT_ROLES stays read+write — adding sync is not a migration.
+    assert re_.DEFAULT_ROLES == ["read", "write"]
+
+
+def test_urls_for_role_sync_set():
+    e = re_.normalize_entries(
+        [
+            {"url": "wss://a.example", "roles": ["read", "write"]},
+            {"url": "wss://home.lan", "roles": ["sync"]},
+            {"url": "wss://parked", "roles": ["sync"], "enabled": False},
+        ]
+    )
+    assert re_.urls_for_role(e, "sync") == ["wss://home.lan"]
 
 
 def test_entry_for_trailing_slash_tolerant():

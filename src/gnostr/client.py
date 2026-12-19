@@ -2878,13 +2878,25 @@ class NostrClient(GObject.Object):
         return self._routed_relays("write")
 
     def publish(self, event):
-        # Role routing (spec §A): publishes fan out to write-role relays.
+        # Role routing (spec §A + relay-roles-v2 §2.4): the sync family
+        # (3/10002/10050/10000/30078) fans out to the sync set when one exists,
+        # otherwise the write set; all other kinds use the write set. The
+        # fallback is decided on the role CONFIG, not connectivity — a
+        # configured-but-offline sync relay keeps private list data off the
+        # public write relays (the whole point of the role), and the retry
+        # machinery reconnects it on demand.
         # NIPW1126-P1 (spec §write_gate): write_allowed gates each target on
         # its CACHED capability first, in the frozen gate order 1-6 — payment
         # posture, restricted_writes, observed write auth, then the tag/message
         # size backstops (a list-guard-sharded plan passes 4 by construction).
         # A relay the sentinel will not take this event from never sees it.
         targets = self._write_relays()
+        entries = getattr(self, "relay_entries", None)
+        if entries and event.get("kind") in gnostr.relay_entries.SYNC_FAMILY_KINDS:
+            sync_urls = gnostr.relay_entries.urls_for_role(entries, "sync")
+            if sync_urls:
+                wanted = set(sync_urls)
+                targets = {u: r for u, r in self.active_relays.items() if u in wanted}
         # NIPW-UA 3.7 §2: remember the denominator per event so _track_publish
         # can compute the "n of m" publish state without re-deriving targets.
         totals = getattr(self, "_publish_totals", None)
@@ -2970,16 +2982,24 @@ class NostrClient(GObject.Object):
             return False
         candidates = pending.get("candidates")
         if not candidates:
-            # Role routing (spec §A): the default retry set is write-role
-            # relays when the entry model exists — a retry is still a
-            # publish, and a read-only relay must never receive an EVENT
+            # Role routing (spec §A + relay-roles-v2 §2.4): the default retry
+            # set follows the same role as the original publish — the sync
+            # family retries on the sync set when one is configured (a private
+            # list must not leak to public write relays on retry), otherwise the
+            # write set. A read-only relay must never receive an EVENT
             # (acceptance criterion 2). Legacy state retries every relay.
             entries = getattr(self, "relay_entries", None)
-            candidates = (
-                gnostr.relay_entries.urls_for_role(entries, "write")
-                if entries
-                else list(self.relay_urls)
-            )
+            if entries:
+                kind = event.get("kind")
+                role = (
+                    "sync"
+                    if kind in gnostr.relay_entries.SYNC_FAMILY_KINDS
+                    and gnostr.relay_entries.urls_for_role(entries, "sync")
+                    else "write"
+                )
+                candidates = gnostr.relay_entries.urls_for_role(entries, role)
+            else:
+                candidates = list(self.relay_urls)
         candidates = set(candidates)
         tried = pending.setdefault("tried", set())
         untried = [u for u in candidates if u not in tried]
@@ -3472,7 +3492,10 @@ class NostrClient(GObject.Object):
 
     def _list_write_caps(self):
         """ADVERTISED max_event_tags of the relays the sentinel gates as
-        writeable. The shims never fabricate a cap; a None in the list means
+        writeable. Kinds 3/10000 are sync-family (spec relay-roles-v2 §2.4), so
+        the caps come from the same sync-or-write set the list actually targets
+        — a sync relay's advertised cap is what the shard must respect. The
+        shims never fabricate a cap; a None in the list means
         'this relay advertises nothing' and the planner applies
         DEFAULT_MAX_EVENT_TAGS itself. A relay-routing or sentinel failure must
         not block a republish, so it degrades to [None] (= default cap)."""
@@ -3480,9 +3503,18 @@ class NostrClient(GObject.Object):
         if sentinel is None:
             return [None]
         try:
+            targets = self._write_relays()
+            entries = getattr(self, "relay_entries", None)
+            if entries:
+                sync_urls = gnostr.relay_entries.urls_for_role(entries, "sync")
+                if sync_urls:
+                    wanted = set(sync_urls)
+                    targets = {
+                        u: r for u, r in self.active_relays.items() if u in wanted
+                    }
             caps = [
                 sentinel.sentinel_max_event_tags(url)
-                for url in self._write_relays()
+                for url in targets
                 if sentinel.can_write(url)
             ]
         except Exception as e:
@@ -5771,7 +5803,9 @@ class NostrClient(GObject.Object):
         if not entry:
             return ""
         abbr = {"read": "r", "write": "w", "dm": "d"}
-        return "[" + "".join(abbr[r] for r in entry.get("roles") or []) + "]"
+        # search/sync have no log abbreviation (local flags); .get keeps an
+        # entry carrying them from KeyError-ing the activity log.
+        return "[" + "".join(abbr.get(r, "") for r in entry.get("roles") or []) + "]"
 
     def dm_relay_defaults(self):
         """Own DM relays default: up to 2 of the user's configured relays

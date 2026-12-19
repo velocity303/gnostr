@@ -315,7 +315,13 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
     def _role_summary(roles):
         """Glanceable role text for the row subtitle (tux Q1):
         'Read · Write', 'Read only', 'Write · DM'."""
-        labels = {"read": "Read", "write": "Write", "dm": "DM", "search": "Search"}
+        labels = {
+            "read": "Read",
+            "write": "Write",
+            "dm": "DM",
+            "search": "Search",
+            "sync": "Sync",
+        }
         names = [labels[r] for r in (roles or []) if r in labels]
         if not names:
             return "No roles"
@@ -409,14 +415,13 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         row.add_row(en)
         widgets["switches"]["enabled"] = en
 
-        # Role switches inside the expander (tux Q1): full-width rows, real
-        # labels, >=48px targets — no cryptic R/W/DM chips, no tooltips.
-        # RELAY-ROLES: 'search' opts the relay into NIP-50 text search.
+        # Visible role switches (spec relay-roles-v2 §4.1): read / write / dm.
+        # Full-width rows, real labels, >=48px targets — no cryptic R/W/DM
+        # chips, no tooltips. Plain-language labels per §4.2.
         for role, title in (
             ("read", "Read"),
             ("write", "Write"),
-            ("dm", "DM"),
-            ("search", "Search"),
+            ("dm", "Direct messages"),
         ):
             sw = Adw.SwitchRow(title=title)
             sw.set_active(role in (entry.get("roles") or []))
@@ -424,16 +429,35 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             row.add_row(sw)
             widgets["switches"][role] = sw
 
-        # Details: connection state / last error / last publish (spec §B.2).
+        # Advanced disclosure (spec §4.2): the search + sync switches and the
+        # NIP-11 facts sit behind a per-row expander so the common row stays
+        # glanceable. 'sync' is the backup set for the user's own lists (kinds
+        # 3/10002/10050/10000/30078); 'search' opts the relay into NIP-50.
+        advanced = Adw.ExpanderRow(title="Advanced")
+        row.add_row(advanced)
+        for role, title, sub in (
+            ("search", "Search", "Use for full-text search (NIP-50)"),
+            ("sync", "Back up my lists here", "Contacts, relay and mute lists"),
+        ):
+            sw = Adw.SwitchRow(title=title)
+            sw.set_subtitle(sub)
+            sw.set_active(role in (entry.get("roles") or []))
+            sw.connect("notify::active", self._on_role_toggled, url)
+            advanced.add_row(sw)
+            widgets["switches"][role] = sw
+
+        # Details (inside Advanced): connection state / last error / last
+        # publish + the NIP-11 facts (spec §4.2: fees, limits, supported NIPs).
         for key, title in (
             ("conn", "Connection"),
             ("err", "Last error"),
             ("pub", "Last publish"),
             ("nip50", "NIP-50 search"),
+            ("nip11", "NIP-11 facts"),
         ):
             d = Adw.ActionRow(title=title)
             d.set_sensitive(False)
-            row.add_row(d)
+            advanced.add_row(d)
             widgets["details"][key] = d
         self.relay_rows[url] = {**widgets, "row": row}
 
@@ -472,7 +496,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             return
         roles = [
             r
-            for r in ("read", "write", "dm", "search")
+            for r in ("read", "write", "dm", "search", "sync")
             if w["switches"][r].get_active()
         ]
         self.client.set_relay_roles(url, roles)
@@ -500,6 +524,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         w["details"]["err"].set_subtitle(err or "None")
         w["details"]["pub"].set_subtitle(pub or "None")
         self._fill_nip50(url)
+        self._fill_nip11_facts(url)
 
     def _fill_nip50(self, url):
         """RELAY-ROLES: a search-role relay should advertise NIP-50 in its
@@ -522,22 +547,76 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         hit = groups.peek_nip11(url)  # (doc, ts) of a fresh SUCCESS entry
         if hit is None:
             row.set_subtitle("Checking…")
-            self._check_nip50(url)
+            self._check_nip11(url)
             return
         if groups.nip11_supports_nip50(hit[0]):
             row.set_subtitle("Advertised")
         else:
             row.set_subtitle("NOT advertised — searches may return nothing")
 
-    def _check_nip50(self, url):
+    def _fill_nip11_facts(self, url):
+        """spec relay-roles-v2 §4.2: the Advanced disclosure shows the relay's
+        NIP-11 facts (supported NIPs, fee posture, notable limits). A cold
+        cache triggers one background fetch (shared with the NIP-50 check)."""
+        w = self.relay_rows.get(url)
+        if w is None:
+            return
+        row = w["details"].get("nip11")
+        if row is None:
+            return
+        from . import groups
+
+        hit = groups.peek_nip11(url)
+        if hit is None:
+            row.set_subtitle("Checking…")
+            self._check_nip11(url)
+            return
+        row.set_subtitle(self._nip11_facts_text(hit[0]))
+
+    @staticmethod
+    def _nip11_facts_text(doc):
+        """Compact one-line NIP-11 summary: supported NIPs, fee posture, and
+        the limitation flags that change what a user can do on this relay."""
+        if not isinstance(doc, dict):
+            return "No NIP-11 document"
+        parts = []
+        nips = doc.get("supported_nips") or []
+        if nips:
+            shown = ", ".join(str(n) for n in sorted(nips)[:12])
+            if len(nips) > 12:
+                shown += ", …"
+            parts.append(f"NIPs {shown}")
+        fees = doc.get("fees") or {}
+        parts.append("paid" if (fees.get("publication") or {}) else "free")
+        lim = doc.get("limitation") or {}
+        flags = []
+        if lim.get("auth_required"):
+            flags.append("auth")
+        if lim.get("payment_required"):
+            flags.append("payment")
+        if lim.get("restricted_writes"):
+            flags.append("restricted writes")
+        if lim.get("limited"):
+            flags.append("limited")
+        if lim.get("creation"):
+            flags.append("no new events")
+        if flags:
+            parts.append(" · ".join(flags))
+        soft = doc.get("software") or doc.get("name")
+        if soft:
+            parts.append(str(soft))
+        return " · ".join(parts) if parts else "Advertises nothing"
+
+    def _check_nip11(self, url):
         """One background NIP-11 fetch per relay per window (the groups TTL
         cache dedupes across relays/windows; this set only stops re-entry
-        loops from _fill_details)."""
-        if not hasattr(self, "_nip50_checked"):
-            self._nip50_checked = set()
-        if url in self._nip50_checked:
+        loops from _fill_details). Refills both the NIP-50 row and the facts
+        row, which read the same document."""
+        if not hasattr(self, "_nip11_checked"):
+            self._nip11_checked = set()
+        if url in self._nip11_checked:
             return
-        self._nip50_checked.add(url)
+        self._nip11_checked.add(url)
         import threading
 
         def worker():
@@ -548,6 +627,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             except Exception:
                 pass
             GLib.idle_add(self._fill_nip50, url)
+            GLib.idle_add(self._fill_nip11_facts, url)
             return False
 
         threading.Thread(target=worker, daemon=True).start()
