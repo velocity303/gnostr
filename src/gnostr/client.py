@@ -417,6 +417,26 @@ class NostrRelay(GObject.Object):
         EOSE/CLOSED (see on_msg)."""
         self._sub_watch[sub_id] = cb
 
+    def _consume_watch(self, sub_id, event):
+        """RELAY-ROLES seam: return True when a per-sub collector owns this
+        EVENT (see watch_sub). Watched subs CONSUME their events so search
+        result sets never reach the feed/metrics path; unconsumed events
+        take the normal on_event route. A collector that raises must not
+        kill the whole connection's message handler — log and still count
+        the event as consumed (it belongs to that sub, not the feed)."""
+        w = getattr(self, "_sub_watch", None)
+        if not w:
+            return False
+        cb = w.get(sub_id)
+        if cb is None:
+            return False
+        try:
+            cb(event)
+        except Exception:
+            print(f"❌ ERROR [{self.url}] watch collector failed for {sub_id}:")
+            traceback.print_exc()
+        return True
+
     def start(self):
         def on_msg(ws, m):
             self._last_traffic = time.monotonic()
