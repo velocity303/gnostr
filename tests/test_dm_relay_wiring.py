@@ -258,11 +258,13 @@ def test_subscribe_filters_kind4_for_our_pubkey(client):
 
     client.subscribe(
         "dm_sub",
-        {"kinds": [4], "#p": [client.my_pubkey], "limit": 50},
+        {"kinds": [4, 13, 1059], "#p": [client.my_pubkey], "limit": 50},
     )
     assert len(client.subscribed) == 1
     sub_id, filters = client.subscribed[0]
-    assert filters["kinds"] == [4]
+    # GIFTWRAP (t_248e395c): dm_sub admits kind-13/1059 gift wraps next to
+    # native kind-4 — re-pinned from the old [4] contract.
+    assert filters["kinds"] == [4, 13, 1059]
     assert filters["#p"] == [client.my_pubkey]
 
 
