@@ -386,6 +386,24 @@ GLOSSARY = {
         "desktop": "Follow some people, or paste a handle above to start a conversation.",
         "surface": "description",
     },
+    # GNOSTR-NIP05-LOOKUP: recipient-view address resolution states.
+    # The friendly forms carry no protocol vocabulary (failure_copy
+    # doctrine); the technical forms name the protocol layer they failed at.
+    "dm_nip05_lookup": {
+        "technical": "Looking up {addr}…",
+        "desktop": "Looking up {addr}…",
+        "surface": "status",
+    },
+    "dm_nip05_notfound": {
+        "technical": "Couldn't resolve {addr} — no nostr.json match, or the server refused the lookup.",
+        "desktop": "Couldn't find {addr} — check the spelling, or paste their handle instead.",
+        "surface": "status",
+    },
+    "dm_nip05_mismatch": {
+        "technical": "Directory maps {addr} but that key does not list it — NIP-05 round-trip failed.",
+        "desktop": "That account doesn't confirm {addr} — double-check the address with the person.",
+        "surface": "status",
+    },
     # ---- Onboarding (wrap page) ---------------------------------------------
     "onboarding_wrap_reco": {
         "technical": "Recommended: also encrypt your backup with a password "
