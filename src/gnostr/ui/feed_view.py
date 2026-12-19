@@ -119,6 +119,12 @@ class FeedView(Adw.NavigationPage):
         self._scrolled.set_child(c)
         self.box.append(self._scrolled)
 
+        # GNOSTR-EMPTYFEED (t_7d656db9): in-place discovery swap slot. The
+        # MainWindow decides WHEN (empty follow set — widgets don't decide
+        # what to show) and hands a built view to show_discovery; the view
+        # instance stays MainWindow-owned so it survives detach/reattach.
+        self._discovery_view = None
+
         # Scroll plumbing.
         self._vadj = self._scrolled.get_vadjustment()
         # "value-changed", NOT "changed": Gtk.Adjustment.set_value() emits
@@ -619,6 +625,11 @@ class FeedView(Adw.NavigationPage):
 
     def end_feed(self):
         """Tear down a model-driven feed (switching to another feed type)."""
+        # GNOSTR-EMPTYFEED (t_7d656db9): tearing down a feed ALWAYS restores
+        # the scrolled feed area — a discovery swap is detached (the view
+        # instance stays MainWindow-owned for a later reattach).
+        self._detach_discovery()
+        self._scrolled.set_visible(True)
         if self.feed_model is not None:
             self.feed_model.reset()
             self.feed_model = None
@@ -628,6 +639,33 @@ class FeedView(Adw.NavigationPage):
         self.clear_posts()
         self._pill.set_visible(False)
         self._sentinel.set_visible(False)
+
+    def show_discovery(self, view):
+        """GNOSTR-EMPTYFEED (t_7d656db9): in-place feed-state swap — show
+        `view` instead of the scrolled feed, inside the feed ROOT page. This
+        is a feed state, not a modal: it is navigable-away like the feed
+        itself (any feed switch runs end_feed, which restores the scroll
+        area), and MainWindow re-checks the follow-set predicate on every
+        load. The view stays MainWindow-owned; FeedView only parents it for
+        display — widgets render state, they don't decide it."""
+        if self._discovery_view is view:
+            view.set_visible(True)
+            return
+        self._detach_discovery()
+        view.set_vexpand(True)
+        self.box.append(view)
+        self._discovery_view = view
+        self._scrolled.set_visible(False)
+        self._pill.set_visible(False)
+
+    def discovery_active(self):
+        """True while the feed area is swapped for the discovery view."""
+        return self._discovery_view is not None
+
+    def _detach_discovery(self):
+        if self._discovery_view is not None:
+            self.box.remove(self._discovery_view)
+            self._discovery_view = None
 
     def clear_posts(self):
         """Remove all rendered posts from the box (sentinel stays)."""
