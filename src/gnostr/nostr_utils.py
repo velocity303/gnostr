@@ -122,6 +122,20 @@ def npub_to_hex(npub):
     return bytes(decoded).hex()
 
 
+def decode_note(note):
+    """Decode a NIP-19 `note1…` (a bare 32-byte event id) to hex, or None.
+    GNOSTR-SEARCH2 §2.1: the classifier needs the id itself, not an author."""
+    if not note or not note.startswith("note"):
+        return None
+    hrp, data = bech32_decode(note)
+    if hrp != "note" or data is None:
+        return None
+    decoded = convertbits(data, 5, 8, False)
+    if decoded is None or len(decoded) != 32:
+        return None
+    return bytes(decoded).hex()
+
+
 def hex_to_nsec(hex_key):
     if len(hex_key) != 64:
         return None

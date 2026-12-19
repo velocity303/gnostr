@@ -196,7 +196,9 @@ def test_search_text_routes_only_to_search_relays():
         reqs = c.active_relays[u].requests
         assert len(reqs) == 1
         sub_id, filters, snapshot = reqs[0]
-        assert sub_id == f"search_{qid}"
+        # GNOSTR-SEARCH2 §2.2: deterministic gsearch sub_id (query|chips hash)
+        assert sub_id.startswith("gsearch:") and sub_id.endswith(":p1")
+        assert sub_id == c._search_pending[qid]["sub_id"]
         assert filters == {"kinds": [1], "limit": 30, "search": "bitcoin"}
         assert snapshot is True  # auto-close on EOSE
 
@@ -218,8 +220,8 @@ def test_parked_search_relay_never_queried():
 
 def test_search_results_dedup_newest_first_emitted_once():
     c = _search_client()
-    qid = c.search_text("hopstr")
-    sub_id = f"search_{qid}"
+    qid = c.search_text("note")  # §5.2 verification keeps content with 'note'
+    sub_id = c._search_pending[qid]["sub_id"]
     cb1 = c.active_relays[SEARCH_R]._sub_watch[sub_id]
     cb2 = c.active_relays[SEARCH2_R]._sub_watch[sub_id]
     old, new = _note(1, 100), _note(2, 200)
@@ -247,8 +249,9 @@ def test_search_results_dedup_newest_first_emitted_once():
 
 def test_search_timeout_path_emits_partial():
     c = _search_client()
-    qid = c.search_text("partial")
-    c.active_relays[SEARCH_R]._sub_watch[f"search_{qid}"](_note(7, 5))
+    qid = c.search_text("note")
+    sub_id = c._search_pending[qid]["sub_id"]
+    c.active_relays[SEARCH_R]._sub_watch[sub_id](_note(7, 5))
     # wall-clock cap fires with only one relay answered
     assert c._finish_search(qid) is False
     hits = [e for e in c.emitted if e[0] == "note-search-results"]
