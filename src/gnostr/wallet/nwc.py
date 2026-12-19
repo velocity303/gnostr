@@ -19,6 +19,7 @@ All public methods are blocking and MUST be called off the main thread
 import base64
 import concurrent.futures
 import json
+import logging
 import threading
 import time
 
@@ -31,10 +32,19 @@ from gnostr.wallet.budget import (bolt11_amount_sats, check_budget,
                                   record_payment)
 from gnostr.wallet.nwc_uri import parse_nwc_uri
 
+logger = logging.getLogger(__name__)
+
 NWC_INFO_KIND = 13194
 NWC_REQUEST_KIND = 23194
 NWC_RESPONSE_KIND = 23195
 NWC_TIMEOUT_S = 30.0
+
+# GNOSTR-NWC-RECONNECT: keepalive ping cadence. Relays drop idle websockets
+# (blade17 killed the NWC socket after ~12 h idle); websocket-client sends a
+# ping frame every NWC_PING_INTERVAL_S and closes the socket when the pong
+# misses NWC_PING_TIMEOUT_S, which routes into the close handler below.
+NWC_PING_INTERVAL_S = 30
+NWC_PING_TIMEOUT_S = 10
 
 # v1 method surface (spec §2.2 "v1 required methods"); anything else is
 # refused client-side before it can leak onto the wire.
@@ -54,15 +64,31 @@ _executor = concurrent.futures.ThreadPoolExecutor(
 )
 
 
+def _is_connection_closed(exc):
+    """True when an exception means 'the socket is gone' (websocket-client
+    raises WebSocketConnectionClosedException('Connection is already closed.')
+    on send over a dead socket; a raw OSError/broken pipe can also surface)."""
+    if isinstance(exc, OSError):
+        return True
+    return "closed" in str(exc).lower() or "WebSocket" in type(exc).__name__
+
+
 class _WsTransport:
     """Default transport: websocket-client WebSocketApp on a daemon thread,
     same shape as client.py RelayConnection (incl. SOCKS proxy kwargs so an
-    .onion NWC relay works over the opt-in tor proxy)."""
+    .onion NWC relay works over the opt-in tor proxy).
 
-    def __init__(self, url, on_event, on_connected=None):
+    GNOSTR-NWC-RECONNECT: on_close/on_error are wired to `on_closed` so the
+    backend clears its connected state the moment the relay drops the socket
+    (idle timeout, ping timeout, network blip) instead of latching a stale
+    green dot forever. run_forever gets ping keepalive so idle sockets
+    survive relay idle-timeouts in the first place."""
+
+    def __init__(self, url, on_event, on_connected=None, on_closed=None):
         self.url = url
         self.on_event = on_event
         self.on_connected = on_connected
+        self.on_closed = on_closed
         self._ws = None
         self._thread = None
 
@@ -81,12 +107,29 @@ class _WsTransport:
             if self.on_connected:
                 self.on_connected()
 
-        self._ws = websocket.WebSocketApp(self.url, on_message=on_msg, on_open=on_open)
+        def on_dead(_ws, *_args):
+            # on_close and on_error both route here: the socket is gone (or
+            # errored into going); the backend must stop trusting _connected.
+            if self.on_closed:
+                self.on_closed()
+
+        self._ws = websocket.WebSocketApp(
+            self.url,
+            on_message=on_msg,
+            on_open=on_open,
+            on_close=on_dead,
+            on_error=on_dead,
+        )
         from gnostr import proxy_settings
 
+        kwargs = proxy_settings.socks_proxy_kwargs()
+        # keepalive: ping every NWC_PING_INTERVAL_S; a missing pong within
+        # NWC_PING_TIMEOUT_S closes the socket -> on_dead -> clean reconnect
+        kwargs.setdefault("ping_interval", NWC_PING_INTERVAL_S)
+        kwargs.setdefault("ping_timeout", NWC_PING_TIMEOUT_S)
         self._thread = threading.Thread(
             target=self._ws.run_forever,
-            kwargs=proxy_settings.socks_proxy_kwargs(),
+            kwargs=kwargs,
             daemon=True,
         )
         self._thread.start()
@@ -126,6 +169,12 @@ class NWCBackend(WalletBackend):
         self._transport = None
         self._connected = threading.Event()
         self._lock = threading.Lock()
+        # GNOSTR-NWC-RECONNECT: connection generation — a close callback from
+        # a superseded transport must not clear the NEW connection's state.
+        self._gen = 0
+        # callables notified with bool on every connect/close transition
+        # (Settings live status dot); guarded by _lock.
+        self._status_listeners = []
         # bolt11 -> threading.Lock (in-flight pay guard, §3.3)
         self._inflight = {}
         self._inflight_guard = threading.Lock()
@@ -139,13 +188,53 @@ class NWCBackend(WalletBackend):
 
     # -- connection lifecycle --------------------------------------------------
 
+    @property
+    def is_connected(self):
+        """Live socket state — False the moment the relay drops the socket
+        (not a one-shot on_open latch that lies green for hours)."""
+        return self._connected.is_set()
+
+    def add_status_listener(self, cb):
+        """cb(connected: bool) fires on every connect/close transition. May
+        be invoked from the websocket thread — callers hop to main
+        themselves (GLib.idle_add)."""
+        with self._lock:
+            self._status_listeners.append(cb)
+        return cb
+
+    def remove_status_listener(self, cb):
+        with self._lock:
+            try:
+                self._status_listeners.remove(cb)
+            except ValueError:
+                pass
+
+    def _notify_status(self, connected):
+        with self._lock:
+            listeners = list(self._status_listeners)
+        for cb in listeners:
+            try:
+                cb(connected)
+            except Exception:
+                logger.exception("NWC status listener failed")
+
     def connect(self, timeout_s=10.0):
-        """Open the NWC relay connection and block until it is live."""
+        """Open the NWC relay connection and block until it is live.
+
+        GNOSTR-NWC-RECONNECT: when the relay drops the socket, _on_closed
+        clears _connected, so the next call() rebuilds the connection here
+        transparently — a zap after hours of idle reconnects instead of
+        dying with 'Connection is already closed'."""
         if self._transport is not None and self._connected.is_set():
             return
         self._connected.clear()
+        self._gen += 1
+        gen = self._gen
         self._transport = self._transport_factory(
-            self.relay_url, self._on_event, self._on_connected
+            self.relay_url,
+            self._on_event,
+            lambda: self._on_connected(gen),
+            on_closed=lambda: self._on_closed(gen),
         )
         self._transport.start()
         if not self._connected.wait(timeout_s):
@@ -155,10 +244,53 @@ class NWCBackend(WalletBackend):
         if self._transport:
             self._transport.close()
         self._transport = None
-        self._connected.clear()
+        self._on_closed()
 
-    def _on_connected(self):
+    def _on_connected(self, gen=None):
+        if gen is not None and gen != self._gen:
+            return  # stale open from a superseded connection
         self._connected.set()
+        self._notify_status(True)
+
+    def _on_closed(self, gen=None):
+        """The relay dropped the socket (idle timeout, ping timeout, network
+        error) or close() ran. Clear connected state so the Settings dot
+        goes grey and the next connect() rebuilds the transport. Idempotent;
+        a close from a superseded generation is ignored."""
+        if gen is not None and gen != self._gen:
+            return
+        was = self._connected.is_set()
+        self._connected.clear()
+        if was:
+            logger.info("NWC relay connection closed")
+        self._notify_status(False)
+
+    def _send(self, frames):
+        """Send frames on the live transport with ONE self-heal
+        (GNOSTR-NWC-RECONNECT scope 2): if the socket died between connect()
+        and send() (close callback races the write), log it, clear state,
+        reconnect once and resend the whole batch — the REQ sub and the
+        request EVENT must go out on the SAME socket, so they retry as a
+        unit. Only surfaces the error if the retry also fails."""
+        try:
+            for frame in frames:
+                self._transport.send(frame)
+        except Exception as e:
+            if not _is_connection_closed(e):
+                raise
+            logger.warning(
+                "NWC send failed (%s: %s); reconnecting and retrying once",
+                type(e).__name__,
+                e,
+            )
+            self._on_closed()
+            self.connect()
+            try:
+                for frame in frames:
+                    self._transport.send(frame)
+            except Exception:
+                logger.exception("NWC send failed again after reconnect")
+                raise
 
     def _on_event(self, event):
         if not isinstance(event, dict):
@@ -222,11 +354,17 @@ class NWCBackend(WalletBackend):
             done.set()
 
         self._info_waiter = on_info
-        self._transport.send(
+        self._send(
             [
-                "REQ",
-                "nwc-info",
-                {"kinds": [NWC_INFO_KIND], "authors": [self.wallet_pubkey], "limit": 1},
+                [
+                    "REQ",
+                    "nwc-info",
+                    {
+                        "kinds": [NWC_INFO_KIND],
+                        "authors": [self.wallet_pubkey],
+                        "limit": 1,
+                    },
+                ]
             ]
         )
         got = done.wait(timeout_s or self.timeout_s)
@@ -301,18 +439,22 @@ class NWCBackend(WalletBackend):
         try:
             # Open the response sub BEFORE publishing the request so a fast
             # wallet's reply can never race the REQ (lost response = timeout).
-            self._transport.send(
+            # Both frames go through _send so a dead socket self-heals as a
+            # unit (sub + request must share one connection).
+            self._send(
                 [
-                    "REQ",
-                    "nwc-res-" + req_id[:8],
-                    {
-                        "kinds": [NWC_RESPONSE_KIND],
-                        "authors": [self.wallet_pubkey],
-                        "#e": [req_id],
-                    },
+                    [
+                        "REQ",
+                        "nwc-res-" + req_id[:8],
+                        {
+                            "kinds": [NWC_RESPONSE_KIND],
+                            "authors": [self.wallet_pubkey],
+                            "#e": [req_id],
+                        },
+                    ],
+                    ["EVENT", request],
                 ]
             )
-            self._transport.send(["EVENT", request])
             if not done.wait(self.timeout_s):
                 raise WalletTimeoutError(
                     f"no response to {method} within {self.timeout_s:.0f}s"

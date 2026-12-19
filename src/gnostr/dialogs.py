@@ -700,6 +700,30 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.wallet_spend_label = Gtk.Label()
         self.wallet_spend_label.set_css_classes(["dim-label"])
         self.wallet_status_row.add_suffix(self.wallet_spend_label)
+        # GNOSTR-NWC-RECONNECT: when a live zap backend exists (MainWindow
+        # caches it after the first zap), the dot must track the REAL socket
+        # — cleared the moment the relay drops it — not a one-shot Test
+        # latch that keeps lying green for hours after a stale close.
+        self._wallet_live_backend = getattr(self.parent_window, "_zap_backend", None)
+        if self._wallet_live_backend is not None:
+            if self._wallet_live_backend.is_connected:
+                self._wallet_state = "ok"
+
+            def _on_wallet_status(connected):
+                # fires on the NWC websocket thread — hop to main for GTK
+                self._wallet_state = "ok" if connected else "error"
+                GLib.idle_add(self._refresh_wallet_status_idle)
+
+            self._wallet_live_backend.add_status_listener(_on_wallet_status)
+            self.connect(
+                "close-request",
+                lambda *_: (
+                    self._wallet_live_backend.remove_status_listener(
+                        _on_wallet_status
+                    ),
+                    False,
+                )[1],
+            )
         self._refresh_wallet_status()
         g.add(self.wallet_status_row)
 
@@ -741,6 +765,15 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         except Exception:
             pass
         self.wallet_spend_label.set_text(f"Spent this month: {spent:,} sats")
+
+    def _refresh_wallet_status_idle(self):
+        # GNOSTR-NWC-RECONNECT: runs via GLib.idle_add from the NWC websocket
+        # thread; the window may already be gone by the time it fires.
+        try:
+            self._refresh_wallet_status()
+        except Exception:
+            pass
+        return False
 
     def _refresh_zap_received(self):
         """Rebuild the Received rows from the zaps table (own pubkey)."""
