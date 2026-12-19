@@ -23,8 +23,7 @@ from . import trust_settings, trust_shield
 from . import textnorm
 from . import shield_settings
 from .util.connection_state import ConnectionState
-from .util.tor_state import (TorState, host_is_onion, onion_inert,
-                             probe_socks5_detail)
+from .util.tor_state import TorState, host_is_onion, onion_inert, probe_socks5_detail
 
 # Connection status definitions (Name, ColorCode)
 STATUS = {
@@ -98,6 +97,14 @@ SUB_ID_MAX_LEN = 63  # NIP-01 "<64" bound
 AUTH_MAX_SOLICITS = 3
 AUTH_EVENT_MEMORY = 64  # recently-sent EVENTs remembered for auth-required OK
 AUTH_SOLICIT_SUB = "nip42" + "_auth"  # snapshot-registered: auto-CLOSEd at its EOSE
+# buzz (block/buzz connection.rs) enforces AUTH_TIMEOUT=*** after socket
+# open and answers any REQ that arrives before its AUTH OK with
+# NOTICE 'auth-required' + CLOSED. A known-gated relay therefore HOLDS its
+# REQ queue until the up-front token is answered (GNOSTR-AUTH42); the grace
+# window is that timeout plus slack so a relay that never sends a token (or
+# never Acks the AUTH) can never wedge the queue.
+AUTH_GATE_GRACE_S = 6.0
+AUTH_GATE_WAIT_S = 0.05  # worker poll step while the gate holds
 
 
 def nip01_sub_id(sub_id, max_len=63):  # literal == SUB_ID_MAX_LEN: AST-bound
@@ -256,8 +263,10 @@ def relay_send_req_chunks(relay, sub_id, filters, snapshot=False):
         # break the very guard the chunker exists for, so the REQ is refused
         # here: nothing goes out, no ids are registered, and the normal
         # retry/backfill path can ask for a smaller slice.
-        print(f"⚠️ [chunk-guard] REQ {sub_id} refused on "
-              f"{getattr(relay, 'url', '?')}: {e}")
+        print(
+            f"⚠️ [chunk-guard] REQ {sub_id} refused on "
+            f"{getattr(relay, 'url', '?')}: {e}"
+        )
         return []
     for cid, wire in chunks:
         try:
@@ -341,9 +350,12 @@ class NostrRelay(GObject.Object):
         # NIPW-P3-HARDEN: bounded re-REQ counter per sub (idle-close sweeps
         # must not loop unbounded against a relay that keeps closing us).
         self._reopen_counts = {}
-        # NIPW-P3-FIX-3 (Bug B): True once this relay has CLOSED a REQ with
-        # an auth-required reason (NIP-42). gnostr never sends AUTH, so
-        # read-role fan-out skips this relay for the session instead of
+        # NIPW-P3-FIX-3 (Bug B): True once this relay has demanded NIP-42
+        # auth on this connection (CLOSED/OK 'auth-required', or — since
+        # GNOSTR-AUTH42 — an up-front bare-token AUTH frame like buzz's).
+        # Sticky for the relay OBJECT (survives restart()): it is the input
+        # to the reconnect pre-warm and to read-role fan-out, which skips a
+        # relay that is demanded-but-not-yet-authenticated instead of
         # re-failing on every communities visit.
         self._auth_required = False
         # NIP-42 AUTH client (spec nipw2026-1210-nip42-auth-v1). sign_auth is
@@ -356,10 +368,17 @@ class NostrRelay(GObject.Object):
         self._authenticated = False  # AUTH OK'd on THIS connection
         self._auth_event_id = None  # id of the AUTH event awaiting OK
         self._auth_inflight = False  # AUTH sent, ack not yet seen
+        self._auth_inflight_ts = 0.0  # monotonic when the AUTH went out
         self._auth_pending_events = []  # EVENTs rejected auth-required (§4)
         self._auth_pending_reqs = {}  # base sub_id -> filters, same (§4)
         self._auth_solicits = 0  # challenge REQs sent this connection
         self._recent_events = []  # [(id, event)] recently sent EVENTs
+        # GNOSTR-AUTH42: buzz answers its own socket with ["AUTH", <token>]
+        # BEFORE any CLOSED/OK. Sticky (per relay object) once seen: the
+        # reconnect path then waits for that token instead of firing the
+        # empty-filter solicit, which buzz would bounce as 'auth-required'.
+        self._auth_upfront_token = False
+        self._auth_gate_until = 0.0  # monotonic deadline the REQ queue holds to
 
     def _refill_tokens(self):
         now = time.monotonic()
@@ -446,11 +465,11 @@ class NostrRelay(GObject.Object):
                     if callable(h):
                         h(d[1] if len(d) > 1 else "")
                 elif d[0] == "AUTH":
-                    # NIP-42: a relay may carry the challenge event in an
-                    # AUTH frame instead of a NOTICE. Non-standard relays
-                    # also send bare tokens here (aggr.nostr.land sends
-                    # ["AUTH", <uuid>]); those fail validation and are
-                    # ignored — we never answer a non-challenge.
+                    # NIP-42: a relay carries its AUTH demand in an AUTH
+                    # frame — either a signed kind-22242 challenge event or
+                    # a bare token (buzz sends ["AUTH", <hex>] UP-FRONT at
+                    # socket open, before any CLOSED; GNOSTR-AUTH42 answers
+                    # it the moment it lands — the frame IS the demand).
                     h = getattr(self, "_maybe_handle_auth_frame", None)
                     if callable(h):
                         h(d[1] if len(d) > 1 else None)
@@ -464,6 +483,15 @@ class NostrRelay(GObject.Object):
             self._backoff = RECONNECT_BACKOFF_START  # flap counter resets
             self._closed_notified = False
             self._last_traffic = time.monotonic()
+            # GNOSTR-AUTH42: on a relay known to speak bare-token AUTH
+            # (buzz sends its token unasked at socket open), hold the REQ
+            # queue until that token is answered — REQs racing the AUTH OK
+            # get bounced with an auth-required CLOSED, the NOTICE noise
+            # this gate exists to remove. getattr guard (house rule):
+            # ast-extracted relay fakes predate the gate seam.
+            arm = getattr(self, "_arm_auth_gate", None)
+            if callable(arm):
+                arm()
             GLib.idle_add(self.on_status, self.url, ConnectionState.CONNECTED)
             # Replay live subscriptions that were open before the flap
             # (issue #26: reconnect used to drop sub_following/dm_sub until
@@ -580,12 +608,7 @@ class NostrRelay(GObject.Object):
         # CLOSEd the earlier group sub (gmemset closed gmeta, gtl closed
         # gmemset...), and khatru answered the abandoned REQs with CLOSED.
         # Page-level group subs are concurrent by design: exclusive=False.
-        if (
-            exclusive
-            and self.is_connected
-            and self.sub_id
-            and self.sub_id != sub_id
-        ):
+        if exclusive and self.is_connected and self.sub_id and self.sub_id != sub_id:
             for sid in relay_chunk_ids_for(self, self.sub_id):
                 try:
                     self.ws.send(json.dumps(["CLOSE", sid]))
@@ -708,6 +731,7 @@ class NostrRelay(GObject.Object):
             cb = getattr(self, "on_sub_closed", None)
             if dropped_live is not None and callable(cb):
                 cb(self.url, base, reason, dropped_live)
+
         if "rate-limited" in reason and not self._closed_notified:
             self._closed_notified = True
             print(f"⚠️ [{self.url}] rate-limited: {reason}")
@@ -739,7 +763,14 @@ class NostrRelay(GObject.Object):
             if dropped_live is not None:
                 pend = getattr(self, "_auth_pending_reqs", None)
                 sol = getattr(self, "_solicit_challenge", None)
-                if pend is not None and callable(sol) and sol():
+                # GNOSTR-AUTH42: buzz races its CLOSED ahead of the OK for
+                # an AUTH already answered on this socket (REQs leave while
+                # the ack is in flight). Soliciting another challenge then
+                # is pointless AND failing the sub is wrong — _handle_auth_ok
+                # re-REQs parked subs on this same connection. Park it.
+                if pend is not None and (
+                    getattr(self, "_auth_inflight", False) or (callable(sol) and sol())
+                ):
                     pend[base] = dropped_live
                     parked = True
             if dropped_live is not None and not parked:
@@ -839,17 +870,21 @@ class NostrRelay(GObject.Object):
         return self._answer_challenge(event)
 
     def _maybe_handle_auth_frame(self, raw):
-        """AUTH-frame handler (NIP-42: the relay may send the challenge
-        event in an AUTH message). Anything that is not a valid kind-22242
-        challenge for THIS connection — e.g. aggr.nostr.land's non-standard
-        bare-UUID token — is ignored, never answered (spec §5).
+        """AUTH-frame handler (NIP-42). Two flavors:
+        - a signed kind-22242 challenge event in the AUTH frame (standard
+          relays): verified via auth42 against this relay's URL/NIP-11 key,
+          then answered;
+        - a bare token (buzz's Rust relay sends ["AUTH", <hex>] UP-FRONT at
+          socket open, before any CLOSED/OK). GNOSTR-AUTH42: an AUTH frame
+          on THIS socket IS the demand — answer it the moment it lands;
+          waiting for a CLOSED first just burns buzz's 5 s auth window and
+          produced the auth_timeout flood.
 
-        Exception: a bare-token AUTH frame is answered when this connection
-        has ALREADY been told auth-required (buzz's Rust relay sends
-        ["AUTH", <token>] instead of a signed challenge event). The token
-        is single-use and bound to this socket, and we only ever answer
-        after the relay itself demanded auth, so an unrelated relay cannot
-        make us authenticate unprompted."""
+        The spec §5 unprompted-auth concern is answered by the reply's
+        binding: the signed kind-22242 carries ["relay", this url] +
+        ["challenge", this token], is single-use, and validates only on the
+        socket that issued the token — a token from another relay replays
+        nowhere."""
         if isinstance(raw, str):
             try:
                 raw = json.loads(raw)
@@ -860,15 +895,17 @@ class NostrRelay(GObject.Object):
     def _answer_bare_token(self, token):
         """Answer a non-standard bare-token NIP-42 challenge (buzz): build
         the kind-22242 response directly from the token — same wire shape
-        _answer_challenge produces from a signed challenge event."""
+        _answer_challenge produces from a signed challenge event. The frame
+        itself is the demand (GNOSTR-AUTH42): no prior CLOSED is required,
+        and seeing one marks this relay sticky-upfront so later connections
+        gate their REQs behind the token instead of soliciting with a REQ
+        buzz would bounce."""
         if not isinstance(token, str) or not (8 <= len(token) <= 128):
             return False
         if not all(c.isalnum() or c in "-_" for c in token):
             return False
+        self._auth_upfront_token = True  # sticky relay knowledge
         if self._authenticated or getattr(self, "_auth_inflight", False):
-            return False
-        if not getattr(self, "_auth_required", False):
-            # relay never demanded auth on this connection: ignore.
             return False
         signer = getattr(self, "_sign_auth", None)
         if not callable(signer):
@@ -973,6 +1010,9 @@ class NostrRelay(GObject.Object):
             return
         self._authenticated = True
         self._auth_required = False
+        # GNOSTR-AUTH42: only now may the held REQ queue drain (replays
+        # below ride the same gate-checked queue).
+        self._auth_gate_until = 0.0
         print(f"[relay] {self.url} NIP-42 AUTH accepted")
         while (
             getattr(self, "_auth_pending_events", None)
@@ -995,6 +1035,7 @@ class NostrRelay(GObject.Object):
     def _fail_auth(self, message):
         """AUTH was rejected: parked subs get the honest subscribe-failed
         signal (their filters ride along so the Retry card works)."""
+        self._auth_gate_until = 0.0  # queued REQs flow and fail honestly
         cb = getattr(self, "on_sub_closed", None)
         for sid, filters in list(getattr(self, "_auth_pending_reqs", {}).items()):
             self._auth_pending_reqs.pop(sid, None)
@@ -1012,8 +1053,44 @@ class NostrRelay(GObject.Object):
         self._auth_event_id = None
         self._auth_inflight = False
         self._auth_solicits = 0
+        if getattr(self, "_auth_upfront_token", False):
+            # buzz flavor: the token arrives unasked on this socket. An
+            # empty-filter solicit would just bounce as auth-required and
+            # burn one of AUTH_MAX_SOLICITS; wait for the token instead
+            # (the REQ queue holds until the AUTH settles).
+            if not getattr(self, "_auth_gate_until", 0.0):
+                self._auth_gate_until = time.monotonic() + AUTH_GATE_GRACE_S
+            return
         if getattr(self, "_auth_required", False) or self._nip11_auth_required():
             self._solicit_challenge()
+
+    def _arm_auth_gate(self):
+        """GNOSTR-AUTH42: a relay known to send its AUTH token up-front
+        (buzz) gets a bounded REQ-queue hold on every connect, so the
+        reconnect REQ burst cannot race the AUTH OK into an auth-required
+        CLOSED. on_open calls this before replaying live subs."""
+        if getattr(self, "_auth_upfront_token", False):
+            self._auth_gate_until = time.monotonic() + AUTH_GATE_GRACE_S
+
+    def _auth_gate_wait(self):
+        """Seconds the REQ worker must hold the burst while a known-gated
+        relay's up-front AUTH token is being answered (GNOSTR-AUTH42).
+        0 = send now. Self-clearing: an authenticated connection, a signer-
+        less relay, or an expired AUTH_GATE_GRACE_S window never holds the
+        queue — a relay that turns out to be ungated is delayed at most the
+        grace window on its first post-knowledge connection."""
+        until = getattr(self, "_auth_gate_until", 0.0)
+        if not until:
+            return 0.0
+        if getattr(self, "_authenticated", False) or not callable(
+            getattr(self, "_sign_auth", None)
+        ):
+            self._auth_gate_until = 0.0
+            return 0.0
+        if time.monotonic() >= until:
+            self._auth_gate_until = 0.0
+            return 0.0
+        return AUTH_GATE_WAIT_S
 
     def request_once(self, sub_id, filters):
         # Register the sub_id for EOSE auto-close (spec Phase B2a): the on_msg
@@ -1030,6 +1107,14 @@ class NostrRelay(GObject.Object):
 
         def _worker():
             while self.request_queue and self.is_connected:
+                # GNOSTR-AUTH42: a known-gated relay mid-AUTH holds the
+                # burst until its token settles (getattr guard: ast-
+                # extracted relay fakes predate the gate seam).
+                gw = getattr(self, "_auth_gate_wait", None)
+                hold = gw() if callable(gw) else 0.0
+                if hold > 0:
+                    time.sleep(hold)
+                    continue
                 sub_id, filters = self.request_queue.pop(0)
                 self.queued_sub_ids.discard(sub_id)
                 # Token bucket (issue #26): pace REQs to REQ_RATE_LIMIT/s
@@ -1390,10 +1475,9 @@ class NostrClient(GObject.Object):
         pub = (pub or "").strip().lower()
         legacy = getattr(self, "_legacy_cfg", {}) or {}
         if not pub:
-            self.relay_entries = (
-                list(legacy.get("relay_entries") or [])
-                or gnostr.relay_entries.entries_from_legacy(DEFAULT_RELAYS)
-            )
+            self.relay_entries = list(
+                legacy.get("relay_entries") or []
+            ) or gnostr.relay_entries.entries_from_legacy(DEFAULT_RELAYS)
             self.settings_page = legacy.get("settings_page")
             return
         sec = accounts.get(pub)
@@ -1720,6 +1804,46 @@ class NostrClient(GObject.Object):
     def _can_sign(self):
         return getattr(self, "signer", None) is not None or bool(self.my_privkey)
 
+    def set_relay_auth_key(self, url, privkey_hex):
+        """GNOSTR-AUTH42 scope 2: authenticate <url> with a specific
+        identity instead of the active account key (private relays often
+        gate membership on a dedicated key). None clears the override.
+        Session-scoped by design (config persistence + a UI picker are
+        separate follow-ups); an already-AUTHed socket keeps its
+        established session, the override applies from the next challenge
+        or connection."""
+        if privkey_hex and not gnostr.nostr_utils.is_valid_hex_key(privkey_hex):
+            raise ValueError("relay auth key must be a 64-hex private key")
+        keys = self.__dict__.setdefault("_relay_auth_keys", {})
+        if privkey_hex:
+            keys[url] = privkey_hex
+        else:
+            keys.pop(url, None)
+        r = (
+            self.active_relays.get(url)
+            if isinstance(getattr(self, "active_relays", None), dict)
+            else None
+        )
+        if r is not None:
+            r._sign_auth = self._relay_auth_signer(url)
+
+    def _relay_auth_signer(self, url):
+        """AUTH signer for one relay: the per-relay override key when set,
+        otherwise the client's _sign funnel (active account). Returns None
+        exactly like the legacy getattr path when the client cannot sign."""
+        keys = getattr(self, "_relay_auth_keys", None)
+        key = keys.get(url) if isinstance(keys, dict) else None
+        if not isinstance(key, str) or not key:
+            return getattr(self, "_sign", None)
+
+        def _signer(unsigned):
+            event = dict(unsigned)
+            if not event.get("pubkey"):
+                event["pubkey"] = gnostr.nostr_utils.get_public_key(key)
+            return gnostr.nostr_utils.sign_event(event, key)
+
+        return _signer
+
     def _sign(self, event):
         """Single signing funnel: backend if installed, else legacy local key
         (kept for the mocked-GObject test fakes that set my_privkey directly).
@@ -1825,10 +1949,16 @@ class NostrClient(GObject.Object):
             on_sub_closed=getattr(self, "_handle_sub_closed", None),
             # NIP-42 (nipw2026-1210-nip42-auth-v1): hand the relay the
             # client's signing funnel so it can answer AUTH challenges.
-            # getattr guard (house rule): ast-extracted FakeClients predate
-            # _sign and must keep constructing relays unchanged (None = the
-            # pre-AUTH skip path stands).
-            sign_auth=getattr(self, "_sign", None),
+            # GNOSTR-AUTH42 scope 2: per-relay AUTH identity — default is
+            # the active account key; set_relay_auth_key() overrides it per
+            # relay. getattr guard (house rule): ast-extracted FakeClients
+            # predate both and must keep constructing relays unchanged
+            # (None = the pre-AUTH skip path stands).
+            sign_auth=(
+                self._relay_auth_signer(url)
+                if callable(getattr(self, "_relay_auth_signer", None))
+                else getattr(self, "_sign", None)
+            ),
             on_connect_error=(
                 (lambda err, u=url: self._on_relay_connect_error(u, err))
                 if host_is_onion(url)
@@ -2479,9 +2609,7 @@ class NostrClient(GObject.Object):
             stats = getattr(self, "publish_stats", None)
             if isinstance(stats, dict):
                 stats.pop(event_id, None)
-            GLib.idle_add(
-                self.emit, "device-queue-updated", self.device_queue_count()
-            )
+            GLib.idle_add(self.emit, "device-queue-updated", self.device_queue_count())
         except Exception as e:
             print(f"❌ device outbox delete failed: {e}")
 
@@ -2559,9 +2687,7 @@ class NostrClient(GObject.Object):
             # A capped row is PARKED, never discarded: the signed event must
             # survive until an ack or a manual retry (manual resets attempts
             # and re-opens the round; deleting here would lose the post).
-            self._track_publish(
-                event, row.get("label") or "Post", sent_urls=set(sent)
-            )
+            self._track_publish(event, row.get("label") or "Post", sent_urls=set(sent))
             resent += 1
         if resent:
             GLib.idle_add(self.emit, "device-queue-updated", self.device_queue_count())
@@ -2900,7 +3026,10 @@ class NostrClient(GObject.Object):
         caps = self._list_write_caps()
         ts = self._list_clock_ts()
         plan = planner.build_contact_list_events(
-            self.my_pubkey, following, caps, ts,
+            self.my_pubkey,
+            following,
+            caps,
+            ts,
             prior_d_tags=list(prior_d() or ()),
         )
         d_tags = [
@@ -2935,9 +3064,7 @@ class NostrClient(GObject.Object):
         mutes = self.db.get_mute_state()
         caps = self._list_write_caps()
         ts = self._list_clock_ts()
-        ev, cap, truncated = planner.build_mute_event(
-            self.my_pubkey, mutes, caps, ts
-        )
+        ev, cap, truncated = planner.build_mute_event(self.my_pubkey, mutes, caps, ts)
         # mute-ux-v1 §2.3: surface the list-guard truncation so the manager
         # can show its cap warning (the planner already dropped the
         # least-actionable prefix; the UI just reports it).
@@ -3274,15 +3401,16 @@ class NostrClient(GObject.Object):
         # signal (RelayConnection callbacks arrive on the socket thread).
         if relay_url and groups.is_group_event(ev):
             _gid, _kind = groups.group_of(ev)
-            GLib.idle_add(
-                self.emit, "group-event-received", relay_url, json.dumps(ev)
-            )
+            GLib.idle_add(self.emit, "group-event-received", relay_url, json.dumps(ev))
             # Cache group timeline traffic only. 39000-39005 metadata is NOT
             # persisted here — the page layer persists it only after the
             # NIP-11 self-key signature gate (parse_group_metadata) passes.
             gw = getattr(self, "_groups_gateway", None)
-            if gw is not None and _gid and _kind is not None and not (
-                39000 <= _kind <= 39005
+            if (
+                gw is not None
+                and _gid
+                and _kind is not None
+                and not (39000 <= _kind <= 39005)
             ):
                 try:
                     gw.save_event(relay_url, _gid, ev)
@@ -4009,9 +4137,7 @@ class NostrClient(GObject.Object):
         (_longform_article_relays) ∪ the configured write-role relays —
         the user's own default publish set."""
         known = set(
-            (getattr(self, "_longform_article_relays", None) or {}).get(
-                article_id, ()
-            )
+            (getattr(self, "_longform_article_relays", None) or {}).get(article_id, ())
         )
         wr = getattr(self, "_write_relays", None)
         if wr is not None:
@@ -4031,9 +4157,7 @@ class NostrClient(GObject.Object):
         reaches wherever the wrap actually lives AND the user's default write
         set, without spraying plain read relays that never carried it."""
         known = set(
-            (getattr(self, "_longform_draft_relays", None) or {}).get(
-                wrap_id, ()
-            )
+            (getattr(self, "_longform_draft_relays", None) or {}).get(wrap_id, ())
         )
         wr = getattr(self, "_write_relays", None)
         if wr is not None:
@@ -4069,9 +4193,7 @@ class NostrClient(GObject.Object):
                     return
                 if not signed:
                     return
-                if self._publish_comment_targets(
-                    signed, targets, "Draft article"
-                ):
+                if self._publish_comment_targets(signed, targets, "Draft article"):
                     self._supersede_draft(wrap_id, signed, backend=backend)
 
             threading.Thread(target=_worker, daemon=True).start()
@@ -4131,9 +4253,7 @@ class NostrClient(GObject.Object):
                     print(f"❌ bunker draft-deletion signing failed: {e}")
                     return
                 if signed:
-                    self._publish_comment_targets(
-                        signed, targets, "Draft deletion"
-                    )
+                    self._publish_comment_targets(signed, targets, "Draft deletion")
 
             threading.Thread(target=_worker, daemon=True).start()
             return True
@@ -4182,9 +4302,7 @@ class NostrClient(GObject.Object):
             r = self.active_relays.get(url)
             if r is not None and r.publish(signed):
                 sent.add(url)
-        self._track_publish(
-            signed, label, sent_urls=sent, candidates=set(targets)
-        )
+        self._track_publish(signed, label, sent_urls=sent, candidates=set(targets))
         self._log_relay(
             f"[lf] EVENT {signed['id'][:8]} {label} sent to "
             f"{len(sent)}/{len(targets)} relay(s)"
@@ -4443,9 +4561,11 @@ class NostrClient(GObject.Object):
                     st["events"].append(dict(ev))
                     if relay_url:
                         st.setdefault("seen_relays", set()).add(relay_url)
-            elif kind in (
-                gnostr_longform.KIND_DRAFT_WRAP, gnostr_longform.KIND_DRAFT_LEGACY
-            ) and st["kind"] == "drafts":
+            elif (
+                kind
+                in (gnostr_longform.KIND_DRAFT_WRAP, gnostr_longform.KIND_DRAFT_LEGACY)
+                and st["kind"] == "drafts"
+            ):
                 if ev.get("pubkey") == st["author_pk"]:
                     st["event_ids"].add(ev_id)
                     st["events"].append(dict(ev))
@@ -4481,17 +4601,11 @@ class NostrClient(GObject.Object):
         st = (getattr(self, "_longform_fetches", None) or {}).get(sub_id)
         if st is None or st.get("settled"):
             return
-        if (
-            st["kind"] == "comments"
-            and st["phase"] == "primary"
-            and not st["events"]
-        ):
+        if st["kind"] == "comments" and st["phase"] == "primary" and not st["events"]:
             # Primary tag filters answered empty — spec's fallback: broad
             # authors=[article author] REQ + recent-1111 window, matched
             # client-side (K/tag filtering not trusted on this relay).
-            fb_sub = gnostr_longform.comments_sub_id(
-                st["article_id"], fallback=True
-            )
+            fb_sub = gnostr_longform.comments_sub_id(st["article_id"], fallback=True)
             st["phase"] = "fallback"
             st["active_sub"] = fb_sub
             st["phase_seen"] = set()
@@ -4516,7 +4630,8 @@ class NostrClient(GObject.Object):
             rows = []
             for ev in events:
                 row = gnostr_longform.parse_draft_event(
-                    ev, privkey_hex=priv or None,
+                    ev,
+                    privkey_hex=priv or None,
                     self_pubkey_hex=st["author_pk"],
                 )
                 if row is not None:
@@ -4717,6 +4832,7 @@ class NostrClient(GObject.Object):
         the write relays."""
         backend = getattr(self, "signer", None)
         if backend is not None and not getattr(backend, "is_local", True):
+
             def _worker():
                 signed = backend.sign_event(event)
                 if signed:
@@ -4741,6 +4857,7 @@ class NostrClient(GObject.Object):
         )
         backend = getattr(self, "signer", None)
         if backend is not None and not getattr(backend, "is_local", True):
+
             def _worker():
                 signed = backend.sign_event(ev)
                 if signed:
@@ -5211,9 +5328,7 @@ class NostrClient(GObject.Object):
         # unfollowed reply to a resolvable parent collapses even with no
         # rank. Flag off => zero parent DB lookups, pre-rung ladder.
         bot_guarded = False
-        if event is not None and trust_settings.trust_get(
-            "trust-shield-bot-guard"
-        ):
+        if event is not None and trust_settings.trust_get("trust-shield-bot-guard"):
             bot_guarded = trust_shield.bot_candidate(
                 event,
                 self._trust_parent_created_at(event),
@@ -5430,7 +5545,9 @@ class NostrClient(GObject.Object):
         if not self.my_pubkey:
             GLib.idle_add(on_done, [])
             return
-        subjects = list(dict.fromkeys([self.my_pubkey] + list(self._trust_follows_set())))
+        subjects = list(
+            dict.fromkeys([self.my_pubkey] + list(self._trust_follows_set()))
+        )
         urls = list(self.active_relays.keys())
         if "wss://purplepag.es" not in urls:
             urls.append("wss://purplepag.es")
@@ -5501,7 +5618,11 @@ class NostrClient(GObject.Object):
                 self._open_ephemeral(
                     url,
                     f"tsdisc_{seq}_{i}_{abs(hash(url)) % 10**8}",
-                    {"kinds": [trust_shield.DISCOVERY_KIND], "authors": chunk, "limit": 200},
+                    {
+                        "kinds": [trust_shield.DISCOVERY_KIND],
+                        "authors": chunk,
+                        "limit": 200,
+                    },
                     lambda events, ok, ch=frozenset(chunk): got_chunk(events, ok, ch),
                     timeout=15,
                 )

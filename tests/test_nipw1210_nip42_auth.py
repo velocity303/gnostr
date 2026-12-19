@@ -470,12 +470,19 @@ def test_auth_frame_challenge_answered():
     assert r2.ws.frames_of("AUTH")[0][1]["id"] == EXPECTED_AUTH_ID
 
 
-def test_auth_frame_bare_token_ignored():
-    """aggr.nostr.land (live probe 2026-12-10) sends ["AUTH", <uuid>] — a
-    non-standard bare token, not a kind-22242 challenge. It must be
-    ignored, never answered, UNTIL this very connection has been told
-    auth-required (buzz's Rust relay uses bare tokens; spec §5's
-    unprompted-auth guard is kept by the _auth_required gate)."""
+def test_auth_frame_bare_token_answered_immediately():
+    """GNOSTR-AUTH42 policy change (2026-12-18): an AUTH frame ON THIS
+    SOCKET is itself the relay's demand — a bare token is answered at once,
+    with NO prior auth-required CLOSED. buzz sends ["AUTH", <token>]
+    up-front and closes the socket at 5 s (auth_timeout); gating the answer
+    on a CLOSED first guaranteed that timeout on every connection. The
+    spec §5 phishing guard is NOT relaxed: the reply binds
+    ["relay", this url] + ["challenge", this token], is single-use, and
+    validates only on the socket that issued the token. The UUID flavor
+    (aggr.nostr.land, live probe 2026-12-10) is answered too — answering a
+    demand is NIP-42-conformant; a relay that cannot validate its own
+    token simply ignores it. Malformed frames (None, too-short strings)
+    stay ignored."""
     ns = _relay_ns()
     r = FakeRelay(signer=_fixed_signer)
     _bind(
@@ -487,9 +494,12 @@ def test_auth_frame_bare_token_ignored():
         "_nip11_relay_pk",
         "_nip11_cached_doc",
     )
-    assert r._maybe_handle_auth_frame("acc1642d-b5fd-400b-8078-c62ced1fce40") is False
+    assert r._maybe_handle_auth_frame("acc1642d-b5fd-400b-8078-c62ced1fce40") is True
+    assert r._auth_upfront_token is True  # sticky relay knowledge
+    assert len(r.ws.frames_of("AUTH")) == 1
     assert r._maybe_handle_auth_frame(None) is False
-    assert r.ws.frames_of("AUTH") == []
+    assert r._maybe_handle_auth_frame("short") is False
+    assert len(r.ws.frames_of("AUTH")) == 1  # malformed frames answer zero
 
 
 def test_auth_frame_bare_token_answered_after_auth_required():
