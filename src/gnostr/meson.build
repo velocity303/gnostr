@@ -12,6 +12,7 @@ install_data(
     'dialogs.py',
     'markup.py',
     'uploader.py',
+    'nip96.py',
     'proxy_settings.py',
     'proxy_opener.py',
     'media_resolver.py',

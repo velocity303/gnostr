@@ -49,6 +49,9 @@ class Sidebar(Gtk.Box):
             ("search", "Search User", "system-search"),
             ("followers", "Follows", "network-transmit-receive"),
             ("messages", "Messages", "mail-unread"),
+            # GNOSTR-FILES: file shelf (NIP-96). Always visible — the avatar-URL
+            # friction it removes hits every new account, so it is not opt-in.
+            ("files", "My Files", "folder-symbolic"),
             ("groups", "Communities", "network-workgroup"),
             # NIPW P1 longform: opt-in Articles section (kind 30023).
             # Opening it opens the 30023 live sub; closing detaches it —

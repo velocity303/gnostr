@@ -378,7 +378,27 @@ def _upload_clean(path, sign_fn):
 
     backend = settings_get("upload-backend", DEFAULT_BACKEND)
     try:
-        if backend == "blossom":
+        if backend == "nip96":
+            # GNOSTR-FILES: NIP-96 file server (default nostrcheck.me).
+            # nip96.upload_file returns the final result dict itself
+            # (NIP-94 tags already carry url/m/dim/size), so it short-
+            # circuits the shared _parse_result below.
+            from . import nip96
+
+            if sign_fn is None:
+                raise UploadError("NIP-96 upload needs a signer")
+            server = settings_get("nip96-server-url", nip96.DEFAULT_SERVER)
+            try:
+                return nip96.upload_file(
+                    server,
+                    path,
+                    sign_fn,
+                    mime=mime,
+                    max_bytes=(max_mb * 1024 * 1024) if max_mb else None,
+                )
+            except nip96.Nip96Error as e:
+                raise UploadError(str(e))
+        elif backend == "blossom":
             server = settings_get("upload-server-url", DEFAULT_SERVER_URL)
             if sign_fn is None:
                 raise UploadError("Blossom upload needs a signer")

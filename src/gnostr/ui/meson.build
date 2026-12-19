@@ -20,6 +20,7 @@ install_data(
     'peer_actions.py',
     'dm_thread_view.py',
     'groups_page.py',
+    'my_files_page.py',
     'articles_page.py',
     'goals_page.py',
     'icons.py',

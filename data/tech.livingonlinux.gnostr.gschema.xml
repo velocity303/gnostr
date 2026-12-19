@@ -11,12 +11,20 @@
 		<key name="upload-backend" type="s">
 			<default>'blossom'</default>
 			<summary>Media upload backend</summary>
-			<description>'blossom' uses BUD-02 PUT with BUD-01 nostr-auth against upload-server-url; 'nostr.build' uses the legacy NIP-96-style multipart endpoint (currently returns 405 upstream).</description>
+			<description>'blossom' uses BUD-02 PUT with BUD-01 nostr-auth against upload-server-url; 'nip96' uses NIP-96 multipart upload + NIP-98 auth against nip96-server-url (nostrcheck.me); 'nostr.build' uses the legacy NIP-96-style multipart endpoint (currently returns 405 upstream).</description>
 		</key>
 		<key name="upload-server-url" type="s">
 			<default>'https://blossom.primal.net'</default>
 			<summary>Blossom server base URL</summary>
 			<description>Used when upload-backend is 'blossom' (BUD-02 PUT &lt;server&gt;/upload).</description>
+		</key>
+		<!-- GNOSTR-FILES: NIP-96 file server (My Files page + upload backend).
+		     nostrcheck.me is the first target (operated, free); Blossom-style
+		     servers can become a second backend behind the same UI later. -->
+		<key name="nip96-server-url" type="s">
+			<default>'https://nostrcheck.me'</default>
+			<summary>NIP-96 file server base URL</summary>
+			<description>Used when upload-backend is 'nip96' and by the My Files page. The server's /.well-known/nostr/nip96.json advertises its api_url and size limits.</description>
 		</key>
 		<key name="upload-max-mb" type="i">
 			<default>20</default>
