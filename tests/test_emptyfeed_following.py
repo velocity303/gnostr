@@ -125,6 +125,10 @@ class _FakeFeedView:
         self.discovery_active = _bind(self, "discovery_active")
         self._detach_discovery = _bind(self, "_detach_discovery")
 
+        # GNOSTR-CURATE-P1: pill refresh is out of scope for these tests —
+        # silent no-op (the exact-match call assertions must not see it).
+        self.update_raw_pill = lambda: None
+
     # surface used by MainWindow (the real end_feed needs model/db plumbing;
     # the EMPTYFEED-relevant half — detach + restore — is reproduced exactly)
     def end_feed(self):

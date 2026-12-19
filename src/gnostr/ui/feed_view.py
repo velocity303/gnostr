@@ -83,6 +83,15 @@ class FeedView(Adw.NavigationPage):
         btn_refresh.set_tooltip_text("Refresh Feed")
         btn_refresh.connect("clicked", self.on_refresh_clicked)
         hb.pack_end(btn_refresh)
+        # GNOSTR-CURATE-P1 (spec §5 S2): raw/filtered toggle for the Global
+        # Feed. Client-side only — flips the rank-collapse gate and rebuilds
+        # widgets from the FeedModel window; zero REQs, no resubscribe.
+        # Hidden unless the global feed is up AND rank scoring is active
+        # (nothing to un-filter otherwise). MainWindow owns the flag.
+        self._raw_pill = Gtk.Button(label="Show raw", css_classes=["flat", "pill"])
+        self._raw_pill.set_visible(False)
+        self._raw_pill.connect("clicked", self._on_raw_pill_clicked)
+        hb.pack_start(self._raw_pill)
         self.box.append(hb)
 
         # "N new posts" pill — fixed above the scroll area (not
@@ -475,7 +484,49 @@ class FeedView(Adw.NavigationPage):
         model window and scroll to the top (newest)."""
         self._sync_window(anchor_id=None, scroll_to_top=True)
 
-    def _sync_window(self, anchor_id=None, scroll_to_top=False):
+    # ------------------------------------------------------------------
+    # GNOSTR-CURATE-P1: raw/filtered toggle (Global Feed, spec §5 S2)
+    # ------------------------------------------------------------------
+
+    def _on_raw_pill_clicked(self, _btn):
+        handler = getattr(self.main_window, "on_raw_toggle", None)
+        if callable(handler):
+            handler()
+
+    def set_raw_mode(self, raw):
+        """Pill label mirrors the mode it switches TO."""
+        self._raw_pill.set_label("Show filtered" if raw else "Show raw")
+
+    def update_raw_pill(self):
+        """Show the toggle only on the Global Feed with scoring active —
+        with the shield off nothing is filtered, so a toggle would be a
+        no-op control. Call on feed switch and trust-setting change."""
+        mw = self.main_window
+        try:
+            active = bool(
+                getattr(mw, "active_feed_type", None) == "global"
+                and mw.client.trust_shield_active()
+            )
+        except Exception:
+            active = False
+        self._raw_pill.set_visible(active)
+        self.set_raw_mode(bool(getattr(mw, "_global_raw", False)))
+
+    def refilter(self):
+        """Rebuild the visible widgets from the current model window —
+        zero network. Every widget is dropped and re-hydrated, so
+        make_post_widget re-runs the trust decision per post under the
+        (possibly flipped) MainWindow._global_raw flag: stubs become posts
+        and vice versa. Engagement backfill is skipped: a toggle must not
+        fire a single REQ (P1 acceptance)."""
+        if self.feed_model is None:
+            return
+        mw = self.main_window
+        mw.event_widgets.clear()
+        self.clear_posts()
+        self._sync_window(backfill=False)
+
+    def _sync_window(self, anchor_id=None, scroll_to_top=False, backfill=True):
         """Rebuild posts_box to match feed_model.event_ids (newest-first),
         reusing PostWidgets by event id so content is never re-rendered.
 
@@ -548,7 +599,10 @@ class FeedView(Adw.NavigationPage):
         # is kinds:[1] only, so historical likes/reposts for the visible
         # window exist on relays but were never fetched. One throttled REQ
         # per window; arrivals land via the normal path and tick the cards.
-        self._maybe_engagement_backfill(ids)
+        # GNOSTR-CURATE-P1: refilter() passes backfill=False — the raw/
+        # filtered toggle is client-side, zero new REQs (P1 acceptance).
+        if backfill:
+            self._maybe_engagement_backfill(ids)
 
         # 5. Restore scroll position.
         if scroll_to_top:

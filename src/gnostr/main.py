@@ -116,7 +116,15 @@ class MainWindow(Adw.ApplicationWindow):
         # session state (provider switch purges other providers' ranks).
         from gnostr import trust_settings as _ts
 
-        self._trust_settings = _ts.watch_changes(self.client.on_trust_setting_changed)
+        def _trust_changed(key=None):
+            self.client.on_trust_setting_changed(key)
+            # GNOSTR-CURATE-P1: scoring on/off changes whether the raw/
+            # filtered pill applies at all — keep it honest live.
+            fv = getattr(self, "feed_view", None)
+            if fv is not None:
+                fv.update_raw_pill()
+
+        self._trust_settings = _ts.watch_changes(_trust_changed)
         # Community Shield (proposal P1): community-shield GSettings change
         # re-runs the flag-gated client pull; feed rebind happens here when the
         # ACTIVE set membership actually changes (flag-off stays inert).
@@ -145,6 +153,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.priv_key = None
         self.pub_key = None
         self.active_feed_type = "following"
+        # GNOSTR-CURATE-P1 (spec §5 S2): Global Feed raw/filtered toggle —
+        # session state, client-side only (no REQ when flipped).
+        self._global_raw = False
         self.event_widgets = {}
         # GNOSTR-CWFILTER: session-persistent revealed ids for collapsed
         # content-warning cards (rebuilt widgets stay expanded until relaunch).
@@ -1135,7 +1146,8 @@ class MainWindow(Adw.ApplicationWindow):
             # client persisted it before emitting) so both the reply-timing
             # and duplicate rungs see its content.
             if (
-                self.client.trust_shield_decide(
+                not (self.active_feed_type == "global" and self._global_raw)
+                and self.client.trust_shield_decide(
                     pubkey, event=self.db.get_event_by_id(eid)
                 )
                 == "collapse"
@@ -1722,8 +1734,20 @@ class MainWindow(Adw.ApplicationWindow):
             except Exception:
                 pass
 
+    def on_raw_toggle(self, _btn=None):
+        """GNOSTR-CURATE-P1 (spec §5 S2): raw/filtered toggle for the Global
+        Feed. Client-side only — flips the collapse gate and rebuilds the
+        visible widgets from the FeedModel window (FeedView.refilter); no
+        REQ, no resubscribe, no relay traffic."""
+        self._global_raw = not self._global_raw
+        self.feed_view.set_raw_mode(self._global_raw)
+        self.feed_view.refilter()
+
     def switch_feed(self, feed_type):
         self.active_feed_type = feed_type
+        # GNOSTR-CURATE-P1: the raw/filtered pill only applies to the Global
+        # Feed with scoring active (label mirrors the session flag).
+        self.feed_view.update_raw_pill()
         # Every feed is model-driven (infinite-scroll phase 1): FeedModel
         # owns the window, keyset cursors, and live buffer for following,
         # global and me alike — the FeedSource picks the DB query per kind.
@@ -2005,7 +2029,12 @@ class MainWindow(Adw.ApplicationWindow):
         # trust-shield-v1 §3.1: low-rank authors render as a collapsed stub.
         # Flag off (default) => decide() is always 'normal' => untouched path.
         # nipw-bot-guard-v1: the event rides along for the reply-timing rung.
-        if self.client.trust_shield_decide(ev["pubkey"], event=ev) == "collapse":
+        # GNOSTR-CURATE-P1: the Global Feed raw toggle skips the decision
+        # entirely (raw = unfiltered: no collapse, no fetch trigger).
+        if (
+            not (self.active_feed_type == "global" and self._global_raw)
+            and self.client.trust_shield_decide(ev["pubkey"], event=ev) == "collapse"
+        ):
             TrustStubWidget(
                 self,
                 ev["pubkey"],

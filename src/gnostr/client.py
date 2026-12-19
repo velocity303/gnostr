@@ -1481,7 +1481,12 @@ class NostrClient(GObject.Object):
         # pre-feature behavior). In-memory by design: pending/revealed
         # describe this session; durable ranks live in the trust_ranks table.
         self._trust_pending = set()  # rendered authors awaiting a rank REQ
-        self._trust_no_rank = set()  # answered 'no rank' this session: no refetch
+        # curation-packs P1 §8.4: TTL cache replaces the session-only
+        # 'no rank' set — positives AND negatives ('provider answered: no
+        # rank for X') cached 1 h. Negatives are load-bearing: the fetch
+        # trigger is 'no fresh cache entry', so without them every render
+        # of an unrated author re-fires a batch REQ.
+        self._rank_ttl = trust_shield.RankTTLCache()
         self._trust_revealed = set()  # 'Show post' session reveals
         self._trust_batch = None  # in-flight {subjects, fallback} (single flight)
         self._trust_flush_source = None  # 30 s coalescing timer
@@ -6074,7 +6079,7 @@ class NostrClient(GObject.Object):
             self._trust_dead = False
             self._trust_zero_rounds = 0
             self._trust_fallback_used = False
-            self._trust_no_rank.clear()
+            self._rank_ttl.clear()
             self._trust_pending.clear()
             provider = trust_settings.trust_get("trust-shield-provider")
             if provider:
@@ -6134,18 +6139,30 @@ class NostrClient(GObject.Object):
                 author_pk in follows,
             )
         provider = trust_settings.trust_get("trust-shield-provider")
-        rank = None
-        row = self.db.get_trust_rank(provider, author_pk)
-        if row is not None:
-            rank = row["rank"]  # stale rank keeps deciding (no flicker)
-            if trust_shield.is_stale(
-                row["rank_updated"],
-                trust_settings.trust_get("trust-shield-max-age-days"),
-                time.time(),
-            ):
-                self._trust_note_pending(author_pk)
+        now = time.time()
+        hit, cached = self._rank_ttl.get(provider, author_pk, now)
+        if hit:
+            # §8.4 (curation-packs): a fresh in-memory entry — positive OR
+            # negative — short-circuits the DB read and the fetch trigger
+            # ('no fresh cache entry' IS the trigger; this is one).
+            rank = cached
         else:
-            self._trust_note_pending(author_pk)  # E3: absent != 0
+            rank = None
+            row = self.db.get_trust_rank(provider, author_pk)
+            if row is not None:
+                rank = row["rank"]  # stale rank keeps deciding (no flicker)
+                if trust_shield.is_stale(
+                    row["rank_updated"],
+                    trust_settings.trust_get("trust-shield-max-age-days"),
+                    now,
+                ):
+                    self._trust_note_pending(author_pk)
+                else:
+                    # Fresh DB row mirrors into the TTL cache so repeated
+                    # renders skip the read (§8.4 trigger contract).
+                    self._rank_ttl.put(provider, author_pk, rank, now)
+            else:
+                self._trust_note_pending(author_pk)  # E3: absent != 0
         return trust_shield.TrustShieldPolicy(
             trust_settings.trust_get("trust-shield-threshold"),
             follows,
@@ -6180,6 +6197,48 @@ class NostrClient(GObject.Object):
         a fresh launch re-collapses, spec §3.1)."""
         self._trust_revealed.add(author_pk)
 
+    def trust_shield_active(self):
+        """Public read of the scoring gate (flag AND provider AND relay) —
+        the Global Feed raw/filtered pill shows only while scoring is on."""
+        return self._trust_active()
+
+    def rank_display(self, author_pk):
+        """§8.5 (curation-packs P1): why-chip data for an author, or None
+        when there is nothing honest to show (scoring inactive, provider
+        dead this session, or no rank known). Returns
+        {rank, provider, name, npub, relay}: the chip renders
+        '⚖︎ <rank> · <name>', the tooltip attributes the score to the
+        provider npub + relay (S1: name = provider kind-0 name, fallback
+        npub…last6). Reads TTL first, DB second — never fires a fetch
+        (rendering must not have network side effects beyond the §8
+        trigger already run by trust_shield_decide)."""
+        if self._trust_dead or not self._trust_active():
+            return None
+        provider = trust_settings.trust_get("trust-shield-provider")
+        hit, rank = self._rank_ttl.get(provider, author_pk, time.time())
+        if not hit:
+            row = self.db.get_trust_rank(provider, author_pk)
+            rank = row["rank"] if row is not None else None
+        if rank is None:
+            return None
+        name = None
+        try:
+            prof = self.db.get_profile(provider)
+        except Exception:
+            prof = None
+        if prof:
+            name = prof.get("display_name") or prof.get("name")
+        npub = gnostr.nostr_utils.hex_to_npub(provider) or (provider[:8] + "...")
+        if not name:
+            name = "npub…" + npub[-6:]
+        return {
+            "rank": rank,
+            "provider": provider,
+            "name": name,
+            "npub": npub,
+            "relay": trust_settings.trust_get("trust-shield-relay"),
+        }
+
     def _trust_active(self):
         return bool(
             trust_settings.trust_get("trust-shield")
@@ -6193,8 +6252,13 @@ class NostrClient(GObject.Object):
         return self._trust_follows or set()
 
     def _trust_note_pending(self, author_pk):
-        if author_pk in self._trust_no_rank:
-            return  # provider already answered 'no rank' this session
+        hit, _ = self._rank_ttl.get(
+            trust_settings.trust_get("trust-shield-provider"),
+            author_pk,
+            time.time(),
+        )
+        if hit:
+            return  # fresh cache entry (positive or negative): no refetch
         self._trust_pending.add(author_pk)
         if len(self._trust_pending) >= 25:
             self._trust_flush()  # §4: batch size 25
@@ -6275,10 +6339,17 @@ class NostrClient(GObject.Object):
                     self._trust_batch_done,
                 )
                 return
+        now = time.time()
         for s in subjects:
             self._trust_pending.discard(s)
-            if self.db.get_trust_rank(provider, s) is None:
-                self._trust_no_rank.add(s)  # answered 'no rank': no refetch
+            row = self.db.get_trust_rank(provider, s)
+            if row is None:
+                # Answered 'no rank': negative TTL entry (§8.4 — negatives
+                # are load-bearing; without this the author re-triggers a
+                # batch REQ on every render).
+                self._rank_ttl.put(provider, s, None, now)
+            else:
+                self._rank_ttl.put(provider, s, row["rank"], now)
         if saved:
             self.emit("trust-ranks-updated", provider)
         if self._trust_pending:
