@@ -47,6 +47,7 @@ DM_FILES = [
     "dm_inbox_view.py",
     "dm_thread_view.py",
     "dm_recipient_view.py",
+    "peer_actions.py",
     "followers_list_view.py",
     "icons.py",
     "compose_box.py",

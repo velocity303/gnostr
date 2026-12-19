@@ -31,6 +31,8 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
+from gnostr.ui.peer_actions import PeerActions, make_identity_button
+
 _UI_DIR = os.path.normpath(
     os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "..", "src", "gnostr", "ui"
@@ -166,6 +168,10 @@ class FakeInbox:
                 "hex_to_npub": lambda h: "npub1" + h[:8],
                 "AVATAR_SIZE": 40,
                 "ROW_MIN_HEIGHT": 64,
+                # GNOSTR-DMNAV: _make_row builds a real PeerActions +
+                # identity button (plain classes — real under mock gi).
+                "PeerActions": PeerActions,
+                "make_identity_button": make_identity_button,
                 **_FMT_NS,
             },
         )
@@ -221,6 +227,11 @@ def test_inbox_row_activation_opens_thread():
     view = FakeInbox()
     row = Mock()
     row.pubkey = "b" * 64
+    # GNOSTR-DMNAV: a bare Mock auto-creates _peer_actions (truthy long-press
+    # flag); a real row always carries a real PeerActions — pin None here to
+    # model "no menu attached" (suppression itself is tested in
+    # tests/test_dmnav_peer_actions.py).
+    row._peer_actions = None
     view._on_row_activated(None, row)
     view.main_window.show_dm_thread.assert_called_once_with("b" * 64)
 

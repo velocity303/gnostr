@@ -128,6 +128,27 @@ class StubMainWindow:
         pass
 
 
+def _peer_name(row):
+    """GNOSTR-DMNAV: follow rows render the name inside the clickable
+    identity button (Gtk.Label.css class 'peer-name'); plain rows (No
+    matches) keep the ActionRow title. Read whichever carries the text."""
+    if row.get_title():
+        return row.get_title()
+
+    def walk(widget):
+        child = widget.get_first_child()
+        while child is not None:
+            if isinstance(child, Gtk.Label) and "peer-name" in child.get_css_classes():
+                return child.get_text()
+            found = walk(child)
+            if found:
+                return found
+            child = child.get_next_sibling()
+        return None
+
+    return walk(row) or ""
+
+
 def _row_titles(view):
     out = []
     row = view.list_box.get_first_child()
@@ -135,7 +156,7 @@ def _row_titles(view):
         # Adw.ActionRow IS a Gtk.ListBoxRow subclass — the title lives on
         # the row itself, not on a wrapped child.
         if isinstance(row, Adw.ActionRow):
-            out.append(row.get_title())
+            out.append(_peer_name(row))
         row = row.get_next_sibling()
     return out
 
