@@ -134,6 +134,10 @@ def make_client(db=None, relays=None):
     c.relay_status = {}
     c.relay_last_error = {}
     c.emitted_status = []
+    # GNOSTR-OUTBOX landed after this fake was written: the real
+    # fetch_profile / _handle_status now call these. Outbox stays off here.
+    c.outbox_enabled = lambda: False
+    c._flush_publish_queue = lambda: None
     c.fetch_profile = lambda pk, ttl=600: CLIENT["fetch_profile"](c, pk, ttl)
     c.fetch_profile_now = lambda pk, timeout=5.0: CLIENT["fetch_profile_now"](
         c, pk, timeout
