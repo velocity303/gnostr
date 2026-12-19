@@ -481,7 +481,9 @@ class _FakeExpander(_FakeRow):
         if cb:
             cb(self, None)
 
-    def add(self, row):
+    def add_row(self, row):
+        # real Adw.ExpanderRow API is add_row(), not add() — FLX1 crash
+        # (dialogs.py:1538 AttributeError) slipped because the fake had .add
         self.rows.append(row)
 
     def remove(self, row):
