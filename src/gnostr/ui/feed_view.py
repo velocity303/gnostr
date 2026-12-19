@@ -55,6 +55,11 @@ class FeedView(Adw.NavigationPage):
         # VID-FLX1-FREEZE: generation counter for chunked hydration — a
         # newer _sync_window invalidates any pending _hydrate_chunk tick.
         self._hydrate_gen = 0
+        # GNOSTR-FLX2 C: adaptive per-tick widget budget — starts at
+        # HYDRATE_BATCH and shrinks when a build tick overruns the budget
+        # (phone), grows back when ticks are cheap (laptop). See
+        # _hydrate_chunk/flush_new.
+        self._hydrate_batch = self.HYDRATE_BATCH
         # sub_id of the in-flight relay backfill REQ (phase 2), else None.
         self._backfill_inflight = None
         # DB-SEEDED-METRICS: monotonic timestamp of the last engagement
@@ -550,14 +555,26 @@ class FeedView(Adw.NavigationPage):
         missing = [eid for eid in ids if eid not in mw.event_widgets]
         # One batch query instead of one per widget (VID-FLX1-FREEZE).
         prefetched = mw.db.get_events_by_ids(missing)
-        for eid in missing[: self.HYDRATE_BATCH]:
-            mw.make_post_widget(eid, event=prefetched.get(eid))
+        # GNOSTR-FLX2 B: one chunked IN query for the batch's author
+        # profiles (same pattern as the event prefetch above). A db without
+        # the method (old fakes) just means no prefetch — the widget falls
+        # back to the now-cached get_profile.
+        try:
+            profiles = mw.db.get_profiles_bulk(
+                [ev["pubkey"] for ev in prefetched.values() if ev]
+            )
+        except Exception:
+            profiles = {}
+        # GNOSTR-FLX2 C: adaptive budget (see TICK_BUDGET_S).
+        batch = getattr(self, "_hydrate_batch", self.HYDRATE_BATCH)
+        for eid in missing[:batch]:
+            mw.make_post_widget(eid, event=prefetched.get(eid), profiles=profiles)
         self._hydrate_gen += 1
-        if len(missing) > self.HYDRATE_BATCH:
+        if len(missing) > batch:
             GLib.idle_add(
                 self._hydrate_chunk,
                 self._hydrate_gen,
-                missing[self.HYDRATE_BATCH :],
+                missing[batch:],
             )
 
         # 2. Drop widgets evicted out of the window (either end).
@@ -611,6 +628,11 @@ class FeedView(Adw.NavigationPage):
             self._restore_anchor(anchor_id)
 
     HYDRATE_BATCH = 6
+    # GNOSTR-FLX2 C: per-tick widget-build budget. A tick that overruns it
+    # halves the batch (floor 1); a tick under a fifth of it grows the batch
+    # back toward HYDRATE_BATCH. Read via getattr in the batch paths so
+    # duck-typed test fakes keep working.
+    TICK_BUDGET_S = 0.050
 
     def _hydrate_chunk(self, gen, remaining):
         """VID-FLX1-FREEZE: build one hydration batch on an idle tick and
@@ -627,11 +649,20 @@ class FeedView(Adw.NavigationPage):
         ]
         if not remaining:
             return False
-        batch = remaining[: self.HYDRATE_BATCH]
-        rest = remaining[self.HYDRATE_BATCH :]
+        batch = remaining[: getattr(self, "_hydrate_batch", self.HYDRATE_BATCH)]
+        rest = remaining[len(batch) :]
         prefetched = mw.db.get_events_by_ids(batch)
+        # GNOSTR-FLX2 B: one profile IN query per batch (see _sync_window).
+        try:
+            profiles = mw.db.get_profiles_bulk(
+                [ev["pubkey"] for ev in prefetched.values() if ev]
+            )
+        except Exception:
+            profiles = {}
+        # GNOSTR-FLX2 C: measure the build tick, adapt the budget after it.
+        _t0 = time.monotonic()
         for eid in batch:
-            mw.make_post_widget(eid, event=prefetched.get(eid))
+            mw.make_post_widget(eid, event=prefetched.get(eid), profiles=profiles)
         for eid in batch:
             w = mw.event_widgets.get(eid)
             if w is None or w.get_parent() is not None:
@@ -644,6 +675,13 @@ class FeedView(Adw.NavigationPage):
                 if pw is not None and pw.get_parent() is self.posts_box:
                     prev = pw
             self.posts_box.insert_child_after(w, prev)
+        _elapsed = time.monotonic() - _t0
+        _budget = getattr(self, "TICK_BUDGET_S", 0.050)
+        _b = getattr(self, "_hydrate_batch", self.HYDRATE_BATCH)
+        if _elapsed > _budget:
+            self._hydrate_batch = max(1, _b // 2)
+        elif _elapsed < _budget / 5 and _b < self.HYDRATE_BATCH:
+            self._hydrate_batch = _b + 1
         return bool(rest)
 
     # ------------------------------------------------------------------
@@ -766,18 +804,34 @@ class FeedView(Adw.NavigationPage):
         # oldest-first and insert each at the head. Chunk like _sync_window
         # so a huge pill-tap flush can't block the loop either.
         fresh = [eid for eid in reversed(top) if eid not in mw.event_widgets]
-        prefetched = mw.db.get_events_by_ids(fresh[: self.HYDRATE_BATCH])
-        for eid in fresh[: self.HYDRATE_BATCH]:
-            mw.make_post_widget(eid, event=prefetched.get(eid))
+        # GNOSTR-FLX2 B+C: one profile IN query per batch; adaptive sync
+        # budget (this path held the worst 8.8 s STALL dump).
+        batch = getattr(self, "_hydrate_batch", self.HYDRATE_BATCH)
+        prefetched = mw.db.get_events_by_ids(fresh[:batch])
+        try:
+            profiles = mw.db.get_profiles_bulk(
+                [ev["pubkey"] for ev in prefetched.values() if ev]
+            )
+        except Exception:
+            profiles = {}
+        _t0 = time.monotonic()
+        for eid in fresh[:batch]:
+            mw.make_post_widget(eid, event=prefetched.get(eid), profiles=profiles)
             w = mw.event_widgets.get(eid)
             if w is not None and w.get_parent() is None:
                 self.posts_box.insert_child_after(w, None)
+        _elapsed = time.monotonic() - _t0
+        _budget = getattr(self, "TICK_BUDGET_S", 0.050)
+        if _elapsed > _budget:
+            self._hydrate_batch = max(1, batch // 2)
+        elif _elapsed < _budget / 5 and batch < self.HYDRATE_BATCH:
+            self._hydrate_batch = batch + 1
         self._hydrate_gen += 1
-        if len(fresh) > self.HYDRATE_BATCH:
+        if len(fresh) > batch:
             GLib.idle_add(
                 self._hydrate_chunk,
                 self._hydrate_gen,
-                fresh[self.HYDRATE_BATCH :],
+                fresh[batch:],
             )
         self._pill.set_visible(False)
 

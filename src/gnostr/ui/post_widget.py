@@ -25,6 +25,7 @@ class PostWidget(Adw.Bin):
         root_pk=None,
         collapse_cap=0,
         full_content=None,
+        profile=None,
     ):
         super().__init__(css_classes=["card"])
         self.main_window = main_window
@@ -74,7 +75,12 @@ class PostWidget(Adw.Bin):
         # Header: Avatar + Name
         hb = Gtk.Box(spacing=12)
 
-        prof = self.main_window.db.get_profile(pubkey)
+        # GNOSTR-FLX2: `profile` lets a batch caller hand in the author's
+        # profile prefetched in one IN query (see Database.get_profiles_bulk);
+        # without it this falls back to the (now LRU-cached) get_profile.
+        prof = profile if profile is not None else self.main_window.db.get_profile(
+            pubkey
+        )
         name = pubkey[:8]
         if not prof:
             # Unknown author — fetch their metadata so the name/avatar resolves once
@@ -209,7 +215,10 @@ class PostWidget(Adw.Bin):
         try:
             from ..zaps.lnurl import zapable_profile
 
-            author = self.main_window.db.get_profile(pubkey)
+            # GNOSTR-FLX2: reuse the header's resolved profile — same pubkey,
+            # and nothing between the two sites can change it (fetch_profile
+            # is async). Saves a second lookup per widget.
+            author = prof
             # is_hero is NOT excluded: the thread view renders the root post
             # as a hero, and the root note is the PRIMARY zap target on Nostr.
             # Excluding it made the zap icon vanish when opening a thread
@@ -866,7 +875,9 @@ class TrustStubWidget(Adw.Bin):
     treats both uniformly; the metrics/zap handlers skip it via hasattr.
     """
 
-    def __init__(self, main_window, pubkey, content, event_id, created_at=None):
+    def __init__(
+        self, main_window, pubkey, content, event_id, created_at=None, profile=None
+    ):
         super().__init__(css_classes=["card"])
         self.main_window = main_window
         self.pubkey = pubkey
@@ -890,7 +901,11 @@ class TrustStubWidget(Adw.Bin):
 
         # Identity row: avatar + name + Low-rank pill
         hb = Gtk.Box(spacing=12)
-        prof = main_window.db.get_profile(pubkey)
+        prof = (
+            profile
+            if profile is not None
+            else main_window.db.get_profile(pubkey)
+        )
         if not prof:
             main_window.client.fetch_profile(pubkey)
         name = (prof or {}).get("display_name") or (prof or {}).get("name") or pubkey[:8]
@@ -943,7 +958,14 @@ class CWStubWidget(Adw.Bin):
     """
 
     def __init__(
-        self, main_window, pubkey, content, event_id, tags=None, created_at=None
+        self,
+        main_window,
+        pubkey,
+        content,
+        event_id,
+        tags=None,
+        created_at=None,
+        profile=None,
     ):
         super().__init__(css_classes=["card"])
         self.main_window = main_window
@@ -970,7 +992,11 @@ class CWStubWidget(Adw.Bin):
 
         # Identity row: avatar + name + Content-warning pill
         hb = Gtk.Box(spacing=12)
-        prof = main_window.db.get_profile(pubkey)
+        prof = (
+            profile
+            if profile is not None
+            else main_window.db.get_profile(pubkey)
+        )
         if not prof:
             main_window.client.fetch_profile(pubkey)
         name = (

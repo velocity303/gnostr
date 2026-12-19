@@ -4,7 +4,37 @@ import json
 import time
 import threading
 import traceback
+from collections import OrderedDict
 from gi.repository import GLib
+
+# GNOSTR-FLX2: get_profile LRU bound. A feed window is ~100 widgets with
+# far fewer distinct authors, so 512 covers a full scroll session while
+# keeping eviction off any hot path.
+_PROFILE_CACHE_MAX = 512
+
+# get_profile's column order; get_profiles_bulk prepends pubkey.
+_PROFILE_COLUMNS = (
+    "name, display_name, about, picture, website, banner, nip05, lud16, "
+    "bot, birthday, raw_json"
+)
+
+
+def _profile_dict(row):
+    """Build the profile dict from a _PROFILE_COLUMNS row (shared by
+    get_profile and get_profiles_bulk so the two can never drift)."""
+    return {
+        "name": row[0],
+        "display_name": row[1],
+        "about": row[2],
+        "picture": row[3],
+        "website": row[4],
+        "banner": row[5],
+        "nip05": row[6],
+        "lud16": row[7],
+        "bot": row[8],
+        "birthday": row[9],
+        "raw_json": row[10],
+    }
 
 
 class Database:
@@ -13,6 +43,10 @@ class Database:
         self.db_path = os.path.join(self.data_dir, "gnostr.db")
         self.conn = None
         self.lock = threading.Lock()
+        # GNOSTR-FLX2: in-process profile LRU (see get_profile). Separate
+        # lock from self.lock: cache hits must never touch the db lock.
+        self._profile_cache = OrderedDict()
+        self._profile_cache_lock = threading.Lock()
         # Account scoping (spec nipw-accounts-v1 §2): the pubkey of the
         # signed-in account. "" = unbound (legacy/device bucket).
         self._acct = ""
@@ -739,33 +773,103 @@ class Database:
                 self.conn.commit()
         except Exception as e:
             print(f"⚠️ DB Save Profile Error: {e}")
+        # GNOSTR-FLX2: this is the only writer of the profiles table, so
+        # dropping the cache entry here keeps every get_profile reader
+        # fresh without waiting for the profile-updated signal hop.
+        self.invalidate_profile_cache(pubkey)
 
     def get_profile(self, pubkey):
         if not self.conn:
             return None
+        # GNOSTR-FLX2: profiles change only via kind-0, but every PostWidget
+        # build read one from SQLite — on the FLX1 a relay write burst made
+        # those reads queue behind the db lock and froze the main loop for
+        # seconds (STALL dumps 1+3). Serve from an LRU; save_profile drops
+        # the entry on every write and MainWindow.on_profile_updated drops
+        # it on the client signal. Misses (None) are cached too so a cold
+        # author costs one query per batch, not one per widget. Returned
+        # dicts are copies: callers must not be able to poison the cache.
+        with self._profile_cache_lock:
+            if pubkey in self._profile_cache:
+                self._profile_cache.move_to_end(pubkey)
+                cached = self._profile_cache[pubkey]
+                return dict(cached) if cached is not None else None
         with self.lock:
             cursor = self.conn.cursor()
             cursor.execute(
-                "SELECT name, display_name, about, picture, website, banner, "
-                "nip05, lud16, bot, birthday, raw_json FROM profiles WHERE pubkey = ?",
+                f"SELECT {_PROFILE_COLUMNS} FROM profiles WHERE pubkey = ?",
                 (pubkey,),
             )
             row = cursor.fetchone()
-            if row:
-                return {
-                    "name": row[0],
-                    "display_name": row[1],
-                    "about": row[2],
-                    "picture": row[3],
-                    "website": row[4],
-                    "banner": row[5],
-                    "nip05": row[6],
-                    "lud16": row[7],
-                    "bot": row[8],
-                    "birthday": row[9],
-                    "raw_json": row[10],
-                }
-            return None
+            result = _profile_dict(row) if row else None
+            self._profile_cache_put(pubkey, result)
+            return dict(result) if result is not None else None
+
+    def _profile_cache_put(self, pubkey, value):
+        with self._profile_cache_lock:
+            self._profile_cache[pubkey] = value
+            self._profile_cache.move_to_end(pubkey)
+            while len(self._profile_cache) > _PROFILE_CACHE_MAX:
+                self._profile_cache.popitem(last=False)
+
+    def invalidate_profile_cache(self, pubkey=None):
+        """GNOSTR-FLX2: drop profile cache entries (one pubkey, or all when
+        None). save_profile calls it on every write; MainWindow.
+        on_profile_updated calls it on the client signal."""
+        with self._profile_cache_lock:
+            if pubkey is None:
+                self._profile_cache.clear()
+            else:
+                self._profile_cache.pop(pubkey, None)
+
+    def get_profiles_bulk(self, pubkeys):
+        """GNOSTR-FLX2: batch profile fetch for widget batches — one chunked
+        IN query per batch (same pattern as has_events). Warm entries come
+        from the get_profile LRU; every miss is cached (found rows and None
+        alike) so the per-widget get_profile fallback adds no further query.
+        Returns only the found {pubkey: profile} entries."""
+        out = {}
+        ordered = []
+        seen = set()
+        for p in pubkeys or []:
+            if p and p not in seen:
+                seen.add(p)
+                ordered.append(p)
+        if not ordered:
+            return out
+        misses = []
+        with self._profile_cache_lock:
+            for p in ordered:
+                if p in self._profile_cache:
+                    self._profile_cache.move_to_end(p)
+                    if self._profile_cache[p] is not None:
+                        out[p] = dict(self._profile_cache[p])
+                else:
+                    misses.append(p)
+        if not misses or not self.conn:
+            return out
+        found = {}
+        try:
+            with self.lock:
+                cursor = self.conn.cursor()
+                for i in range(0, len(misses), 500):
+                    chunk = misses[i : i + 500]
+                    marks = ",".join("?" * len(chunk))
+                    rows = cursor.execute(
+                        f"SELECT pubkey, {_PROFILE_COLUMNS} FROM profiles "
+                        f"WHERE pubkey IN ({marks})",
+                        chunk,
+                    ).fetchall()
+                    for row in rows:
+                        found[row[0]] = _profile_dict(row[1:])
+                for p in misses:
+                    self._profile_cache_put(p, found.get(p))
+        except Exception as e:
+            print(f"⚠️ DB get_profiles_bulk Error: {e}")
+            return out
+        for p, prof in found.items():
+            out[p] = dict(prof)
+        return out
 
     def save_external_identities(self, pubkey, identities):
         """Store NIP-39 external identities (list of dicts) as JSON in the

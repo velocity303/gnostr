@@ -1472,16 +1472,34 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         )
         g.add(self.friend_bridge_enabled_row)
 
-        self._rebuild_friend_bridge_rows()
+        # GNOSTR-FLX2 D: building the per-list rows here froze the settings
+        # open for seconds on the FLX1 (STALL dump 4: each row resolved its
+        # author profile and built widgets inside dialogs.__init__). The
+        # rows now live inside a collapsed expander and are built on first
+        # expansion; the expander title carries the applied-count status.
+        self._friend_bridge_built = False
+        self.friend_bridge_expander = Adw.ExpanderRow(title="Friend lists")
+        self.friend_bridge_expander.connect(
+            "notify::expanded", self._on_friend_bridge_expanded
+        )
+        g.add(self.friend_bridge_expander)
+
+    def _on_friend_bridge_expanded(self, row, _ps):
+        """Build the friend-list provenance rows on first expand only."""
+        if row.get_expanded() and not getattr(self, "_friend_bridge_built", False):
+            self._friend_bridge_built = True
+            self._rebuild_friend_bridge_rows()
 
     def _rebuild_friend_bridge_rows(self):
         """One provenance row per resolved friend list (petname + rule
-        count) plus the 'N of M applied' status line the cap report depends
-        on. No per-list toggle: the bridge has exactly one switch."""
+        count) inside the expander; the expander title carries the
+        'N of M applied' status line the cap report depends on. No
+        per-list toggle: the bridge has exactly one switch. Called from
+        _on_friend_bridge_expanded (GNOSTR-FLX2 D), not at dialog init."""
         from gnostr import nip51
         from gnostr.nostr_utils import hex_to_npub
 
-        g = self.friend_bridge_group
+        g = self.friend_bridge_expander
         for row in getattr(self, "_friend_bridge_rows", []):
             try:
                 g.remove(row)
@@ -1494,18 +1512,15 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         active, dropped, _total = nip51.overlay_sets(ordered)
         applied = {r.get("list_id") for r in active}
 
-        status = Adw.ActionRow()
-        status.set_title(
+        g.set_title(
             f"{len(applied)} of {len(lists)} friend lists applied"
             if lists
             else "No friend lists yet"
         )
         if dropped:
-            status.set_subtitle(
+            g.set_subtitle(
                 f"{dropped} friend list(s) not applied: overlay tag limit reached"
             )
-        g.add(status)
-        self._friend_bridge_rows.append(status)
 
         for lid in sorted(lists):
             rec = lists[lid]
