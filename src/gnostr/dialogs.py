@@ -1535,7 +1535,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             if lid not in applied:
                 sub += " · not applied (limit reached)"
             row = Adw.ActionRow(title=title, subtitle=GLib.markup_escape_text(sub))
-            g.add(row)
+            g.add_row(row)
             self._friend_bridge_rows.append(row)
 
     def on_save_proxy_settings(self, _btn):
