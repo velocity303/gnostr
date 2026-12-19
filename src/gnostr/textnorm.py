@@ -1,7 +1,8 @@
 # src/gnostr/textnorm.py
 """textnorm — shield text normalization (spec nipw2026-1210-spam-rungs-v1).
 
-Pure stdlib (unicodedata + hashlib only), NO GTK, no package imports —
+Pure stdlib (functools + unicodedata + hashlib only), NO GTK, no package
+imports —
 safe to import from anywhere in the package (listed early in
 gnostr/__init__.py). Two consumers:
 
@@ -22,6 +23,7 @@ idempotent: normalize(normalize(x)) == normalize(x) for every pipeline
 input (each stage is stable under the later stages; pinned by test).
 """
 
+import functools
 import hashlib
 import unicodedata
 
@@ -55,9 +57,20 @@ _CONFUSABLES = {
 def normalize_text(text):
     """Return the shield-normalized form of `text` (see module docstring).
     Non-str input normalizes to "" — the shield loops must never raise on a
-    malformed event shape."""
+    malformed event shape.
+
+    GNOSTR-FLX3 B: results are LRU-cached (defense-in-depth for the
+    remaining main-thread call sites: search match, settings preview —
+    the feed path no longer normalizes at all, it reads the precomputed
+    verdict). Bounded for the FLX1 low-RAM target; the cache holds
+    references to strings that are already resident anyway."""
     if not isinstance(text, str):
         return ""
+    return _normalize_cached(text)
+
+
+@functools.lru_cache(maxsize=1024)
+def _normalize_cached(text):
     s = unicodedata.normalize("NFKC", text)
     s = unicodedata.normalize("NFD", s)
     s = "".join(ch for ch in s if not unicodedata.combining(ch))

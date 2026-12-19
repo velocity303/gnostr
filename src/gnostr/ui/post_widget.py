@@ -26,6 +26,8 @@ class PostWidget(Adw.Bin):
         collapse_cap=0,
         full_content=None,
         profile=None,
+        seed_tallies=None,
+        seed_zap_totals=None,
     ):
         super().__init__(css_classes=["card"])
         self.main_window = main_window
@@ -253,9 +255,19 @@ class PostWidget(Adw.Bin):
             footer.append(self.btn_zap)
         self._footer_box = footer
         try:
-            totals = self.main_window.db.zap_totals_for_events([event_id])
-            if totals.get(event_id, 0):
-                self.set_zap_total(totals[event_id] // 1000)
+            # GNOSTR-FLX3 D: batch callers (profile open, feed hydration)
+            # hand over the whole {event_id: msat} map so the batch costs
+            # ONE query instead of one per widget (device stall dump:
+            # 3.4 s tally aggregation on profile open). None = not
+            # prefetched -> the shipped per-widget query (unchanged).
+            if seed_zap_totals is not None:
+                _z = seed_zap_totals.get(event_id, 0)
+            else:
+                _z = self.main_window.db.zap_totals_for_events([event_id]).get(
+                    event_id, 0
+                )
+            if _z:
+                self.set_zap_total(_z // 1000)
         except Exception:
             pass
 
@@ -267,9 +279,14 @@ class PostWidget(Adw.Bin):
         # seeded with the same tallies so live metrics-updated totals ride
         # on top instead of clobbering the durable base.
         try:
-            _t = self.main_window.db.engagement_tallies_for_events([event_id]).get(
-                event_id
-            )
+            # GNOSTR-FLX3 D: seeded map wins when the batch prefetched it
+            # (see the zap chip above); None keeps the per-widget query.
+            if seed_tallies is not None:
+                _t = seed_tallies.get(event_id)
+            else:
+                _t = self.main_window.db.engagement_tallies_for_events([event_id]).get(
+                    event_id
+                )
             if _t:
                 self.lbl_likes.set_label(str(_t["likes"]))
                 self.lbl_reposts.set_label(str(_t["reposts"]))
