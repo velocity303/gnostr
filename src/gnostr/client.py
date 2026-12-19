@@ -153,6 +153,47 @@ def sub_closed_reopenable(reason):
 RECONNECT_BACKOFF_START = 2.0  # s; randomized exponential, capped below
 RECONNECT_BACKOFF_MAX = 60.0
 IDLE_RELAY_TIMEOUT = 300.0  # s of zero relay traffic before idle disconnect
+
+# relay-keepalive-v1 (spec docs/specs/relay-keepalive-v1.md): WS control-frame
+# keepalive for every relay socket. A half-open socket (carrier NAT drop,
+# phone sleep) keeps is_connected True forever and the 300 s sweep can never
+# notice it; the websocket-client ping thread detects one within
+# interval + 2*timeout. Defaults follow the NWC precedent (PR #168, same
+# socket class, same proxy stack).
+RELAY_PING_INTERVAL_S = 30
+RELAY_PING_TIMEOUT_S = 10
+RELAY_PING_INTERVAL_FLOOR_S = 15  # never ping more often (battery + NAT courtesy)
+RELAY_PING_INTERVAL_CEIL_S = 60  # never slower than the NWC-proven default
+
+
+def relay_ping_params(doc):
+    """(ping_interval, ping_timeout) for a cached NIP-11 doc (spec §2.2).
+
+    A relay advertising ``limitation.idle_timeout = T`` may drop idle clients
+    after T s, so ping every ``clamp(T // 2, FLOOR, CEIL)`` — at least two
+    pings per idle window. Everything else uses the NWC-proven 30/10 default.
+    ``idle_timeout`` is NOT a normative NIP-11 field (spec §2.2 standardness
+    note: canonical NIP-11 + 4 live relays verified 2026-12-19 advertise
+    neither), so the default path is the effective one today and the hook is
+    a forward-compatible no-op. ``doc`` must come from the cache-only seam
+    ``NostrRelay._nip11_cached_doc()`` — never a network fetch (invariant I6).
+    Hard invariant: websocket-client raises unless interval > timeout > 0
+    (websocket/_app.py:341-346).
+    """
+    interval = RELAY_PING_INTERVAL_S
+    try:
+        idle = (doc or {}).get("limitation", {}).get("idle_timeout")
+        if isinstance(idle, int) and not isinstance(idle, bool) and idle > 0:
+            interval = max(
+                RELAY_PING_INTERVAL_FLOOR_S, min(idle // 2, RELAY_PING_INTERVAL_CEIL_S)
+            )
+    except (AttributeError, TypeError):
+        interval = RELAY_PING_INTERVAL_S
+    timeout = RELAY_PING_TIMEOUT_S
+    assert interval > timeout > 0  # websocket-client hard validation
+    return interval, timeout
+
+
 # DM freshness poll (DM-UX): opening any other feed CLOSEs dm_sub —
 # RelayConnection.subscribe closes the previous sub_id when a different one
 # opens — so without this a new DM only surfaces on a manual refresh. One
@@ -355,6 +396,14 @@ class NostrRelay(GObject.Object):
         self._last_traffic = time.monotonic()  # any inbound message
         self._closed_notified = False  # rate-limit NOTICE surfaced once
         self._idle_closed = False  # parked by the idle sweep (issue #26)
+        # relay-keepalive-v1 §3.4 anti-churn guard: consecutive closes that
+        # were ping-timeouts on a connection that NEVER poned. Two strikes
+        # disable keepalive for this relay object — a relay that ignores
+        # RFC 6455 §5.5.2 must not be churned by our own pings (behavior
+        # falls back to pre-spec: the 300 s sweep remains the safety net).
+        self._ping_strikes = 0
+        self._ping_disabled = False
+        self._last_close_ping_timeout = False
         # NIPW-P3-HARDEN: bounded re-REQ counter per sub (idle-close sweeps
         # must not loop unbounded against a relay that keeps closing us).
         self._reopen_counts = {}
@@ -571,6 +620,11 @@ class NostrRelay(GObject.Object):
 
         def on_err(ws, e):
             self.is_connected = False
+            # relay-keepalive-v1 §3.4: websocket-client surfaces a missed pong
+            # as WebSocketTimeoutException("ping/pong timed out") here before
+            # on_close fires; flag it so the strikes guard can classify it.
+            if "ping/pong timed out" in str(e):
+                self._last_close_ping_timeout = True
             if self.on_connect_error:
                 try:
                     self.on_connect_error(e)
@@ -582,7 +636,30 @@ class NostrRelay(GObject.Object):
             self.is_connected = False
             if self._idle_closed:
                 return  # intentional park, not a failure — keep status quiet
+            # relay-keepalive-v1 §3.4 strikes guard: a ping-timeout close on a
+            # connection that NEVER poned (last_pong_tm == 0) is a strike; any
+            # other close resets the streak. Two consecutive strikes disable
+            # keepalive for this relay object — never worse than pre-spec.
+            strike = (
+                getattr(self, "_last_close_ping_timeout", False)
+                and getattr(ws, "last_ping_tm", 0)
+                and not getattr(ws, "last_pong_tm", 0)
+            )
+            self._ping_strikes = getattr(self, "_ping_strikes", 0) + 1 if strike else 0
+            if (
+                strike
+                and self._ping_strikes >= 2
+                and not getattr(self, "_ping_disabled", False)
+            ):
+                self._ping_disabled = True
+                print(f"[{self.url}] keepalive disabled (relay never pongs)")
+            self._last_close_ping_timeout = False
             GLib.idle_add(self.on_status, self.url, ConnectionState.DISCONNECTED)
+            # relay-keepalive-v1 §3.1: a dead socket must not wait for the
+            # 300 s sweep — restart() is backoff-gated (issue #26) and a no-op
+            # while connected or parked. Backoff is NOT reset here (I4): only
+            # CONNECTED and wake() reset it, so a dead relay keeps backing off.
+            GLib.idle_add(self.restart)
 
         self._last_attempt = time.monotonic()
         self.ws = websocket.WebSocketApp(
@@ -597,6 +674,19 @@ class NostrRelay(GObject.Object):
         # remote DNS: the .onion hostname is sent verbatim to the proxy and
         # Python's getaddrinfo never touches it (spec §3 DNS leak rule).
         proxy_kwargs = proxy_settings.socks_proxy_kwargs()
+        # relay-keepalive-v1 §2.3: library ping thread on the SAME kwargs dict
+        # as the SOCKS proxy (NWC PR #168 pattern — setdefault so a proxy
+        # helper that ever sets these wins). The ping/pong machinery lives in
+        # run_forever's own thread and never touches the UI thread (I2); the
+        # library consumes pongs internally, so _last_traffic is untouched
+        # (I3). Cache-only NIP-11 seam — never a network fetch on this path (I6).
+        # getattr guard: ast-extracted test harnesses bind start() to pinned
+        # fake selves that predate the keepalive (house convention).
+        _cached_doc = getattr(self, "_nip11_cached_doc", None)
+        interval, timeout = relay_ping_params(_cached_doc() if _cached_doc else None)
+        if not getattr(self, "_ping_disabled", False):
+            proxy_kwargs.setdefault("ping_interval", interval)
+            proxy_kwargs.setdefault("ping_timeout", timeout)
         threading.Thread(
             target=self.ws.run_forever, kwargs=proxy_kwargs, daemon=True
         ).start()

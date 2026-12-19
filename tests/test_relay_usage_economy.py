@@ -100,15 +100,35 @@ def _extract(path, target, method_name, extra_ns=None):
     # nip01_sub_id) so extracted methods stay honest when client.py grows
     # new helpers. Names already supplied (extra_ns) are never overridden.
     needed = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
-    for node in tree.body:
-        if isinstance(node, ast.FunctionDef) and node.name in needed and node.name not in ns:
-            exec(compile(ast.Module(body=[node], type_ignores=[]), path, "exec"), ns)
-        elif isinstance(node, ast.Assign):
-            if any(
-                isinstance(t, ast.Name) and t.id in needed and t.id not in ns
-                for t in node.targets
+    pending = True
+    while pending:  # fixed point: bound helpers' own free names get bound too
+        pending = False
+        for node in tree.body:
+            if (
+                isinstance(node, ast.FunctionDef)
+                and node.name in needed
+                and node.name not in ns
             ):
-                exec(compile(ast.Module(body=[node], type_ignores=[]), path, "exec"), ns)
+                exec(
+                    compile(ast.Module(body=[node], type_ignores=[]), path, "exec"), ns
+                )
+                needed |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+                pending = True
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name) and t.id in needed and t.id not in ns:
+                        exec(
+                            compile(
+                                ast.Module(body=[node], type_ignores=[]), path, "exec"
+                            ),
+                            ns,
+                        )
+                        needed |= {
+                            n.id
+                            for n in ast.walk(node.value)
+                            if isinstance(n, ast.Name)
+                        }
+                        pending = True
     exec(compile(ast.Module(body=[fn], type_ignores=[]), path, "exec"), ns)
     return ns[method_name]
 

@@ -75,6 +75,39 @@ def _extract(path, target, method_name, extra_ns=None):
     }
     if extra_ns:
         ns.update(extra_ns)
+    # Auto-bind module-level helpers/constants the method references (e.g.
+    # relay_ping_params + RELAY_PING_* from relay-keepalive-v1) so extracted
+    # methods stay honest when client.py grows new helpers.
+    needed = {n.id for n in ast.walk(fn) if isinstance(n, ast.Name)}
+    pending = True
+    while pending:  # fixed point: bound helpers' own free names get bound too
+        pending = False
+        for node in tree.body:
+            if (
+                isinstance(node, ast.FunctionDef)
+                and node.name in needed
+                and node.name not in ns
+            ):
+                exec(
+                    compile(ast.Module(body=[node], type_ignores=[]), path, "exec"), ns
+                )
+                needed |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+                pending = True
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Name) and t.id in needed and t.id not in ns:
+                        exec(
+                            compile(
+                                ast.Module(body=[node], type_ignores=[]), path, "exec"
+                            ),
+                            ns,
+                        )
+                        needed |= {
+                            n.id
+                            for n in ast.walk(node.value)
+                            if isinstance(n, ast.Name)
+                        }
+                        pending = True
     exec(compile(ast.Module(body=[fn], type_ignores=[]), path, "exec"), ns)
     return ns[method_name]
 
@@ -322,12 +355,15 @@ def test_non_ws_schemes_rejected():
 
 
 def test_start_passes_proxy_kwargs_to_run_forever(monkeypatch):
-    expected = {
+    proxy = {
         "http_proxy_host": "127.0.0.1",
         "http_proxy_port": 9050,
         "proxy_type": "socks5h",
     }
-    monkeypatch.setattr(ps, "socks_proxy_kwargs", lambda: dict(expected))
+    # relay-keepalive-v1: the library ping keepalive rides the SAME kwargs
+    # dict as the proxy (setdefault, NWC PR #168 pattern).
+    expected = {**proxy, "ping_interval": 30, "ping_timeout": 10}
+    monkeypatch.setattr(ps, "socks_proxy_kwargs", lambda: dict(proxy))
     _RecordingWS.instances.clear()
     relay = _fake_relay(f"ws://{TEST_ONION}")
     relay.start()
@@ -351,7 +387,8 @@ def test_start_no_kwargs_when_proxy_disabled(monkeypatch):
     deadline = __import__("time").monotonic() + 2.0
     while ws.rf_kwargs is None and __import__("time").monotonic() < deadline:
         __import__("time").sleep(0.005)
-    assert ws.rf_kwargs == {}
+    # relay-keepalive-v1: no proxy, but the keepalive defaults still ride.
+    assert ws.rf_kwargs == {"ping_interval": 30, "ping_timeout": 10}
 
 
 # ---------------------------------------------------------------------------
