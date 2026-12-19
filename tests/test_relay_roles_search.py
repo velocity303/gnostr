@@ -405,3 +405,72 @@ def test_search_dialog_routes_text_queries():
     assert "No search relays configured" in src  # graceful empty hint
     results = _method_src("SearchDialog", "_on_search_results")
     assert "_active_qid" in results  # stale-query guard
+
+
+# ---------------------------------------------------------------------------
+# Regression (2026-12-18): the on_msg EVENT path calls self._consume_watch,
+# but the method definition was lost when the branch was rebased — every
+# EVENT raised AttributeError, dropped the feed and spammed tracebacks.
+# The fakes never exercised the real seam, so pin it directly.
+# ---------------------------------------------------------------------------
+
+
+def _relay_method(name):
+    src = open(_CLIENT_PATH_FOR_ROLES, encoding="utf-8").read()
+    cls = next(
+        n
+        for n in ast.parse(src).body
+        if isinstance(n, ast.ClassDef) and n.name == "NostrRelay"
+    )
+    fn = next(
+        (n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name),
+        None,
+    )
+    if fn is None:
+        return None
+    ns = {"traceback": __import__("traceback")}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), "<relay>", "exec"), ns)
+    return ns[name]
+
+
+_CLIENT_PATH_FOR_ROLES = os.path.join(_SRC, "gnostr", "client.py")
+
+
+def test_consume_watch_method_exists():
+    # The call site in on_msg must have a definition to bind to — an
+    # AttributeError here kills every EVENT on every connection.
+    assert _relay_method("_consume_watch") is not None
+
+
+def test_consume_watch_contract():
+    import types
+
+    fn = _relay_method("_consume_watch")
+    seen = []
+    self = types.SimpleNamespace(url="wss://x.example", _sub_watch={"s1": seen.append})
+    ev = {"id": "abc"}
+    # unconsumed: unknown sub -> False (event takes the normal on_event route)
+    assert fn(self, "other", ev) is False
+    assert seen == []
+    # consumed: watched sub -> True and the collector got the event
+    assert fn(self, "s1", ev) is True
+    assert seen == [ev]
+
+
+def test_consume_watch_collector_error_does_not_propagate():
+    import types
+
+    def boom(_ev):
+        raise RuntimeError("collector exploded")
+
+    fn = _relay_method("_consume_watch")
+    self = types.SimpleNamespace(url="wss://x.example", _sub_watch={"s1": boom})
+    assert fn(self, "s1", {"id": "abc"}) is True  # consumed, logged, not fatal
+
+
+def test_consume_watch_missing_attr_guard():
+    import types
+
+    fn = _relay_method("_consume_watch")
+    # ast-extracted fakes in older suites may lack _sub_watch entirely
+    assert fn(types.SimpleNamespace(url="wss://x.example"), "s1", {}) is False
