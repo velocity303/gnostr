@@ -108,6 +108,27 @@ class PostWidget(Adw.Bin):
         nb.append(lbl_npub)
         hb.append(nb)
 
+        # GNOSTR-CURATE-P1 §8.5: why-chip — the active rank provider's
+        # score for this author, so a visible post explains itself
+        # ('⚖︎ <rank> · <provider short name>'; tooltip attributes the
+        # score: provider npub + relay). Data-driven: scoring inactive or
+        # no rank known => no chip (flag-off = byte-identical).
+        try:
+            rank_info = self.main_window.client.rank_display(pubkey)
+        except Exception:
+            rank_info = None
+        if isinstance(rank_info, dict) and isinstance(rank_info.get("rank"), int):
+            chip = Gtk.Label(
+                label="⚖︎ %d · %s" % (rank_info["rank"], rank_info["name"]),
+                css_classes=["caption", "dim-label"],
+            )
+            chip.set_valign(Gtk.Align.CENTER)
+            chip.set_tooltip_text(
+                "ranked by %s\n%s\nvia %s"
+                % (rank_info["name"], rank_info["npub"], rank_info["relay"])
+            )
+            hb.append(chip)
+
         # Unobtrusive relative timestamp at the top-right of the header
         self.lbl_time = Gtk.Label(
             label=self._format_time(created_at),

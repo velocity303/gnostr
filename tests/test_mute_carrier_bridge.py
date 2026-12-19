@@ -120,6 +120,19 @@ def flags_off(monkeypatch):
 
 
 # ----------------------------------------------------------------- harness
+class _SyncThread:
+    """Harness seam: fetch_friend_mute_lists moved its DB read + REQ fan-out
+    onto a worker thread (GNOSTR-MAINSTALL); the stub runs the body inline so
+    the existing synchronous assertions stay deterministic. The off-thread
+    behaviour itself is guarded in tests/test_mainstall.py."""
+
+    def __init__(self, target=None, daemon=None):
+        self._target = target
+
+    def start(self):
+        self._target()
+
+
 def _extract(path, class_name, method_name):
     """ast-extract one method and exec it against a hand-built namespace
     (house pattern, tests/test_community_shield.py) — mock-gi turns the
@@ -141,6 +154,7 @@ def _extract(path, class_name, method_name):
         "os": os,
         "re": re,
         "traceback": traceback,
+        "threading": types.SimpleNamespace(Thread=_SyncThread),
         "GLib": types.SimpleNamespace(
             idle_add=lambda fn, *a, **k: fn(*a, **k),
             timeout_add=lambda ms, fn, *a: fn(*a),
@@ -242,6 +256,13 @@ def _window(db):
         "_shield_active_sets",
         "_schedule_shield_rebind",
         "shield_hidden_reason",
+        # GNOSTR-MAINSTALL: _shield_active_sets / _on_mute_sets_signal now
+        # route through these helpers via self.
+        "_shield_read_state",
+        "_shield_signature_of",
+        "_shield_overlay_of",
+        "_shield_compute_state",
+        "_shield_recompute_async",
     ):
         method(helper)
     return window

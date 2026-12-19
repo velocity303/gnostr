@@ -39,8 +39,24 @@ _DEFAULTS = {
 }
 
 
+_SETTINGS_CACHE = None
+_SETTINGS_PROBED = False
+
+
 def _settings():
-    """Gio.Settings for the app schema, or None when unavailable."""
+    """Gio.Settings for the app schema, or None when unavailable.
+
+    GNOSTR-MAINSTALL: the schema probe + Settings.new ran on EVERY read —
+    a fresh Gio.Settings is a schema lookup + dconf DBus round-trip, and
+    the FLX1 stall watchdog caught the main loop inside source.lookup on
+    every _shield_active_sets / _on_mute_sets_signal read. The Settings
+    handle is live and cacheable, so probe exactly once (same fix as
+    trust_settings._settings / VID-FLX1-FREEZE). Tests monkeypatch this
+    function itself, which the cache cannot bypass.
+    """
+    global _SETTINGS_CACHE, _SETTINGS_PROBED
+    if _SETTINGS_PROBED:
+        return _SETTINGS_CACHE
     try:
         import gi
 
@@ -51,10 +67,14 @@ def _settings():
         # see trust_settings._settings.
         source = Gio.SettingsSchemaSource.get_default()
         if source is None or source.lookup(APP_ID, True) is None:
-            return None
-        return Gio.Settings.new(APP_ID)
+            result = None
+        else:
+            result = Gio.Settings.new(APP_ID)
     except Exception:
-        return None
+        result = None
+    _SETTINGS_CACHE = result
+    _SETTINGS_PROBED = True
+    return result
 
 
 def shield_get(key, fallback=None):

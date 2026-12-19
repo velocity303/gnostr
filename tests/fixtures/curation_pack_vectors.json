@@ -1,0 +1,78 @@
+{
+  "_source": "docs/specs/vectors/gen_curation_pack_vectors.py (deterministic; secrets stripped)",
+  "pubkeys": {
+    "other": "e39cbc9dead3b486b41d7ba5ab0d0f1c4f52020e1aa13a0bc9e0cd8c0d0fe55a",
+    "provider": "974904fdc76f243bd5faf1f20606c64ad4884cb87d8aadcc3e398d597af6d0ff",
+    "subject": "c9b5dff88ca509e048b9fb89d8156d89e92043c6c28f4e6821bb21fd08cb9b23"
+  },
+  "v1_parse_by_provider": {
+    "created_at": 1893456000,
+    "event_id": "4b58cd32bb8081a364d4d50ff2956bd760253e6078d0c46c5e5b853d298c0a9a",
+    "extra_tags": [],
+    "rank": 89,
+    "subject": "c9b5dff88ca509e048b9fb89d8156d89e92043c6c28f4e6821bb21fd08cb9b23"
+  },
+  "v1_rank_event": {
+    "content": "",
+    "created_at": 1893456000,
+    "id": "4b58cd32bb8081a364d4d50ff2956bd760253e6078d0c46c5e5b853d298c0a9a",
+    "kind": 30382,
+    "pubkey": "974904fdc76f243bd5faf1f20606c64ad4884cb87d8aadcc3e398d597af6d0ff",
+    "sig": "37dc4851e26badb72aa1dc2a5f1f834eba0eb76c3c6c53322460237fc2960a2567ccac6c9187388af71beab11fac9990443991ee3d336130c86f11078d02f39a",
+    "tags": [
+      [
+        "d",
+        "c9b5dff88ca509e048b9fb89d8156d89e92043c6c28f4e6821bb21fd08cb9b23"
+      ],
+      [
+        "rank",
+        "89"
+      ]
+    ]
+  },
+  "v1b_forged_provider_rejected": null,
+  "v2_rank_req": {
+    "#d": [
+      "c9b5dff88ca509e048b9fb89d8156d89e92043c6c28f4e6821bb21fd08cb9b23"
+    ],
+    "authors": [
+      "974904fdc76f243bd5faf1f20606c64ad4884cb87d8aadcc3e398d597af6d0ff"
+    ],
+    "kinds": [
+      30382
+    ]
+  },
+  "v3_follow_below_threshold": "normal",
+  "v3_follow_high": "normal",
+  "v3_stranger_low": "collapse",
+  "v3_stranger_norank": "normal",
+  "v4_discovery": [
+    [
+      "974904fdc76f243bd5faf1f20606c64ad4884cb87d8aadcc3e398d597af6d0ff",
+      "wss://nip85.nostr.band"
+    ]
+  ],
+  "v5_pack_canonical": "{\"about\":\"Global kind-1 firehose; posts ranked below 40 by the selected WoT provider are collapsed (expandable, never hidden).\",\"feed\":{\"kinds\":[1],\"limit\":50,\"type\":\"firehose\"},\"name\":\"No spam\",\"schema\":\"gnostr-pack-v1\",\"scoring\":{\"mode\":\"collapse\",\"provider\":\"self\",\"threshold\":40,\"type\":\"nip85-rank\"},\"slug\":\"no-spam\",\"ui\":{\"raw_toggle\":true,\"why_chip\":true}}",
+  "v5_pack_sha256": "7438874ad352a88a75ea93204a38e45008c639829a24ea15caba0d6010ae916e",
+  "v6_dtag_ok": true,
+  "v6_dtag_reject_colon": false,
+  "v7_address": "30078:c9b5dff88ca509e048b9fb89d8156d89e92043c6c28f4e6821bb21fd08cb9b23:gnostr_pack_no-spam_v1",
+  "v7_pack_event": {
+    "content": "{\"about\":\"Global kind-1 firehose; posts ranked below 40 by the selected WoT provider are collapsed (expandable, never hidden).\",\"feed\":{\"kinds\":[1],\"limit\":50,\"type\":\"firehose\"},\"name\":\"No spam\",\"schema\":\"gnostr-pack-v1\",\"scoring\":{\"mode\":\"collapse\",\"provider\":\"self\",\"threshold\":40,\"type\":\"nip85-rank\"},\"slug\":\"no-spam\",\"ui\":{\"raw_toggle\":true,\"why_chip\":true}}",
+    "created_at": 1893456000,
+    "id": "bfccf709e09fa9900438d339795fb9f6eaa1529bc5b32336c73532f2c546815d",
+    "kind": 30078,
+    "pubkey": "c9b5dff88ca509e048b9fb89d8156d89e92043c6c28f4e6821bb21fd08cb9b23",
+    "sig": "6542fa79da1c39b132b0bfbabc8220be68fd4c7d2ba28817899e95ff0446015fa70ea0ca1aa3a65eba66bd1f55e0983714f0045e5158850cf222bcfc406fc6b7",
+    "tags": [
+      [
+        "d",
+        "gnostr_pack_no-spam_v1"
+      ],
+      [
+        "title",
+        "No spam"
+      ]
+    ]
+  }
+}

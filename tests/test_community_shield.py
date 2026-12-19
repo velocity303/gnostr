@@ -115,6 +115,19 @@ def flag_on(monkeypatch):
 
 
 # ------------------------------------------------------------------ ast harness
+class _SyncThread:
+    """Harness seam: the mute-sets recompute moved to a worker thread
+    (GNOSTR-MAINSTALL); the stub runs it inline so these synchronous
+    assertions stay deterministic (off-thread behaviour is guarded in
+    tests/test_mainstall.py)."""
+
+    def __init__(self, target=None, daemon=None):
+        self._target = target
+
+    def start(self):
+        self._target()
+
+
 def _extract(path, class_name, method_name):
     """Bind NostrClient/MainWindow/RelayPreferencesWindow.<method> from real
     source without importing the GTK-bound module (mock-gi turns the class
@@ -146,6 +159,11 @@ def _extract(path, class_name, method_name):
         "proxy_settings": getattr(gnostr, "proxy_settings", None),
         "proxy_get": getattr(gnostr.proxy_settings, "proxy_get", None),
         "url_allowed": getattr(gnostr.proxy_settings, "url_allowed", None),
+        # GNOSTR-MAINSTALL: _on_mute_sets_signal hands the recompute to a
+        # worker thread; the stub runs it inline so these synchronous
+        # harnesses keep their contract (off-thread behaviour is guarded in
+        # tests/test_mainstall.py).
+        "threading": types.SimpleNamespace(Thread=_SyncThread),
         "GLib": types.SimpleNamespace(
             idle_add=lambda fn, *a, **k: fn(*a, **k),
             timeout_add=lambda ms, fn, *a: fn(*a),
@@ -731,7 +749,17 @@ def _window(tmp_path=None, db=None):
 
     window = FakeWindow()
     window._method = method
-    for _helper in ("_shield_active_sets", "_schedule_shield_rebind"):
+    for _helper in (
+        "_shield_active_sets",
+        "_schedule_shield_rebind",
+        # GNOSTR-MAINSTALL: _shield_active_sets / _on_mute_sets_signal now
+        # route through these helpers via self.
+        "_shield_read_state",
+        "_shield_signature_of",
+        "_shield_overlay_of",
+        "_shield_compute_state",
+        "_shield_recompute_async",
+    ):
         method(_helper)
     return window
 

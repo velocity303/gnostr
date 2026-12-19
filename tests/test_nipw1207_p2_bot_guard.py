@@ -235,7 +235,7 @@ class FakeClient:
         self._trust_revealed = set()
         self._trust_pending = set()
         self._trust_pending_batch = set()
-        self._trust_no_rank = set()
+        self._rank_ttl = trust_shield.RankTTLCache()
         self._trust_batch_inflight = False
         self._trust_flush_source = None
         self._trust_dup_window = trust_shield.DuplicateWindow()

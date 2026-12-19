@@ -109,6 +109,43 @@ def is_stale(rank_updated, max_age_days, now):
     return now - rank_updated > max_age_days * 86400
 
 
+# curation-packs P1 §8.4: NostrClient in-memory TTL, positives AND negatives.
+RANK_TTL_S = 3600
+
+
+class RankTTLCache:
+    """§8.4 (curation-packs): in-memory rank cache keyed by
+    (provider, subject). Positives (rank int) and negatives (None =
+    'provider answered: no rank for X') both live ttl_s (1 h). Negatives
+    are load-bearing: the §8 trigger is 'author has no fresh cache entry',
+    so without them every render of an unrated author re-fires a batch
+    REQ. Entries expire lazily on read — no timer, no thread. GTK-free by
+    construction (pure dict), so tier-1 tests drive it directly."""
+
+    def __init__(self, ttl_s=RANK_TTL_S):
+        self.ttl_s = ttl_s
+        self._entries = {}  # (provider, subject) -> (rank_or_None, expires_at)
+
+    def get(self, provider, subject, now):
+        """Return (hit, rank). hit=False means 'no fresh entry' — the
+        caller falls back to the DB / fetch path."""
+        entry = self._entries.get((provider, subject))
+        if entry is None:
+            return False, None
+        rank, expires_at = entry
+        if now >= expires_at:
+            del self._entries[(provider, subject)]
+            return False, None
+        return True, rank
+
+    def put(self, provider, subject, rank, now):
+        """rank=None stores a negative ('provider has no rank for X')."""
+        self._entries[(provider, subject)] = (rank, now + self.ttl_s)
+
+    def clear(self):
+        self._entries.clear()
+
+
 def clamp_bot_window(window_s):
     """nipw-bot-guard-v1: clamp the reply window to 0..60 s —
     max(0, min(60, w)). A non-numeric value falls back to the 5 s default."""

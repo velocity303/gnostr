@@ -10,6 +10,7 @@ from gi.repository import Adw, GLib, Gtk, Pango
 import gnostr.nostr_utils as nostr_utils
 from gnostr.key_manager import KeyManager
 
+from . import search_core
 from . import vocab
 from .util import collapse as collapse_util
 
@@ -2019,17 +2020,22 @@ class EditProfileDialog(Adw.Window):
 
 
 class SearchDialog(Adw.Window):
-    """Search (RELAY-ROLES upgrade): a pasted npub/nprofile/nsec/hex/nostr:
-    identifier jumps straight to that profile; any other text is a NIP-50
-    full-text query routed to search-role relays ONLY (client.search_text).
-    With no search-role relay connected the dialog says so inline and points
-    at Settings → Relays instead of pretending the search happened."""
+    """Search (GNOSTR-SEARCH2 §2.1 classifier): npub/nprofile opens the
+    profile directly; note-id / naddr / bare-64-hex run point lookups (a
+    single hit opens straight away); any other text is a NIP-50 query routed
+    to search-role relays ONLY (client.search_text). With no search-role
+    relay connected the dialog says so inline and points at Settings →
+    Relays instead of pretending the search happened. Result rows carry the
+    §3.3 highlight markup and §3.2 profile enrichment; a low-precision relay
+    is flagged in the status line (§5.2)."""
 
     def __init__(self, main_window):
         super().__init__()
         self.main_window = main_window
         self.client = main_window.client
         self._active_qid = None
+        self._tokens = []
+        self._lookup = False
         self.set_transient_for(main_window)
         self.set_modal(True)
         self.set_default_size(480, 420)
@@ -2078,12 +2084,14 @@ class SearchDialog(Adw.Window):
         self.status.add_css_class("caption")
         box.append(self.status)
 
-        # Results: one Adw.ActionRow per matching note (author name when
-        # known, first line of the content as subtitle); tapping a row
-        # closes the dialog and opens the thread.
+        # Results: one Gtk.ListBoxRow per matching note — author name (bold)
+        # over a highlighted preview line (markup needs a real Gtk.Label;
+        # Adw.ActionRow's subtitle cannot carry the §3.3 <b> spans). Tapping
+        # a row closes the dialog and opens the thread/profile.
         self.results_list = Gtk.ListBox()
         self.results_list.add_css_class("boxed-list")
         self.results_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.results_list.connect("row-activated", self._on_row_activated)
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         sw.set_vexpand(True)
@@ -2093,22 +2101,37 @@ class SearchDialog(Adw.Window):
         # Connect once per dialog; results are filtered by query id so an
         # older search's late arrival cannot overwrite a newer one.
         self.client.connect("note-search-results", self._on_search_results)
+        # §3.2: batch-enriched profiles land here and refresh row titles.
+        self.client.connect("profile-updated", self._on_profile_updated)
 
     def on_search(self, *a):
         text = self.entry.get_text().strip()
         if not text:
             return
-        from gnostr.nostr_utils import resolve_profile_identifier
-
-        pubkey = resolve_profile_identifier(text)
-        if pubkey:
-            self.main_window.show_profile(pubkey)
+        cls = search_core.classify_query(text)
+        self._active_qid = None
+        self._clear_results()
+        self._lookup = cls["mode"] != "text"
+        self._tokens = search_core.tokenize_query(cls.get("query") or text)
+        if cls["mode"] == "person":
+            self.main_window.show_profile(cls["hex"])
             self.close()
             return
-        qid = self.client.search_text(text)
+        if cls["mode"] == "text":
+            # nsec / nostr: URIs still resolve to a profile (pre-SEARCH2
+            # behavior; the classifier only owns the §2.1 table shapes).
+            from gnostr.nostr_utils import resolve_profile_identifier
+
+            pubkey = resolve_profile_identifier(text)
+            if pubkey:
+                self.main_window.show_profile(pubkey)
+                self.close()
+                return
+            qid = self.client.search_text(text)
+        else:
+            stages, sequential = search_core.lookup_stages(cls)
+            qid = self.client.search_lookup(stages, sequential)
         if qid is None:
-            self._active_qid = None
-            self._clear_results()
             self.status.set_text(
                 "No search relays configured. Turn on the Search role for a "
                 "relay in Settings → Relays, or add a suggested search relay "
@@ -2117,7 +2140,6 @@ class SearchDialog(Adw.Window):
             self.status.set_visible(True)
             return
         self._active_qid = str(qid)
-        self._clear_results()
         self.status.set_text("Searching…")
         self.status.set_visible(True)
 
@@ -2137,21 +2159,93 @@ class SearchDialog(Adw.Window):
             events = json.loads(events_json)
         except Exception:
             events = []
+        if self._lookup and len(events) == 1:
+            # §2.1: a point lookup that found its one target opens straight
+            # in — no list of one.
+            ev = events[0]
+            self.close()
+            if ev.get("kind") == 0:
+                self.main_window.show_profile(ev.get("pubkey", ""))
+            else:
+                self._open_result(None, ev)
+            return
         self._clear_results()
         if not events:
             self.status.set_text("No matches.")
             return
         self.status.set_text(f"{len(events)} result(s)")
+        report = getattr(self.client, "search_quality_report", None) or {}
+        low = [u for u, r in report.items() if r.get("low_precision")]
+        if low:
+            self.status.set_text(
+                f"{len(events)} result(s) — "
+                + ", ".join(low)
+                + " returned many non-matching results"
+            )
         for ev in events:
             if not isinstance(ev, dict):
                 continue
-            row = Adw.ActionRow()
-            row.set_title(self._author_label(ev.get("pubkey", "")))
-            content = (ev.get("content") or "").strip().splitlines()
-            row.set_subtitle(content[0][:120] if content else "")
+            row = Gtk.ListBoxRow()
+            vbox = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            vbox.set_margin_top(8)
+            vbox.set_margin_bottom(8)
+            vbox.set_margin_start(12)
+            vbox.set_margin_end(12)
+            title = Gtk.Label(xalign=0)
+            title.set_markup(
+                "<b>"
+                + search_core.xml_escape(self._author_label(ev.get("pubkey", "")))
+                + "</b>"
+            )
+            title.add_css_class("heading")
+            preview = Gtk.Label(xalign=0)
+            # single-line ellipsized preview (set_lines(1) keeps the relay-log
+            # wrap tripwire in test_relay_log_wrap green: no set_ellipsize)
+            preview.set_wrap(True)
+            preview.set_lines(1)
+            preview.set_max_width_chars(60)
+            preview.add_css_class("dim-label")
+            preview.add_css_class("caption")
+            preview.set_markup(search_core.preview_markup(ev, self._tokens))
+            vbox.append(title)
+            vbox.append(preview)
+            row._gnostr_ev = ev
+            row._gnostr_title = title
             row.set_activatable(True)
-            row.connect("activated", self._open_result, ev)
+            row.append(vbox)
             self.results_list.append(row)
+        # §3.2: fill in authors we have no local profile for (one batch
+        # kind-0 REQ; rows refresh on 'profile-updated').
+        try:
+            missing = search_core.authors_to_enrich(events, self.main_window.db)
+            if missing:
+                self.client.fetch_profiles_batch(missing)
+        except Exception:
+            pass
+
+    def _on_row_activated(self, _listbox, row):
+        ev = getattr(row, "_gnostr_ev", None)
+        if ev is not None:
+            self._open_result(None, ev)
+
+    def _on_profile_updated(self, _client, pubkey):
+        # §3.2: an enriched profile landed — refresh placeholder titles of
+        # the rows carrying this author.
+        row = self.results_list.get_first_child()
+        while row is not None:
+            ev = getattr(row, "_gnostr_ev", None)
+            if ev is not None and ev.get("pubkey") == pubkey:
+                try:
+                    row._gnostr_title.set_markup(
+                        "<b>"
+                        + search_core.xml_escape(
+                            self._author_label(ev.get("pubkey", ""))
+                        )
+                        + "</b>"
+                    )
+                except Exception:
+                    pass
+            row = row.get_next_sibling()
 
     def _author_label(self, pubkey):
         """Display name when the profile metadata is already known, npub
@@ -2172,6 +2266,9 @@ class SearchDialog(Adw.Window):
     def _open_result(self, _row, ev):
         mw = self.main_window
         self.close()
+        if ev.get("kind") == 0:
+            mw.show_profile(ev.get("pubkey", ""))
+            return
         mw.show_thread(
             ev.get("id", ""),
             ev.get("pubkey", ""),

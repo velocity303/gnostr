@@ -21,6 +21,7 @@ from . import longform as gnostr_longform
 from . import goals as gnostr_goals
 from . import trust_settings, trust_shield
 from . import textnorm
+from . import search_core
 from . import shield_settings
 from .util.connection_state import ConnectionState
 from .util.tor_state import TorState, host_is_onion, onion_inert, probe_socks5_detail
@@ -1481,7 +1482,12 @@ class NostrClient(GObject.Object):
         # pre-feature behavior). In-memory by design: pending/revealed
         # describe this session; durable ranks live in the trust_ranks table.
         self._trust_pending = set()  # rendered authors awaiting a rank REQ
-        self._trust_no_rank = set()  # answered 'no rank' this session: no refetch
+        # curation-packs P1 §8.4: TTL cache replaces the session-only
+        # 'no rank' set — positives AND negatives ('provider answered: no
+        # rank for X') cached 1 h. Negatives are load-bearing: the fetch
+        # trigger is 'no fresh cache entry', so without them every render
+        # of an unrated author re-fires a batch REQ.
+        self._rank_ttl = trust_shield.RankTTLCache()
         self._trust_revealed = set()  # 'Show post' session reveals
         self._trust_batch = None  # in-flight {subjects, fallback} (single flight)
         self._trust_flush_source = None  # 30 s coalescing timer
@@ -1769,22 +1775,56 @@ class NostrClient(GObject.Object):
         """Connected relays carrying the search role. Deliberately STRICT:
         unlike read/write routing there is no fallback to the whole pool —
         a REQ with a "search" filter is noise on a relay the user did not
-        opt into NIP-50."""
+        opt into NIP-50.
+
+        GNOSTR-SEARCH2 (spec §2.2 invariant 2): a relay whose NIP-11 doc is
+        cached and does NOT list supported_nips 50 never gets a search REQ —
+        the spec's fallback matrix says skip silently, no user-visible error.
+        No cached doc = unknown capability; the user marked it search-role by
+        hand, which is the explicit consent to tolerate unknown behavior."""
         re_ = gnostr.relay_entries
         wanted = set(
             re_.urls_for_role(getattr(self, "relay_entries", None) or [], "search")
         )
-        return {u: r for u, r in self.active_relays.items() if u in wanted}
+        out = {}
+        for u, r in self.active_relays.items():
+            if u not in wanted:
+                continue
+            # groups.peek_nip11: (doc, ts) of the FRESH SUCCESS entry, or
+            # None (never fetches; negative entries are invisible = unknown).
+            hit = groups.peek_nip11(u)
+            if hit is not None and not groups.nip11_supports_nip50(hit[0]):
+                continue
+            out[u] = r
+        return out
 
-    def search_text(self, query, limit=NIP50_RESULTS_LIMIT):
-        """NIP-50 full-text search: REQ {"search": query, "kinds": [1],
-        "limit": limit} to search-role relays ONLY (never the read/write
-        pool), snapshot-style (auto-close on EOSE). Returns the query_id
-        (int) when routed; None when nothing is connected with the search
-        role — the UI then shows the 'no search relays configured' hint.
-        Results arrive exactly once on the note-search-results signal
-        (query_id, JSON list), when every search relay echoed EOSE for the
-        sub or after NIP50_SEARCH_TIMEOUT_S."""
+    def search_text(
+        self,
+        query,
+        kinds=None,
+        since=None,
+        limit=NIP50_RESULTS_LIMIT,
+        kind_chip=None,
+        since_chip=None,
+        now=None,
+    ):
+        """NIP-50 full-text search: REQ {"search": query, ...} to search-role
+        relays ONLY (never the read/write pool), snapshot-style (auto-close on
+        EOSE). Returns the query_id (int) when routed; None when nothing is
+        connected with the search role — the UI then shows the 'no search
+        relays configured' hint. Results arrive exactly once on the
+        note-search-results signal (query_id, JSON list), when every search
+        relay echoed EOSE for the sub or after NIP50_SEARCH_TIMEOUT_S.
+
+        GNOSTR-SEARCH2 P1 (spec §2.2/§2.3): the REQ frame is built by
+        search_core.build_text_req — sub_id ``gsearch:<hash>:p<page>`` and
+        the §9.2 payload vector — and the emitted result set has already
+        passed the quality pipeline (§5.1 mute drop + §5.2 match
+        verification); per-relay precision lands in
+        ``self.search_quality_report``. ``kinds``/``since`` carry the §2.2
+        chip state (None = the Notes/Any-time defaults); ``kind_chip``/
+        ``since_chip``/``now`` are deterministic overrides for the wire
+        vectors. Pagination (until/page>1) is P2 — no offset, ever (§7)."""
         query = (query or "").strip()
         if not query:
             return None
@@ -1795,74 +1835,201 @@ class NostrClient(GObject.Object):
         self._search_seq = qid
         if not hasattr(self, "_search_pending"):
             self._search_pending = {}
-        # nip01_sub_id clamp (NIP-01 <64 guard, C6): 'search_N' is short and
-        # passes through byte-identical — the wrap keeps the static audit and
-        # the REQ/CLOSE same-id contract uniform across every producer.
-        sub_id = nip01_sub_id(f"search_{qid}")
+        now = int(time.time()) if now is None else int(now)
+        sub_id, filt = search_core.build_text_req(
+            query,
+            kind_chip or search_core.chip_for_kinds(kinds),
+            since_chip or search_core.chip_for_since(since, now),
+            now=now,
+            limit=limit,
+        )
+        # nip01_sub_id clamp (NIP-01 <64 guard, C6): 'gsearch:<8>:p1' is short
+        # and passes through byte-identical — the wrap keeps the static audit
+        # and the REQ/CLOSE same-id contract uniform across every producer.
+        sub_id = nip01_sub_id(sub_id)
         self._search_pending[qid] = {
             "sub_id": sub_id,
             "results": {},  # event id -> event (dedup across relays)
             "eoses": 0,
             "expected": len(relays),
+            "kind": "search",
+            "tokens": search_core.tokenize_query(query),
+            # relay url -> set of event ids that relay sent (precision
+            # denominator, §5.2)
+            "per_relay": {u: set() for u in relays},
         }
         for url, r in relays.items():
             watch = getattr(r, "watch_sub", None)
             if callable(watch):
-                watch(sub_id, lambda ev, q=qid: self._search_note(q, ev))
-            r.subscribe(
-                sub_id,
-                {"kinds": [1], "limit": limit, "search": query},
-                snapshot=True,
-            )
+                watch(
+                    sub_id,
+                    lambda ev, q=qid, u=url: self._search_note(q, ev, u),
+                )
+            r.subscribe(sub_id, filt, snapshot=True)
         GLib.timeout_add_seconds(
             NIP50_SEARCH_TIMEOUT_S, lambda: self._finish_search(qid) or False
         )
         return qid
 
-    def _search_note(self, qid, ev):
-        """Per-relay collector for an open search query: dedup by event id
-        (the same note can arrive from several search relays)."""
-        p = getattr(self, "_search_pending", {}).get(qid)
-        if (
-            not p
-            or not isinstance(ev, dict)
-            or ev.get("kind") != 1
-            or not ev.get("id")
-        ):
+    def search_lookup(self, stages, sequential=False):
+        """§2.1 identifier point lookups: REQ each filter stage to ALL
+        connected read relays (identifier filters are plain NIP-01
+        ids/authors/#d — never gated on NIP-50). ``sequential`` stages only
+        advance when the previous stage came back empty (the 64-hex 'event id
+        or pubkey' case). Results land on note-search-results like a text
+        query. Returns the query_id, or None with no read relays."""
+        relays = self._read_relays()
+        if not relays or not stages:
+            return None
+        qid = getattr(self, "_search_seq", 0) + 1
+        self._search_seq = qid
+        if not hasattr(self, "_search_pending"):
+            self._search_pending = {}
+        self._search_pending[qid] = {
+            "sub_id": None,
+            "results": {},
+            "eoses": 0,
+            "expected": len(relays),
+            "kind": "lookup",
+            "stages": list(stages),
+            "stage": 0,
+            "sequential": bool(sequential),
+            "relays": relays,
+        }
+        self._send_lookup_stage(qid)
+        return qid
+
+    def _send_lookup_stage(self, qid):
+        """REQ the current stage of a lookup query (one filter object per
+        relay per §7; deterministic gsearch-family sub_id per stage)."""
+        p = self._search_pending.get(qid)
+        if p is None:
             return
+        filt = p["stages"][p["stage"]]
+        h = hashlib.sha256(
+            json.dumps(filt, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()[:8]
+        sub_id = nip01_sub_id(f"gsearch:lk:{h}:p{p['stage'] + 1}")
+        p["sub_id"] = sub_id
+        p["eoses"] = 0
+        relays = p["relays"]
+        for url, r in relays.items():
+            watch = getattr(r, "watch_sub", None)
+            if callable(watch):
+                watch(sub_id, lambda ev, q=qid: self._search_note(q, ev))
+            try:
+                r.subscribe(sub_id, filt, snapshot=True)
+            except Exception:
+                p["expected"] -= 1
+        if p["expected"] <= 0:
+            self._finish_search(qid)
+            return
+        GLib.timeout_add_seconds(
+            NIP50_SEARCH_TIMEOUT_S, lambda: self._finish_search(qid) or False
+        )
+
+    def fetch_profiles_batch(self, pubkeys):
+        """§3.2 profile enrichment: ONE batched kind-0 REQ for result authors
+        missing from the local db (cap 50), snapshot-style to read relays.
+        Events land through the normal ingest path (db.save_profile +
+        'profile-updated'), so rows fill in place; no new signal."""
+        pks, seen = [], set()
+        for p in pubkeys or []:
+            if p and p not in seen:
+                seen.add(p)
+                pks.append(p)
+            if len(pks) >= 50:
+                break
+        if not pks:
+            return
+        self._meta_batch_seq = getattr(self, "_meta_batch_seq", 0) + 1
+        sub_id = f"metabatch_{self._meta_batch_seq}"
+        filt = {"kinds": [0], "authors": pks, "limit": len(pks)}
+        for r in self._read_relays().values():
+            try:
+                r.request_once(sub_id, filt)
+            except Exception:
+                pass
+
+    def _search_note(self, qid, ev, relay_url=None):
+        """Per-relay collector for an open search/lookup query: dedup by
+        event id (the same note can arrive from several relays) and record
+        per-relay receipt for the §5.2 precision denominator."""
+        p = getattr(self, "_search_pending", {}).get(qid)
+        if not p or not isinstance(ev, dict) or not ev.get("id"):
+            return
+        if relay_url is not None and relay_url in p.get("per_relay", {}):
+            p["per_relay"][relay_url].add(ev["id"])
         p["results"].setdefault(ev["id"], ev)
 
     def _search_eose(self, sub_id):
-        """Called from _handle_eose for 'search_N' subs: a query settles as
-        soon as every search relay it was sent to has echoed EOSE."""
-        if not sub_id.startswith("search_"):
+        """Called from _handle_eose for gsearch-family subs: a query settles
+        as soon as every relay it was sent to has echoed EOSE. A sequential
+        lookup whose current stage came back empty advances to the next stage
+        instead of settling (§2.1 'then, if empty')."""
+        qid = None
+        for q, p in getattr(self, "_search_pending", {}).items():
+            if p.get("sub_id") == sub_id:
+                qid = q
+                break
+        if qid is None:
             return
-        try:
-            qid = int(sub_id.split("_", 1)[1])
-        except ValueError:
-            return
-        p = getattr(self, "_search_pending", {}).get(qid)
-        if p is None:
-            return
+        p = self._search_pending[qid]
         p["eoses"] += 1
-        if p["eoses"] >= p["expected"]:
-            GLib.idle_add(self._finish_search, qid)
+        if p["eoses"] < p["expected"]:
+            return
+        if (
+            p.get("kind") == "lookup"
+            and p.get("sequential")
+            and p["stage"] + 1 < len(p["stages"])
+            and not p["results"]
+        ):
+            for r in p["relays"].values():
+                w = getattr(r, "_sub_watch", None)
+                if w:
+                    w.pop(p["sub_id"], None)
+            p["stage"] += 1
+            self._send_lookup_stage(qid)
+            return
+        GLib.idle_add(self._finish_search, qid)
 
     def _finish_search(self, qid):
         """Emit note-search-results once (idempotent: second call is a
-        no-op). Newest first — the UI shows a feed, not a history."""
+        no-op). Newest first — the UI shows a feed, not a history. Text
+        queries additionally run the §5.1/§5.2 quality pipeline here: mute
+        drop, match verification, and per-relay precision scoring (the
+        precision numerator counts match-verified events only — mute drop is
+        orthogonal to whether the relay actually matched)."""
         p = getattr(self, "_search_pending", {}).pop(qid, None)
         if p is None:
             return False
         for r in self.active_relays.values():
             w = getattr(r, "_sub_watch", None)
-            if w:
+            if w and p.get("sub_id"):
                 w.pop(p["sub_id"], None)
         events = sorted(
             p["results"].values(),
             key=lambda e: e.get("created_at", 0),
             reverse=True,
         )
+        if p.get("kind") == "search":
+            tokens = p.get("tokens") or []
+            verified = [ev for ev in events if search_core.event_matches(ev, tokens)]
+            muted = search_core.muted_pubkeys(self.db)
+            events = [ev for ev in verified if ev.get("pubkey") not in muted]
+            verified_ids = {ev["id"] for ev in verified}
+            scorer = search_core.PrecisionScorer()
+            report = {}
+            for url, ids in (p.get("per_relay") or {}).items():
+                kept_n = len(ids & verified_ids)
+                scorer.record(url, len(ids), kept_n)
+                report[url] = {
+                    "received": len(ids),
+                    "kept": kept_n,
+                    "precision": scorer.precision(url),
+                    "low_precision": scorer.is_low_precision(url),
+                }
+            self.search_quality_report = report
         self.emit("note-search-results", str(qid), json.dumps(events))
         return False
 
@@ -3608,18 +3775,29 @@ class NostrClient(GObject.Object):
         cadence — first connect, flag flip, own contacts-updated).
 
         Debounced at 60 s (login fires first-connect AND own
-        contacts-updated back to back); force=True bypasses for a flag flip."""
+        contacts-updated back to back); force=True bypasses for a flag flip.
+
+        GNOSTR-MAINSTALL: call sites dispatch this via GLib.idle_add, so the
+        body used to run ON the main thread — get_following_list fetchall
+        behind the shared Database lock plus a REQ per friend stalled the
+        loop during write bursts. The cheap flag/debounce checks stay on the
+        caller; the DB read + REQ fan-out run on a daemon worker (request_once
+        only enqueues onto the relay send queue — thread-safe by design)."""
         if not self.my_pubkey or not self._friend_bridge_on():
             return
         now = time.time()
         if not force and now - getattr(self, "_friend_bridge_ts", 0) < 60:
             return
         self._friend_bridge_ts = now
-        follows = self.db.get_following_list(self.my_pubkey) or []
-        for req_seq, filt in enumerate(
-            gnostr.nip51.friend_bridge_reqs(follows, self_pubkey=self.my_pubkey)
-        ):
-            self.request_once(f"friend_list_{req_seq}", filt)
+
+        def _worker():
+            follows = self.db.get_following_list(self.my_pubkey) or []
+            for req_seq, filt in enumerate(
+                gnostr.nip51.friend_bridge_reqs(follows, self_pubkey=self.my_pubkey)
+            ):
+                self.request_once(f"friend_list_{req_seq}", filt)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def get_ref_id(self, tags):
         for t in tags:
@@ -3728,10 +3906,15 @@ class NostrClient(GObject.Object):
     def _verify_batch(self, batch):
         from .verify import batch_verify, verify_event
 
+        # GNOSTR-MAINSTALL: ONE chunked existence query for the whole batch.
+        # The old per-event db.has_event took the shared Database lock once
+        # per event; during a relay write burst that saturated the lock and
+        # starved main-thread reads (FLX1 stalls up to 6.9 s).
+        eids = [ev["id"].lower() for ev, _ in batch]
+        known = self.db.has_events(eids)
         pending = []
-        for ev, url in batch:
-            eid = ev["id"].lower()
-            if eid in self.seen_events or self.db.has_event(eid):
+        for (ev, url), eid in zip(batch, eids):
+            if eid in self.seen_events or eid in known:
                 # Already carries a valid verdict (this session / persisted).
                 self._handle_event(ev, relay_url=url)
                 continue
@@ -6108,7 +6291,7 @@ class NostrClient(GObject.Object):
             self._trust_dead = False
             self._trust_zero_rounds = 0
             self._trust_fallback_used = False
-            self._trust_no_rank.clear()
+            self._rank_ttl.clear()
             self._trust_pending.clear()
             provider = trust_settings.trust_get("trust-shield-provider")
             if provider:
@@ -6168,18 +6351,30 @@ class NostrClient(GObject.Object):
                 author_pk in follows,
             )
         provider = trust_settings.trust_get("trust-shield-provider")
-        rank = None
-        row = self.db.get_trust_rank(provider, author_pk)
-        if row is not None:
-            rank = row["rank"]  # stale rank keeps deciding (no flicker)
-            if trust_shield.is_stale(
-                row["rank_updated"],
-                trust_settings.trust_get("trust-shield-max-age-days"),
-                time.time(),
-            ):
-                self._trust_note_pending(author_pk)
+        now = time.time()
+        hit, cached = self._rank_ttl.get(provider, author_pk, now)
+        if hit:
+            # §8.4 (curation-packs): a fresh in-memory entry — positive OR
+            # negative — short-circuits the DB read and the fetch trigger
+            # ('no fresh cache entry' IS the trigger; this is one).
+            rank = cached
         else:
-            self._trust_note_pending(author_pk)  # E3: absent != 0
+            rank = None
+            row = self.db.get_trust_rank(provider, author_pk)
+            if row is not None:
+                rank = row["rank"]  # stale rank keeps deciding (no flicker)
+                if trust_shield.is_stale(
+                    row["rank_updated"],
+                    trust_settings.trust_get("trust-shield-max-age-days"),
+                    now,
+                ):
+                    self._trust_note_pending(author_pk)
+                else:
+                    # Fresh DB row mirrors into the TTL cache so repeated
+                    # renders skip the read (§8.4 trigger contract).
+                    self._rank_ttl.put(provider, author_pk, rank, now)
+            else:
+                self._trust_note_pending(author_pk)  # E3: absent != 0
         return trust_shield.TrustShieldPolicy(
             trust_settings.trust_get("trust-shield-threshold"),
             follows,
@@ -6214,6 +6409,48 @@ class NostrClient(GObject.Object):
         a fresh launch re-collapses, spec §3.1)."""
         self._trust_revealed.add(author_pk)
 
+    def trust_shield_active(self):
+        """Public read of the scoring gate (flag AND provider AND relay) —
+        the Global Feed raw/filtered pill shows only while scoring is on."""
+        return self._trust_active()
+
+    def rank_display(self, author_pk):
+        """§8.5 (curation-packs P1): why-chip data for an author, or None
+        when there is nothing honest to show (scoring inactive, provider
+        dead this session, or no rank known). Returns
+        {rank, provider, name, npub, relay}: the chip renders
+        '⚖︎ <rank> · <name>', the tooltip attributes the score to the
+        provider npub + relay (S1: name = provider kind-0 name, fallback
+        npub…last6). Reads TTL first, DB second — never fires a fetch
+        (rendering must not have network side effects beyond the §8
+        trigger already run by trust_shield_decide)."""
+        if self._trust_dead or not self._trust_active():
+            return None
+        provider = trust_settings.trust_get("trust-shield-provider")
+        hit, rank = self._rank_ttl.get(provider, author_pk, time.time())
+        if not hit:
+            row = self.db.get_trust_rank(provider, author_pk)
+            rank = row["rank"] if row is not None else None
+        if rank is None:
+            return None
+        name = None
+        try:
+            prof = self.db.get_profile(provider)
+        except Exception:
+            prof = None
+        if prof:
+            name = prof.get("display_name") or prof.get("name")
+        npub = gnostr.nostr_utils.hex_to_npub(provider) or (provider[:8] + "...")
+        if not name:
+            name = "npub…" + npub[-6:]
+        return {
+            "rank": rank,
+            "provider": provider,
+            "name": name,
+            "npub": npub,
+            "relay": trust_settings.trust_get("trust-shield-relay"),
+        }
+
     def _trust_active(self):
         return bool(
             trust_settings.trust_get("trust-shield")
@@ -6227,8 +6464,13 @@ class NostrClient(GObject.Object):
         return self._trust_follows or set()
 
     def _trust_note_pending(self, author_pk):
-        if author_pk in self._trust_no_rank:
-            return  # provider already answered 'no rank' this session
+        hit, _ = self._rank_ttl.get(
+            trust_settings.trust_get("trust-shield-provider"),
+            author_pk,
+            time.time(),
+        )
+        if hit:
+            return  # fresh cache entry (positive or negative): no refetch
         self._trust_pending.add(author_pk)
         if len(self._trust_pending) >= 25:
             self._trust_flush()  # §4: batch size 25
@@ -6309,10 +6551,17 @@ class NostrClient(GObject.Object):
                     self._trust_batch_done,
                 )
                 return
+        now = time.time()
         for s in subjects:
             self._trust_pending.discard(s)
-            if self.db.get_trust_rank(provider, s) is None:
-                self._trust_no_rank.add(s)  # answered 'no rank': no refetch
+            row = self.db.get_trust_rank(provider, s)
+            if row is None:
+                # Answered 'no rank': negative TTL entry (§8.4 — negatives
+                # are load-bearing; without this the author re-triggers a
+                # batch REQ on every render).
+                self._rank_ttl.put(provider, s, None, now)
+            else:
+                self._rank_ttl.put(provider, s, row["rank"], now)
         if saved:
             self.emit("trust-ranks-updated", provider)
         if self._trust_pending:

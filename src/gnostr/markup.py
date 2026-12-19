@@ -65,6 +65,20 @@ def emphasis_to_pango(escaped_text):
     return _EMPHASIS_RE.sub(repl, escaped_text)
 
 
+def strip_emphasis(text):
+    """Plain-text render of the subset: emphasis markers removed, their body
+    kept (``**node**`` -> ``node``). Inverse of emphasis_to_pango's marker
+    handling — used by the search preview (§3.3) which renders plain text and
+    adds its own <b> highlight. Same never-guess rule: malformed markers stay
+    literal."""
+    if not any(m in text for pair in SUPPORTED_FEATURES.values() for m in pair):
+        return text
+    return _EMPHASIS_RE.sub(
+        lambda m: m.group("code") or m.group("bold") or m.group("italic"),
+        text,
+    )
+
+
 def apply_marker(text, start, end, feature):
     """Wrap [start,end) in the feature's markers; caret lands inside when empty.
 
