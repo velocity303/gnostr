@@ -144,7 +144,7 @@ class FakeWallet:
         self._publish_info_flag = publish_info
         self.info_event = vectors["v4_nwc_info_event"]
 
-    def transport_factory(self, url, on_event, on_connected):
+    def transport_factory(self, url, on_event, on_connected, on_closed=None):
         self._on_event = on_event
 
         class T:

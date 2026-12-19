@@ -10,6 +10,7 @@ on_test_nwc pattern).
 """
 
 import calendar
+import logging
 import time
 
 import gi
@@ -24,6 +25,8 @@ from gnostr.zaps.lnurl import (
     resolve_target,
     zapable_profile,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ZapReceiptsDialog(Adw.Dialog):
@@ -450,6 +453,10 @@ def _start_zap_with_backend(mw, pubkey, event, backend, goal_relays=None,
                 idle(lambda: _quota_toast(mw))
                 return
             except Exception as e:
+                # GNOSTR-NWC-RECONNECT scope 5: toast-only failures are
+                # undiagnosable (the blade17 stale-socket zap took a full
+                # forensic session) — always journal the real exception.
+                logger.warning("zap failed: %s", e, exc_info=True)
                 toast(_error_copy(e))
                 return
             toast(f"Zapped {prepared['sats']:,} sats")
