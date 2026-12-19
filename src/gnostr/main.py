@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import threading
 import time
 import traceback
 
@@ -125,6 +126,10 @@ class MainWindow(Adw.ApplicationWindow):
         self._shield_settings = _cs.watch_changes(self._on_shield_flag_changed)
         self._shield_state = None  # (own_state, active_records); rebuilt on demand
         self._shield_signature = None  # active coord tuple (rebind trigger)
+        # GNOSTR-MAINSTALL: mute-sets recompute runs off the main loop —
+        # debounce coalescer + single-flight guard (see _on_mute_sets_signal).
+        self._shield_recompute_pending = False
+        self._shield_recompute_inflight = False
         self._shield_rebind_pending = False
         self.client.connect("mute-list-updated", self._on_mute_list_updated)
         self.client.connect("mute-sets-updated", self._on_mute_sets_signal)
@@ -1803,6 +1808,63 @@ class MainWindow(Adw.ApplicationWindow):
     # every method below return before a db read or a REQ, so the app stays
     # byte-for-byte the pre-feature build (spec: flag-off assertion).
 
+    def _shield_read_state(self):
+        """Raw shield inputs: (coords, records, disabled, friends) or None
+        when both flags are off. Pure DB reads (lock-guarded) — safe to call
+        from a worker thread. GNOSTR-MAINSTALL split so the off-thread
+        recompute shares exactly the main-thread read path."""
+        from gnostr import shield_settings as cs
+
+        shield_on = cs.shield_get("community-shield")
+        bridge_on = cs.shield_get("friend-mute-bridge")
+        if not shield_on and not bridge_on:
+            return None
+        return (
+            self.db.get_subscribed_mute_sets() if shield_on else [],
+            self.db.get_mute_sets() if shield_on else {},
+            self.db.get_disabled_mute_sets() if shield_on else [],
+            self.db.get_friend_mute_lists() if bridge_on else {},
+        )
+
+    def _shield_signature_of(self, coords, records, disabled, friends):
+        """Applied-membership signature (subscription order, disabled
+        toggles, each set's created_at, each friend list's id)."""
+        return (
+            tuple(coords),
+            tuple(sorted(disabled)),
+            tuple(records.get(c, {}).get("created_at", 0) for c in coords),
+            tuple(
+                sorted(
+                    (lid, r.get("created_at", 0), r.get("id", ""))
+                    for lid, r in friends.items()
+                )
+            ),
+        )
+
+    def _shield_overlay_of(self, coords, records, disabled, friends):
+        """Overlay active records: subscribed sets then friend lists (house
+        priority order), through the total-cap guard."""
+        from gnostr import nip51
+
+        ordered = [records[c] for c in coords if c in records]
+        if friends:
+            ordered += [friends[lid] for lid in sorted(friends)]
+        active, _dropped, _total = nip51.overlay_sets(ordered, disabled)
+        return active
+
+    def _shield_compute_state(self):
+        """Full recompute as (state, signature) — or (None, None) when both
+        flags are off. Touches no memo fields, so GNOSTR-MAINSTALL runs it
+        on a worker thread; the Database lock makes the reads safe."""
+        raw = self._shield_read_state()
+        if raw is None:
+            return None, None
+        coords, records, disabled, friends = raw
+        signature = self._shield_signature_of(coords, records, disabled, friends)
+        active = self._shield_overlay_of(coords, records, disabled, friends)
+        state = (self.db.get_mute_state(), active) if active else None
+        return state, signature
+
     def _shield_active_sets(self):
         """Return (own_mute_state, active_set_records) for the current local
         state, or None when nothing is applied.
@@ -1819,33 +1881,13 @@ class MainWindow(Adw.ApplicationWindow):
         subscribed sets, so the house priority order (own list first) and the
         total-cap guard (overlay_sets) apply unchanged.
         """
-        from gnostr import nip51
-        from gnostr import shield_settings as cs
-
-        shield_on = cs.shield_get("community-shield")
-        bridge_on = cs.shield_get("friend-mute-bridge")
-        if not shield_on and not bridge_on:
+        raw = self._shield_read_state()
+        if raw is None:
             return None
-        coords = self.db.get_subscribed_mute_sets() if shield_on else []
-        records = self.db.get_mute_sets() if shield_on else {}
-        disabled = self.db.get_disabled_mute_sets() if shield_on else []
-        friends = self.db.get_friend_mute_lists() if bridge_on else {}
-        signature = (
-            tuple(coords),
-            tuple(sorted(disabled)),
-            tuple(records.get(c, {}).get("created_at", 0) for c in coords),
-            tuple(
-                sorted(
-                    (lid, r.get("created_at", 0), r.get("id", ""))
-                    for lid, r in friends.items()
-                )
-            ),
-        )
+        coords, records, disabled, friends = raw
+        signature = self._shield_signature_of(coords, records, disabled, friends)
         if signature != self._shield_signature:
-            ordered = [records[c] for c in coords if c in records]
-            if friends:
-                ordered += [friends[lid] for lid in sorted(friends)]
-            active, _dropped, _total = nip51.overlay_sets(ordered, disabled)
+            active = self._shield_overlay_of(coords, records, disabled, friends)
             self._shield_signature = signature
             self._shield_state = (self.db.get_mute_state(), active) if active else None
         return self._shield_state
@@ -1913,22 +1955,66 @@ class MainWindow(Adw.ApplicationWindow):
         membership and rebind the current feed only when it actually changed
         (a set landing that is not subscribed, or a content-only edit, does
         not churn the feed). Both flags off: return before any db read — the
-        signal is inert."""
+        signal is inert.
+
+        GNOSTR-MAINSTALL: the recompute used to run HERE on the main thread —
+        4-5 DB reads behind the shared Database lock, and the FLX1 stall
+        watchdog caught it blocking the loop for seconds during a relay
+        write burst. Now the signal only arms a 250 ms debounce (coalesces
+        the burst a relay flush produces); the recompute runs on a worker
+        thread and the memo install + rebind decision land back on main via
+        GLib.idle_add."""
         from gnostr import shield_settings as cs
 
         if not (
             cs.shield_get("community-shield") or cs.shield_get("friend-mute-bridge")
         ):
             return
-        before = (
-            tuple(r.get("coord") for r in self._shield_state[1])
-            if self._shield_state
-            else ()
-        )
-        state = self._shield_active_sets()
-        after = tuple(r.get("coord") for r in state[1]) if state else ()
-        if after != before:
-            self._schedule_shield_rebind()
+        if getattr(self, "_shield_recompute_pending", False) or getattr(
+            self, "_shield_recompute_inflight", False
+        ):
+            return  # coalesce: one recompute armed or in flight at a time
+        self._shield_recompute_pending = True
+
+        def _kick():
+            self._shield_recompute_pending = False
+            self._shield_recompute_async()
+            return False
+
+        GLib.timeout_add(250, _kick)
+
+    def _shield_recompute_async(self):
+        """Worker-thread recompute (GNOSTR-MAINSTALL): the DB reads happen
+        off the main loop; only the memo install and the rebind decision run
+        on main via GLib.idle_add."""
+        self._shield_recompute_inflight = True
+
+        def _worker():
+            try:
+                state, signature = self._shield_compute_state()
+            except Exception:
+                self._shield_recompute_inflight = False
+                return
+
+            def _install():
+                self._shield_recompute_inflight = False
+                if signature is None or signature == self._shield_signature:
+                    return False  # nothing changed (or flags flipped off)
+                before = (
+                    tuple(r.get("coord") for r in self._shield_state[1])
+                    if self._shield_state
+                    else ()
+                )
+                self._shield_signature = signature
+                self._shield_state = state
+                after = tuple(r.get("coord") for r in state[1]) if state else ()
+                if after != before:
+                    self._schedule_shield_rebind()
+                return False
+
+            GLib.idle_add(_install)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _on_shield_flag_changed(self, key=None):
         """community-shield / friend-mute-bridge switch flipped in Settings.

@@ -3576,18 +3576,29 @@ class NostrClient(GObject.Object):
         cadence — first connect, flag flip, own contacts-updated).
 
         Debounced at 60 s (login fires first-connect AND own
-        contacts-updated back to back); force=True bypasses for a flag flip."""
+        contacts-updated back to back); force=True bypasses for a flag flip.
+
+        GNOSTR-MAINSTALL: call sites dispatch this via GLib.idle_add, so the
+        body used to run ON the main thread — get_following_list fetchall
+        behind the shared Database lock plus a REQ per friend stalled the
+        loop during write bursts. The cheap flag/debounce checks stay on the
+        caller; the DB read + REQ fan-out run on a daemon worker (request_once
+        only enqueues onto the relay send queue — thread-safe by design)."""
         if not self.my_pubkey or not self._friend_bridge_on():
             return
         now = time.time()
         if not force and now - getattr(self, "_friend_bridge_ts", 0) < 60:
             return
         self._friend_bridge_ts = now
-        follows = self.db.get_following_list(self.my_pubkey) or []
-        for req_seq, filt in enumerate(
-            gnostr.nip51.friend_bridge_reqs(follows, self_pubkey=self.my_pubkey)
-        ):
-            self.request_once(f"friend_list_{req_seq}", filt)
+
+        def _worker():
+            follows = self.db.get_following_list(self.my_pubkey) or []
+            for req_seq, filt in enumerate(
+                gnostr.nip51.friend_bridge_reqs(follows, self_pubkey=self.my_pubkey)
+            ):
+                self.request_once(f"friend_list_{req_seq}", filt)
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def get_ref_id(self, tags):
         for t in tags:
@@ -3696,10 +3707,15 @@ class NostrClient(GObject.Object):
     def _verify_batch(self, batch):
         from .verify import batch_verify, verify_event
 
+        # GNOSTR-MAINSTALL: ONE chunked existence query for the whole batch.
+        # The old per-event db.has_event took the shared Database lock once
+        # per event; during a relay write burst that saturated the lock and
+        # starved main-thread reads (FLX1 stalls up to 6.9 s).
+        eids = [ev["id"].lower() for ev, _ in batch]
+        known = self.db.has_events(eids)
         pending = []
-        for ev, url in batch:
-            eid = ev["id"].lower()
-            if eid in self.seen_events or self.db.has_event(eid):
+        for (ev, url), eid in zip(batch, eids):
+            if eid in self.seen_events or eid in known:
                 # Already carries a valid verdict (this session / persisted).
                 self._handle_event(ev, relay_url=url)
                 continue
