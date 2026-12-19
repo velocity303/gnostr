@@ -30,6 +30,11 @@ from . import proxy_env
 from . import proxy_settings
 from .markup import emphasis_to_pango
 
+# GNOSTR-BOLT11: pasted-invoice detection (regex + decode guard, see
+# zaps/bolt11.py). A lnbc... token in post/thread text becomes a payable
+# card via _add_invoice_card(); the card itself is display-only.
+from .zaps.bolt11 import BOLT11_RE, Bolt11Error, decode_invoice
+
 # VID-DECODE-UX: translatable UI strings. At runtime gnostr.in calls
 # gettext.install('gnostr'), which binds a domain-aware `_` into builtins
 # before this module imports; capture it so the overlay label is translated.
@@ -663,8 +668,32 @@ class ContentRenderer:
                             (None, emphasis_to_pango(GLib.markup_escape_text(trailing)))
                         )
                 else:
+                    # GNOSTR-BOLT11: pasted BOLT-11 invoices become payable
+                    # cards (display-only; payment needs an explicit confirm
+                    # tap on the card — see ui/invoice_card.py). The decode
+                    # guard keeps look-alike tokens plain text; the raw lnbc
+                    # blob a card replaces never renders as text.
+                    pos = 0
+                    for m in BOLT11_RE.finditer(part):
+                        try:
+                            decoded = decode_invoice(m.group(1))
+                        except Bolt11Error:
+                            continue  # look-alike: stays inside the tail text
+                        text_fragments.append(
+                            (
+                                None,
+                                emphasis_to_pango(
+                                    GLib.markup_escape_text(part[pos : m.start()])
+                                ),
+                            )
+                        )
+                        flush_text()
+                        ContentRenderer._add_invoice_card(
+                            box, m.group(1), decoded, window_ref, post_widget_ref
+                        )
+                        pos = m.end()
                     text_fragments.append(
-                        (None, emphasis_to_pango(GLib.markup_escape_text(part)))
+                        (None, emphasis_to_pango(GLib.markup_escape_text(part[pos:])))
                     )
             flush_text()
 
@@ -827,6 +856,30 @@ class ContentRenderer:
             )
         except Exception as e:
             print(f"[Renderer] Naddr Card Render Error: {e}")
+
+    @staticmethod
+    def _add_invoice_card(box, invoice_str, decoded, window_ref, post_widget_ref=None):
+        """Inline payable card for a pasted BOLT-11 invoice (GNOSTR-BOLT11).
+
+        Display-only by contract: the card holds no wallet access at all —
+        its single payment path opens from an explicit confirm tap on the
+        card and confirms again in InvoiceConfirmDialog before the shipped
+        NWC backend (NWCBackend.pay_invoice) is ever called. See
+        ui/invoice_card.py and the hard-rule source pins in
+        tests/test_bolt11_card.py.
+        """
+        from .ui.invoice_card import InvoiceCard  # lazy: the widget module imports gi
+
+        try:
+            card = InvoiceCard(window_ref, invoice_str, decoded)
+        except Exception as e:  # one bad card must not kill the whole post
+            print(f"[Renderer] invoice card error: {e}")
+            return
+        box.append(card)
+        if post_widget_ref is not None:
+            if not hasattr(post_widget_ref, "invoice_cards"):
+                post_widget_ref.invoice_cards = []
+            post_widget_ref.invoice_cards.append(card)
 
     @staticmethod
     def _build_quote_card(

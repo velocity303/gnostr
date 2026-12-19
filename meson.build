@@ -294,6 +294,12 @@ if xvfb_run.found() and gtk_python.found()
   test('test_event_explain_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_event_explain_gtk_real.py'],
     timeout: 120)
+  # GNOSTR-BOLT11 real-GTK harness: real InvoiceCard/InvoiceConfirmDialog/
+  # InvoiceQRDialog objects; proves confirm-before-pay ordering, dismiss==
+  # cancel, and exactly-one dispatch with the invoice amount (fake backend).
+  test('test_invoice_card_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_invoice_card_gtk_real.py'],
+    timeout: 120)
 endif
   test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)
   test('test_event_explain', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_event_explain.py'], env: test_env, timeout: 120)
