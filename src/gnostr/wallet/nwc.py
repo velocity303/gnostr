@@ -134,6 +134,7 @@ class NWCBackend(WalletBackend):
         self._info = None  # cached get_info DTO
         self._capabilities = None  # advertised method list (None = unknown)
         self._encryption = None  # "nip44" | "nip04"
+        self._nip04_raw_key = False  # pynostr-era wallets key nip04 with raw x
         self._info_waiter = None
 
     # -- connection lifecycle --------------------------------------------------
@@ -180,9 +181,14 @@ class NWCBackend(WalletBackend):
 
     def _apply_info_event(self, event):
         methods = (event.get("content") or "").split()
-        enc = _tag_value(event, "encryption") or "nip44_v2"
+        enc_tag = _tag_value(event, "encryption")
+        enc = enc_tag or ""
         self._capabilities = methods
         self._encryption = "nip04" if "nip44_v2" not in enc else "nip44"
+        # A wallet with no encryption tag predates NIP-47 v2 capability
+        # advertising; the pynostr-era legacy wallets (LNbits nwcprovider)
+        # also key NIP-04 with the raw ECDH x (no sha256).
+        self._nip04_raw_key = not enc_tag
         # NIP-47 info content varies by wallet: JSON object (alias/color) or a
         # bare space-separated method list (fixture form). Accept both.
         try:
@@ -229,6 +235,7 @@ class NWCBackend(WalletBackend):
         if event is None:
             # No info event: legacy wallet — assume nip04, no method list.
             self._encryption = "nip04"
+            self._nip04_raw_key = True
             self._capabilities = None
             return None
         self._apply_info_event(event)
@@ -248,7 +255,12 @@ class NWCBackend(WalletBackend):
 
     def _encrypt(self, plaintext):
         if self._encryption == "nip04":
-            return nip04.nip04_encrypt(plaintext, self.secret, self.wallet_pubkey)
+            return nip04.nip04_encrypt(
+                plaintext,
+                self.secret,
+                self.wallet_pubkey,
+                raw_key=self._nip04_raw_key,
+            )
         conv = nip44.get_conversation_key(
             bytes.fromhex(self.secret), bytes.fromhex(self.wallet_pubkey)
         )
