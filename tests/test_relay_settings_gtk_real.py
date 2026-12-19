@@ -117,6 +117,22 @@ class _FakeDb:
     def get_disabled_mute_sets(self):
         return set()
 
+    def get_friend_mute_lists(self):
+        # friend-bridge builder (dialogs._rebuild_friend_bridge_rows):
+        # no resolved lists in the harness — the group renders empty.
+        return {}
+
+    def get_mute_state(self):
+        # dialogs._muted_count_text: aggregate mute state; harness renders 0.
+        return {}
+
+    def get_profile(self, _pubkey):
+        # No cached profiles in the harness — callers handle None.
+        return None
+
+    def zaps_received(self, _pubkey):
+        return []
+
 
 class FakeClient:
     """Duck-typed NostrClient for the settings window."""

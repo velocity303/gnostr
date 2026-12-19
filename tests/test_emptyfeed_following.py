@@ -153,6 +153,13 @@ def _fake_mw(contacts, pub_key=PUB):
     mw.client = SimpleNamespace(
         subscribe=lambda *a, **k: mw.subs.append(a),
         subscribe_zaps=lambda lst: mw.zaps.append(list(lst)),
+        # GNOSTR-OUTBOX: switch_feed now routes the following REQ through
+        # client.subscribe_following; mirror its flat-mode (outbox OFF)
+        # behavior so the 'sub_following' assertion below still holds.
+        subscribe_following=lambda contacts, limit=50: mw.subs.append(
+            ("sub_following", {"kinds": [1], "authors": list(contacts),
+                               "limit": limit})
+        ),
     )
     mw.feed_view = _FakeFeedView()
     mw.discovery_shown = 0

@@ -274,6 +274,33 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             self._log_lines.appendleft(line)
         self._render_log()
 
+        # GNOSTR-OUTBOX: NIP-65 outbox read mode. OFF (the default) keeps
+        # flat mode byte-for-byte; ON resolves each author's write relays
+        # from their kind-10002 and targets reads there, with the general
+        # read set as the timeout fallback. Experimental until proven on
+        # real hardware — hence the explicit opt-in.
+        from . import outbox as outbox_mod
+
+        self.outbox_group = Adw.PreferencesGroup(
+            title="Outbox mode (experimental)",
+            description=(
+                "Read each author from their own write relays (NIP-65) "
+                "instead of every relay. Falls back to your relays when an "
+                "author has no relay list."
+            ),
+        )
+        self.outbox_row = Adw.SwitchRow(title="Outbox mode")
+        self.outbox_row.set_active(bool(outbox_mod.outbox_get("outbox-mode")))
+        # AdwSwitchRow state signal is notify::active (house rule).
+        self.outbox_row.connect("notify::active", self._on_outbox_toggled)
+        self.outbox_group.add(self.outbox_row)
+        self.relays_page.add(self.outbox_group)
+
+    def _on_outbox_toggled(self, switch, _pspec):
+        from . import outbox as outbox_mod
+
+        outbox_mod.outbox_set("outbox-mode", switch.get_active())
+
     def on_relay_log_line(self, _client, line):
         self._log_lines.appendleft(str(line))
         self._render_log()

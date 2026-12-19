@@ -32,6 +32,7 @@ install_data(
     'relay_sentinel.py',
     'auth42.py',
     'relay_entries.py',
+    'outbox.py',
     'groups.py',
     'longform.py',
     'goals.py',
