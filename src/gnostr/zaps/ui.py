@@ -401,14 +401,20 @@ def _start_zap_with_backend(mw, pubkey, event, backend, goal_relays=None,
     from gnostr.zaps.send import ZapFlow
 
     if backend is None:
+        # Diagnosability (GNOSTR-ZAPFETCH): this path was a silent transient
+        # toast — a zap that never happened left zero log lines (blade17
+        # forensics 2026-12-18: "no payment, no log, empty zap_ledger").
+        print(f"⚠️ zap blocked: no NWC wallet configured (recipient {pubkey[:8]})")
         mw.add_toast(
             Adw.Toast(title="No wallet connected — add an NWC URI in Settings → Wallet")
         )
         return
 
     prof = mw.db.get_profile(pubkey) or {}
-    lnurl = resolve_target(prof)
-    if not lnurl:
+    lnurl = resolve_target(prof) if prof else None
+    if prof and not lnurl:
+        # Profile present but carries no lud16/lud06 — genuinely not zapable.
+        print(f"⚠️ zap blocked: recipient {pubkey[:8]} profile has no LNURL")
         mw.add_toast(Adw.Toast(title="recipient doesn't support zaps"))
         return
 
@@ -496,6 +502,24 @@ def _start_zap_with_backend(mw, pubkey, event, backend, goal_relays=None,
 
     # Gate first: metadata fetch off-thread, sheet opens only if zapable.
     def gate_worker():
+        nonlocal lnurl, name
+        if not lnurl:
+            # GNOSTR-ZAPFETCH: no local kind-0 at all — fetch it from the
+            # configured relays (bounded ~5 s) before declaring the
+            # recipient not-zapable. The recipient may simply never have
+            # appeared in a window that fetched profiles (live bug
+            # 2026-12-18: valid recipient, empty local profiles row, zap
+            # silently dead-ended here).
+            fetched = mw.client.fetch_profile_now(pubkey, timeout=5.0)
+            lnurl = resolve_target(fetched or {})
+            if not lnurl:
+                print(
+                    f"⚠️ zap blocked: recipient {pubkey[:8]} kind-0 "
+                    "unfetchable (no LNURL after relay fetch)"
+                )
+                toast("recipient doesn't support zaps")
+                return
+            name = recipient_display_name(mw.db, pubkey)
         try:
             meta = fetch_metadata(lnurl)
         except ZapError as e:

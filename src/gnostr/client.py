@@ -1320,6 +1320,18 @@ class NostrClient(GObject.Object):
         self._zap_seen_set = set()
         self._zap_meta_negative = {}  # recipient_pk -> monotonic expiry
         self._zap_reject_logged = {}  # reason prefix -> monotonic
+        # GNOSTR-ZAPFETCH: 9735s whose recipient kind-0 is missing park here
+        # (event_id -> (ev, recipient_pk, monotonic deadline)) instead of a
+        # permanent reject; one bounded waiter thread per recipient fetches
+        # the profile and re-queues the receipts when it lands.
+        self._zap_meta_park = {}
+        self._zap_meta_park_lock = threading.Lock()
+        self._zap_meta_fetching = set()  # pubkeys with a waiter in flight
+        # GNOSTR-ZAPFETCH: kind-0 fetches requested while zero relays were
+        # active (startup race: the feed hydrates from the DB before the
+        # first relay object exists; also a full disconnect). Drained on the
+        # next relay CONNECTED edge in _handle_status.
+        self._profile_fetch_pending = set()
         # gnostr-startup-2: batched ingestion buffer (see _buffer_event).
         # Reader threads append plain events here; they land in the DB in
         # ONE executemany+commit per flush window instead of one fsync each.
@@ -2214,26 +2226,163 @@ class NostrClient(GObject.Object):
             self._zap_meta_negative[recipient_pk] = time.monotonic() + 900
             return None
 
+    ZAP_META_PARK_TTL_S = 300.0  # a parked receipt waits this long for kind-0
+    ZAP_META_PARK_MAX = 256  # bounded: a spam flood cannot grow the park
+
     def _process_zap_receipt(self, ev):
         """Off-main-thread §1.4 gate for one 9735 (see _handle_event)."""
         try:
             from .zaps.receipt import process_9735
 
+            recipient = None
+            for t in ev.get("tags", []) if isinstance(ev, dict) else []:
+                if len(t) >= 2 and t[0] == "p":
+                    recipient = t[1]
+                    break
+            # GNOSTR-ZAPFETCH: an unknown recipient is not a permanent
+            # reject — park the receipt, fetch the recipient's kind-0
+            # off-thread, and re-verify when it lands (bounded TTL). Only
+            # a full park falls through to the normal rejection below.
+            if recipient and not self.db.get_profile(recipient):
+                if self._park_zap_for_profile(ev, recipient):
+                    return
             info, reason = process_9735(
                 ev, self.db, metadata_lookup=self._zap_metadata_lookup
             )
             if info is not None:
                 GLib.idle_add(self.emit, "zap-received", json.dumps(info))
-            else:
-                # Rate-limit: spam floods print the same reason hundreds
-                # of times (one line per reason per minute).
-                prefix = (reason or "?").split(":")[0]
-                now = time.monotonic()
-                if now - self._zap_reject_logged.get(prefix, -60) >= 60:
-                    self._zap_reject_logged[prefix] = now
-                    print(f"🚫 zap receipt rejected: {reason}")
+                return
+            # GNOSTR-ZAPFETCH (blade17 forensics 2026-12-18): a rule-1
+            # signer mismatch WITH metadata present is the stale-provider-
+            # key signature — primal rotated its LNURL nostrPubkey and the
+            # 1 h metadata cache kept the old one (Amethyst rejects the same
+            # receipt on the same host). Bust the cache, refetch once, and
+            # re-verify before rejecting.
+            if reason and reason.startswith("rule 1: signer"):
+                info = self._zap_rule1_retry(ev, recipient)
+                if info is not None:
+                    GLib.idle_add(self.emit, "zap-received", json.dumps(info))
+                    return
+                reason += " (refetched nostrPubkey, still mismatched)"
+            # Rate-limit: spam floods print the same reason hundreds
+            # of times (one line per reason per minute). The recipient
+            # pubkey makes the line attributable (GNOSTR-ZAPFETCH).
+            prefix = (reason or "?").split(":")[0]
+            now = time.monotonic()
+            if now - self._zap_reject_logged.get(prefix, -60) >= 60:
+                self._zap_reject_logged[prefix] = now
+                print(f"🚫 zap receipt rejected [{(recipient or '?')[:8]}]: {reason}")
         except Exception as e:
             print(f"❌ zap receipt handling failed: {e}")
+
+    def _park_zap_for_profile(self, ev, recipient_pk):
+        """GNOSTR-ZAPFETCH: park one 9735 whose recipient kind-0 is missing
+        and start (once per recipient) a waiter that fetches the profile and
+        re-queues the receipt when it lands. Returns True when the receipt
+        is parked (handled), False when the park is full and the caller must
+        reject normally."""
+        eid = ev.get("id") or ""
+        with self._zap_meta_park_lock:
+            if eid in self._zap_meta_park:
+                return True
+            if len(self._zap_meta_park) >= self.ZAP_META_PARK_MAX:
+                return False
+            self._zap_meta_park[eid] = (
+                ev,
+                recipient_pk,
+                time.monotonic() + self.ZAP_META_PARK_TTL_S,
+            )
+            start = recipient_pk not in self._zap_meta_fetching
+            if start:
+                self._zap_meta_fetching.add(recipient_pk)
+        if start:
+            threading.Thread(
+                target=self._zap_meta_fetch_waiter, args=(recipient_pk,), daemon=True
+            ).start()
+        return True
+
+    def _zap_meta_fetch_waiter(self, recipient_pk):
+        """One thread per recipient with parked receipts (GNOSTR-ZAPFETCH).
+
+        Fetches the kind-0 once (bounded), then polls: when the profile
+        lands, every parked receipt is re-queued for normal verification;
+        when a park entry's deadline passes it is dropped with the usual
+        attributable rejection log. The fetching flag is cleared under the
+        park lock together with the exit decision, so a concurrent park can
+        never orphan an entry without a waiter."""
+        try:
+            self.fetch_profile_now(recipient_pk, timeout=5.0)
+            while True:
+                time.sleep(0.5)
+                requeue = []
+                expired_n = 0
+                done = False
+                with self._zap_meta_park_lock:
+                    mine = {
+                        eid: ent
+                        for eid, ent in self._zap_meta_park.items()
+                        if ent[1] == recipient_pk
+                    }
+                    if not mine:
+                        self._zap_meta_fetching.discard(recipient_pk)
+                        return
+                    now = time.monotonic()
+                    landed = self.db.get_profile(recipient_pk) is not None
+                    expired = [eid for eid, ent in mine.items() if ent[2] <= now]
+                    for eid in expired:
+                        self._zap_meta_park.pop(eid, None)
+                    if landed:
+                        for eid in mine:
+                            self._zap_meta_park.pop(eid, None)
+                        requeue = [ent[0] for ent in mine.values()]
+                        done = True
+                    elif not (set(mine) - set(expired)):
+                        expired_n = len(expired)
+                        done = True
+                    if done:
+                        self._zap_meta_fetching.discard(recipient_pk)
+                if done:
+                    if expired_n:
+                        print(
+                            f"🚫 zap receipt rejected [{recipient_pk[:8]}]: "
+                            "rule 1: recipient LNURL metadata unavailable "
+                            "(kind-0 fetch found none)"
+                        )
+                    for ev in requeue:
+                        self._zap_queue.put(ev)
+                    return
+        except Exception:
+            with self._zap_meta_park_lock:
+                self._zap_meta_fetching.discard(recipient_pk)
+
+    def _zap_rule1_retry(self, ev, recipient_pk):
+        """GNOSTR-ZAPFETCH: force-refetch the recipient's LNURL metadata
+        (busting the 1 h cache) and re-verify once. Returns the verified
+        info or None. The provider may have rotated its nostrPubkey since
+        the cached fetch — a stale key must not reject a valid receipt
+        forever."""
+        try:
+            from .zaps import lnurl as _lnurl
+            from .zaps.receipt import process_9735
+
+            prof = self.db.get_profile(recipient_pk) if recipient_pk else None
+            if not prof:
+                return None
+            target = _lnurl.resolve_target(prof)
+            if not target:
+                return None
+            fresh = _lnurl.fetch_metadata(target, force=True)["nostrPubkey"]
+            info, _reason = process_9735(
+                ev, self.db, metadata_lookup=lambda pk: fresh
+            )
+            if info is not None:
+                print(
+                    f"♻️ zap receipt accepted after nostrPubkey refetch "
+                    f"[{(recipient_pk or '?')[:8]}]"
+                )
+            return info
+        except Exception:
+            return None
 
     # --- infinite-scroll phase 2: history backfill ---
     BACKFILL_MIN_INTERVAL = 2.0  # s between backfill REQs (relay courtesy)
@@ -5104,6 +5253,14 @@ class NostrClient(GObject.Object):
         # reach _handle_status via GLib.idle_add from the socket thread).
         if status.status == "CONNECTED":
             self.emit("relay-connected", url)
+            # GNOSTR-ZAPFETCH: kind-0 lookups deferred while no relay was
+            # active go out now (main thread; fetch_profile is non-blocking
+            # and re-checks the TTL itself).
+            pending = getattr(self, "_profile_fetch_pending", None)
+            if pending:
+                for pk in list(pending):
+                    pending.discard(pk)
+                    self.fetch_profile(pk)
 
     def fetch_contacts(self):
         if self.my_pubkey:
@@ -5282,11 +5439,51 @@ class NostrClient(GObject.Object):
             and (now - self.requested_profiles[pubkey]) < ttl
         ):
             return
+        if not self.active_relays:
+            # GNOSTR-ZAPFETCH source fix: zero relay objects exist (startup
+            # race — the feed hydrates from the DB before the first relay is
+            # added — or a full disconnect). Issuing nothing here while still
+            # marking the TTL poisoned the cache for the whole window: the
+            # widgets were already built and never re-triggered the lookup,
+            # so the author's kind-0 was never fetched (dead zap + rejected
+            # receipts downstream). Defer instead; _handle_status drains on
+            # the next CONNECTED edge.
+            if len(self._profile_fetch_pending) < 512:
+                self._profile_fetch_pending.add(pubkey)
+            return
         self.requested_profiles[pubkey] = now
         for r in self.active_relays.values():
             r.request_once(
                 f"meta_{pubkey[:8]}", {"kinds": [0], "authors": [pubkey], "limit": 1}
             )
+
+    def fetch_profile_now(self, pubkey, timeout=5.0):
+        """GNOSTR-ZAPFETCH: force a kind-0 REQ for `pubkey` and BLOCK until
+        the profile lands in the DB or `timeout` elapses. Unlike
+        fetch_profile this ignores the TTL cache — the zap send gate needs a
+        definitive answer, not a fire-and-forget. Off-main-thread only (it
+        polls). Returns the profile dict or None; never raises."""
+        try:
+            prof = self.db.get_profile(pubkey)
+            if prof:
+                return prof
+            if not self.active_relays:
+                return None
+            self.requested_profiles[pubkey] = time.time()
+            for r in self.active_relays.values():
+                r.request_once(
+                    f"meta_{pubkey[:8]}",
+                    {"kinds": [0], "authors": [pubkey], "limit": 1},
+                )
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                time.sleep(0.05)
+                prof = self.db.get_profile(pubkey)
+                if prof:
+                    return prof
+        except Exception:
+            return None
+        return None
 
     def fetch_external_identities(self, pubkey, ttl=600):
         """Request a user's NIP-39 external identities (kind 10011)."""
