@@ -202,12 +202,15 @@ class _MockSocksServer:
         self.target_port = None
         self.sock = socket.socket()
         self.sock.bind(("127.0.0.1", 0))
+        # listen BEFORE the accept thread starts: a bound-but-not-listening
+        # socket refuses connections, and under CI load the thread could lose
+        # the race against the test's immediate connect (run 785 flake).
+        self.sock.listen(1)
         self.port = self.sock.getsockname()[1]
         self.thread = threading.Thread(target=self._serve, daemon=True)
         self.thread.start()
 
     def _serve(self):
-        self.sock.listen(1)
         self.sock.settimeout(10)
         try:
             conn, _ = self.sock.accept()

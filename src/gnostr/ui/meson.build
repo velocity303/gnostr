@@ -14,6 +14,7 @@ install_data(
     'followers_list_view.py',
     'muted_list_view.py',
     'nav.py',
+    'event_explain_dialog.py',
     'dm_inbox_view.py',
     'dm_recipient_view.py',
     'dm_thread_view.py',

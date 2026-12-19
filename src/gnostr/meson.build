@@ -22,6 +22,7 @@ install_data(
     'nip49.py',
     'nostr_utils.py',
     'vocab.py',
+    'event_explain.py',
     # NIPW1126-P1: relay capability sentinel + NIP-51 pure planner (gi-free)
     'nip51.py',
     'relay_sentinel.py',

@@ -544,6 +544,21 @@
    "file": null,
    "technical": "imported",
    "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "explain_event_title": {
+   "file": null,
+   "technical": "Explain this event",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "copy_post_item": {
+   "file": null,
+   "technical": "Copy post",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
+  },
+  "copy_event_json_item": {
+   "file": null,
+   "technical": "Copy event JSON",
+   "note": "new affordance copy introduced by the vocabulary pass itself"
   }
  },
  "friendly_token_scan": {
@@ -559,7 +574,7 @@
    "EOSE",
    "CLOSED"
   ],
-  "friendly_forms_scanned": 119,
+  "friendly_forms_scanned": 122,
   "parenthetical_mentions_allowed": [
    {
     "key": "net_status",
