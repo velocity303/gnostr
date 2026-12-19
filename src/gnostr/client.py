@@ -5802,10 +5802,11 @@ class NostrClient(GObject.Object):
         entry = gnostr.relay_entries.entry_for(entries, url)
         if not entry:
             return ""
-        abbr = {"read": "r", "write": "w", "dm": "d"}
-        # search/sync have no log abbreviation (local flags); .get keeps an
-        # entry carrying them from KeyError-ing the activity log.
-        return "[" + "".join(abbr.get(r, "") for r in entry.get("roles") or []) + "]"
+        abbr = {"read": "r", "write": "w", "dm": "d", "search": "s", "sync": "y"}
+        # search/sync get visible abbreviations (they open real connections);
+        # an unknown future role falls back to its first letter, so a new
+        # role can never KeyError the activity log or silently vanish from it.
+        return "[" + "".join(abbr.get(r, r[0]) for r in entry.get("roles") or []) + "]"
 
     def dm_relay_defaults(self):
         """Own DM relays default: up to 2 of the user's configured relays

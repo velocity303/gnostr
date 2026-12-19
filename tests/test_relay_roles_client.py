@@ -546,6 +546,21 @@ def test_role_tag_shape():
     assert legacy._role_tag("wss://x.example") == ""
 
 
+def test_role_tag_search_sync_and_unknown_roles():
+    """FLX1 hotfix: entries carrying the search role crashed _role_tag
+    with KeyError: 'search' (abbr map predated search/sync roles)."""
+    c = FakeClient()
+    c.relay_entries = [
+        {"url": "wss://s.example", "roles": ["read", "search"], "enabled": True},
+        {"url": "wss://y.example", "roles": ["sync"], "enabled": True},
+        {"url": "wss://z.example", "roles": ["read", "weird"], "enabled": True},
+    ]
+    assert c._role_tag("wss://s.example") == "[rs]"
+    assert c._role_tag("wss://y.example") == "[y]"
+    # unknown role falls back to its first letter instead of raising
+    assert c._role_tag("wss://z.example") == "[rw]"
+
+
 def test_status_log_line_carries_role_tag():
     c = _client_with_entries()
     status = types.SimpleNamespace(status="CONNECTED")
