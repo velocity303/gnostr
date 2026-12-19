@@ -1730,10 +1730,11 @@ class MainWindow(Adw.ApplicationWindow):
         if feed_type == "following" and self.pub_key:
             contacts = self.db.get_following_list(self.pub_key)
             if contacts:
-                self.client.subscribe(
-                    "sub_following",
-                    {"kinds": [1], "authors": contacts[:300], "limit": 50},
-                )
+                # GNOSTR-OUTBOX: entry point moved into the client so the
+                # flat vs outbox fan-out decision (with its socket budget)
+                # lives next to the resolver it uses. Outbox OFF: identical
+                # authors-filter REQ to every read relay.
+                self.client.subscribe_following(contacts, limit=50)
             # Zap receipts for everyone in the feed + self (spec §1.4
             # subscription). Runs even with no contacts: own zaps still land.
             self.client.subscribe_zaps(contacts + [self.pub_key])

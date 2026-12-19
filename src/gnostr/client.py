@@ -1408,6 +1408,14 @@ class NostrClient(GObject.Object):
         self.dm_relay_cache = {}
         # peer -> [callbacks waiting on the open kind-10050 lookup]
         self._dm_relay_waiters = {}
+        # GNOSTR-OUTBOX (NIP-65 outbox read model): pubkey -> (ts, [write
+        # urls]) TTL cache, pubkey -> [callbacks on an open 10002 lookup],
+        # indexers connected ONLY for outbox resolution (closed when the
+        # last lookup settles), and the in-flight lookup count.
+        self._outbox_cache = {}
+        self._outbox_waiters = {}
+        self._outbox_transient = set()
+        self._outbox_inflight = 0
         # P4 batch probe state: token -> batch dict, sub_id -> token
         self._dm_status_batches = {}
         self._dm_status_by_sub = {}
@@ -3928,6 +3936,12 @@ class NostrClient(GObject.Object):
                 _store = getattr(self, "_store_peer_relay_list", None)
                 if callable(_store):
                     _store(pubkey, parsed, ev.get("created_at"))
+                # GNOSTR-OUTBOX: every observed peer 10002 refreshes the
+                # outbox TTL cache and settles open lookups (getattr guard,
+                # same rule — fakes predating the outbox methods unchanged).
+                _note = getattr(self, "_note_peer_10002_outbox", None)
+                if callable(_note):
+                    _note(pubkey)
 
         elif kind == 10050:
             # NIP-17 DM relays: settle any open lookup for this author and
@@ -4058,6 +4072,171 @@ class NostrClient(GObject.Object):
             return None
         roles = entry.get("roles")
         return dict(roles) if isinstance(roles, dict) and roles else None
+
+    # --- GNOSTR-OUTBOX: NIP-65 outbox read model ----------------------------
+
+    def outbox_enabled(self):
+        """NIP-65 outbox read mode toggle (GSettings `outbox-mode`, default
+        OFF). OFF = flat mode: every read REQ goes to the read-role set —
+        byte-for-byte the pre-outbox behavior (house flag-off rule)."""
+        try:
+            return bool(gnostr.outbox.outbox_get("outbox-mode"))
+        except Exception:
+            return False
+
+    def resolve_outbox(self, pubkey, callback):
+        """Resolve an author's NIP-65 write relays without blocking the caller.
+
+        Fresh TTL cache -> callback on the next idle tick. Open lookup ->
+        join its waiter list. A marker-parsed 10002 already observed for
+        this peer short-circuits the network entirely. Otherwise fire a
+        one-shot kind-10002 REQ at the read relays AND the fallback NIP-65
+        indexers (connected on demand, closed again when the last lookup
+        settles), armed with the 5 s resolve budget: relays without the
+        event answer only with EOSE, so the timeout IS the 'no 10002'
+        signal (callback gets None -> caller uses the general read set).
+        Same TTL/waiter/timeout pattern as resolve_dm_relays (kind 10050).
+        """
+        ob = gnostr.outbox
+        cached = gnostr.outbox.outbox_cache_get(self._outbox_cache, pubkey)
+        if cached is not None:
+            GLib.idle_add(callback, cached)
+            return
+        waiters = self._outbox_waiters.get(pubkey)
+        if waiters is not None:
+            waiters.append(callback)
+            return
+        roles = self.get_peer_relay_roles(pubkey)
+        if roles:
+            urls = ob.write_relays_from_roles(roles)
+            if urls:
+                ob.outbox_cache_put(self._outbox_cache, pubkey, urls)
+                GLib.idle_add(callback, urls)
+                return
+        self._outbox_waiters[pubkey] = [callback]
+        self._outbox_inflight += 1
+        filt = {"kinds": [10002], "authors": [pubkey], "limit": 1}
+        sub_id = f"outbox_{pubkey[:8]}"
+        self.request_once(sub_id, filt)
+        for url in ob.FALLBACK_INDEXERS:
+            if url not in self.active_relays:
+                self.add_relay_connection(url)
+                self._outbox_transient.add(url)
+            r = self.active_relays.get(url)
+            if r is not None:
+                r.request_once(sub_id, filt)
+        try:
+            GLib.timeout_add(ob.OUTBOX_TIMEOUT_MS, self._outbox_timeout, pubkey)
+        except Exception:
+            # No main loop to arm the timeout on (headless): the lookup can
+            # still resolve via _handle_event; tests drive the timeout
+            # directly, same as the 10050 lookup.
+            pass
+
+    def _outbox_timeout(self, pubkey):
+        """Timeout tick: an unresolved lookup means no 10002 inside the
+        resolve budget — settle with None (general read set fallback). A
+        lookup the ingest already settled is a no-op (idempotent settle)."""
+        if pubkey in self._outbox_waiters:
+            self._settle_outbox(pubkey, None)
+        return False  # one-shot
+
+    def _settle_outbox(self, pubkey, urls):
+        """Settle an open kind-10002 lookup (write-relay list, or None).
+        Only the first settle of a lookup does anything — the ingest hook
+        and the timeout race, and the loser must not double-decrement the
+        in-flight count (that would close shared indexers while another
+        lookup is still open). Positives cache with TTL; negatives are
+        never cached (a peer can add a 10002 at any time). When the last
+        in-flight lookup settles, indexers connected only for outbox
+        resolution are closed again — transient sockets never linger on
+        the Librem 5."""
+        waiters = self._outbox_waiters.pop(pubkey, None)
+        if waiters is None:
+            return
+        gnostr.outbox.outbox_cache_put(self._outbox_cache, pubkey, urls)
+        self._outbox_inflight = max(0, self._outbox_inflight - 1)
+        if self._outbox_inflight == 0 and self._outbox_transient:
+            for url in list(self._outbox_transient):
+                r = self.active_relays.pop(url, None)
+                if r is not None:
+                    r.close()
+            self._outbox_transient.clear()
+        for cb in waiters:
+            GLib.idle_add(cb, list(urls) if urls else None)
+
+    def _note_peer_10002_outbox(self, pubkey):
+        """Called from _handle_event after a peer 10002 is stored: refresh
+        the outbox TTL cache from the marker-parsed list and settle any
+        open lookup for that author. A read-markers-only list refreshes
+        nothing (no write relays = general read set stands)."""
+        roles = self.get_peer_relay_roles(pubkey)
+        if not roles:
+            return
+        urls = gnostr.outbox.write_relays_from_roles(roles)
+        if not urls:
+            return
+        gnostr.outbox.outbox_cache_put(self._outbox_cache, pubkey, urls)
+        if pubkey in getattr(self, "_outbox_waiters", {}):
+            self._settle_outbox(pubkey, urls)
+
+    def warm_outbox(self, pubkeys, chunk=50):
+        """Fire-and-forget batch kind-10002 REQs (<=50 authors per REQ, the
+        fetch_dm_relay_status batching) so the next feed refresh or profile
+        visit resolves from cache. Arrivals refresh the cache through the
+        kind-10002 ingest hook; no waiters, no timeout, no indexers (this
+        is a warm-up, not a lookup)."""
+        pubkeys = [p for p in dict.fromkeys(pubkeys or []) if p]
+        for i in range(0, len(pubkeys), chunk):
+            batch = pubkeys[i : i + chunk]
+            self.request_once(
+                nip01_sub_id(f"outboxw_{i // chunk}"),
+                {"kinds": [10002], "authors": batch, "limit": len(batch)},
+            )
+
+    def subscribe_following(self, contacts, limit=50):
+        """Following-feed REQ (main.switch_feed entry point).
+
+        Outbox OFF (the default): one authors filter to every read relay —
+        byte-for-byte the previous flat behavior. Outbox ON: authors are
+        bucketed onto their resolved write relays under a hard socket
+        budget (top relays by author frequency; the general read set is
+        always inside the budget and carries every unresolved author), so
+        a 300-author follow list cannot explode to 100 sockets on the
+        Librem 5. Unknown authors are warmed in batches for the next
+        refresh; the plan never waits on resolution (a cold cache simply
+        rides the general read set)."""
+        authors = [a for a in (contacts or [])[:300] if a]
+        if not authors:
+            return
+        flat_filter = {"kinds": [1], "authors": authors, "limit": limit}
+        if not self.outbox_enabled():
+            self.subscribe("sub_following", flat_filter)
+            return
+        resolved = {}
+        for pk in authors:
+            hit = gnostr.outbox.outbox_cache_get(self._outbox_cache, pk)
+            if hit is not None:
+                resolved[pk] = hit
+        plan = gnostr.outbox.plan_follow_fanout(
+            authors,
+            resolved,
+            list(self._read_relays().keys()),
+            gnostr.outbox.FOLLOW_FANOUT_CAP,
+        )
+        if not plan:
+            self.subscribe("sub_following", flat_filter)
+            return
+        for url, subset in plan.items():
+            if url not in self.active_relays:
+                self.add_relay_connection(url)
+            r = self.active_relays.get(url)
+            if r is not None:
+                r.subscribe(
+                    "sub_following",
+                    {"kinds": [1], "authors": subset, "limit": limit},
+                )
+        self.warm_outbox([pk for pk in authors if pk not in resolved])
 
     def set_dm_gateway(self, gateway):
         """Inject a pre-built DM gateway (tests wire their own on an isolated
@@ -5470,10 +5649,41 @@ class NostrClient(GObject.Object):
         ):
             return
         self.requested_profiles[pubkey] = now
+        sub_id = f"meta_{pubkey[:8]}"
+        filt = {"kinds": [0], "authors": [pubkey], "limit": 1}
+        # GNOSTR-OUTBOX: with outbox mode ON and a fresh resolution, the
+        # kind-0 REQ targets the author's own write relays (connected on
+        # demand). Unknown author: the general read set answers immediately
+        # (never a 5 s stall) and the lookup kicks off in parallel — if the
+        # 10002 lands inside the budget, the write relays get asked too;
+        # on timeout the lookup settles None and the general read set IS
+        # the fallback. Outbox OFF (the default): flat fan-out, unchanged.
+        targets = None
+        if self.outbox_enabled():
+            targets = gnostr.outbox.outbox_cache_get(self._outbox_cache, pubkey)
+        if targets:
+            for url in targets:
+                if url not in self.active_relays:
+                    self.add_relay_connection(url)
+                r = self.active_relays.get(url)
+                if r is not None:
+                    r.request_once(sub_id, filt)
+            return
         for r in self.active_relays.values():
-            r.request_once(
-                f"meta_{pubkey[:8]}", {"kinds": [0], "authors": [pubkey], "limit": 1}
-            )
+            r.request_once(sub_id, filt)
+        if self.outbox_enabled():
+
+            def _late(urls, pk=pubkey):
+                if not urls:
+                    return  # timeout: the general read REQ already fired
+                for url in urls:
+                    if url not in self.active_relays:
+                        self.add_relay_connection(url)
+                    r = self.active_relays.get(url)
+                    if r is not None:
+                        r.request_once(f"meta_{pk[:8]}", filt)
+
+            self.resolve_outbox(pubkey, _late)
 
     def fetch_external_identities(self, pubkey, ttl=600):
         """Request a user's NIP-39 external identities (kind 10011)."""

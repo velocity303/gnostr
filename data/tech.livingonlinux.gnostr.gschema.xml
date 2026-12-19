@@ -228,5 +228,16 @@
 			<summary>Whether the reveal card has been shown</summary>
 			<description>The 'About your account' reveal appears at most once per install; any close path sets this true.</description>
 		</key>
+		<!-- GNOSTR-OUTBOX (NIP-65 outbox read model): OFF (the default) is
+		     flat mode byte-for-byte; ON resolves each author's write relays
+		     from their kind-10002 (own read relays + purplepag.es /
+		     indexer.coracle.social) and targets profile/following reads
+		     there under a socket budget, falling back to the general read
+		     set on timeout. Opt-in until proven on real hardware. -->
+		<key name="outbox-mode" type="b">
+			<default>false</default>
+			<summary>NIP-65 outbox read mode</summary>
+			<description>When true, read each author from their own announced write relays instead of every connected relay. Experimental; the general read relays stay the fallback.</description>
+		</key>
 	</schema>
 </schemalist>

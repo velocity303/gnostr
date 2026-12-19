@@ -15,6 +15,12 @@ from . import profile_nips
 # ast-extraction test harness (their namespace carries `gnostr` only).
 from . import relay_entries
 
+# GNOSTR-OUTBOX: the NIP-65 outbox read model is stdlib-only (gi-free at
+# import time) and must be a package attribute before client.py's outbox
+# seams run — including under the ast-extraction harness, whose namespace
+# carries `gnostr` only.
+from . import outbox
+
 # NIPW-UA 3.7: the failure-copy engine is stdlib-only (gi-free) and must be a
 # package attribute before client.py's outbox seams run — including under the
 # ast-extraction harness, whose namespace carries `gnostr` only.
@@ -74,6 +80,7 @@ __all__ = [
     "main",
     "nostr_utils",
     "relay_entries",
+    "outbox",
     "renderer",
     "window",
     "feed_service",
