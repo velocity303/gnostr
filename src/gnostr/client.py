@@ -1231,6 +1231,10 @@ class NostrClient(GObject.Object):
         "external-identities-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         # badges-updated: (pubkey:str) — NIP-58 kind-10008 profile badges arrived
         "badges-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
+        # reputation-updated: (subject_pubkey:str) — addressable reputation
+        # feedback (Mostro 38384 / gnostr-native 38386, d = subject) passed
+        # the house verifier and persisted (GNOSTR-REP, Miku proposal P3).
+        "reputation-updated": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         # blossom-servers-updated: (event_json:str) — NIP-B7 kind-10063
         # (author's Blossom server list) arrived; media_resolver caches it
         # for read-side recovery of dead content-addressed media (NIPW-P1).
@@ -1346,6 +1350,7 @@ class NostrClient(GObject.Object):
         self.requested_profiles = {}  # pubkey -> last request timestamp (TTL cache)
         self.requested_external_ids = {}  # NIP-39 kind-10011 TTL cache
         self.requested_badges = {}  # NIP-58 kind-10008 TTL cache
+        self.requested_reputation = {}  # GNOSTR-REP 38384/38386 TTL cache
         self.requested_badge_defs = {}  # NIP-58 kind-30009 coord TTL cache
         self.requested_badge_awards = {}  # NIP-58 kind-8 award REQ TTL cache
         # NIP-17 relay targeting: peer -> (timestamp, [relay urls]) from their
@@ -3556,6 +3561,22 @@ class NostrClient(GObject.Object):
             # recovery). Forwarded whole; media_resolver parses + caches it.
             GLib.idle_add(self.emit, "blossom-servers-updated", json.dumps(ev))
 
+        elif kind == 38384 or kind == 38386:
+            # GNOSTR-REP (Miku proposal P3): addressable reputation feedback
+            # — Mostro rating snapshot (38384) or gnostr-native endorsement
+            # (38386), `d` = subject pubkey. The house verifier runs inside
+            # parse_feedback_event (id recompute + BIP-340, same gate as
+            # 9735/39000/39089): a lying relay cannot forge reputation by
+            # copying pubkey fields; invalid events drop silently. Kind
+            # literal + local import: _handle_event is ast-bound onto fakes
+            # without module imports (NIPW-P3-HARDEN inline rule).
+            from . import reputation as _rep
+
+            _rep_row = _rep.parse_feedback_event(ev)
+            if _rep_row:
+                self.db.save_reputation_event(_rep_row)
+                GLib.idle_add(self.emit, "reputation-updated", _rep_row["subject"])
+
         elif kind == 3:
             # PULL reconciliation for ANY author: the newest kind-3 is that
             # author's authoritative contact list — save_contacts replaces
@@ -5158,6 +5179,32 @@ class NostrClient(GObject.Object):
             r.request_once(
                 f"badges_{pubkey[:8]}",
                 {"kinds": [10008], "authors": [pubkey], "limit": 1},
+            )
+
+    def fetch_reputation(self, pubkey, ttl=600):
+        """Request addressable reputation feedback for a profile subject
+        (GNOSTR-REP, Miku proposal P3). Mostro rating snapshots (38384) and
+        gnostr-native endorsements (38386) are addressed by the SUBJECT via
+        the `d` tag — that is what makes reputation portable with the user,
+        so the filter is `#d`, never `authors` (the signer is the service or
+        the rater, not the subject). Snapshot REQ like fetch_badges: one
+        EOSE'd request per profile open, TTL-deduped; answers arrive through
+        _handle_event and fire reputation-updated."""
+        now = time.time()
+        if (
+            pubkey in self.requested_reputation
+            and (now - self.requested_reputation[pubkey]) < ttl
+        ):
+            return
+        self.requested_reputation[pubkey] = now
+        for r in self.active_relays.values():
+            r.request_once(
+                f"rep_{pubkey[:8]}",
+                {
+                    "kinds": [38384, 38386],
+                    "#d": [pubkey],
+                    "limit": 50,
+                },
             )
 
     def fetch_blossom_servers(self, pubkey):
