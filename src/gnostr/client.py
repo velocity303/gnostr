@@ -1,5 +1,6 @@
 import collections
 import hashlib
+import inspect
 import json
 import os
 import queue
@@ -84,6 +85,28 @@ DM_INITIATION_HARD_STOP_PER_HOUR = 30
 REQ_RATE_LIMIT = 18  # REQ messages per relay per second (18/s < 200/10s cap)
 REQ_BURST = 5  # burst allowance for a legitimate simultaneous fan-out
 REQ_DEDUP_WINDOW = 2.0  # s; same sub_id enqueued twice inside this window = 1 REQ
+
+# --- req-budget-v1: per-connection concurrent-sub budget -------------------
+# The relay's NIP-11 max_subscriptions is a per-CONNECTION limit (primal
+# declares 20; the probe-confirmed wall is 21). We self-limit below the
+# declared value so we never send the REQ that earns a 'too many concurrent
+# REQs' NOTICE. See docs/specs/req-budget-v1.md.
+SUB_BUDGET_MARGIN = 2  # budget = max_subscriptions - margin
+SUB_BUDGET_FLOOR = 4  # never budget below this even for a tiny declared cap
+SUB_BUDGET_UNDECLARED = 16  # conservative default when NIP-11 omits the cap
+# Class-priority admission ladder (spec §3): lower integer = higher priority.
+CLS_FEED = 0
+CLS_DM = 1
+CLS_GROUP = 2
+CLS_SEARCH = 3
+CLS_RANK = 4
+# Mandatory classes (cls <= this) never queue behind a lower class; they evict
+# admitted class-4 then class-3 subs (newest first) to make room.
+CLS_MANDATORY_MAX = 2
+# Queue TTLs for the optional classes (spec §3 table). Mandatory classes that
+# cannot evict park for this bounded wait before dropping + surfacing (§3.1).
+CLS_TTL = {CLS_SEARCH: 60.0, CLS_RANK: 120.0}
+SUB_BUDGET_PARK_S = 30.0
 # NIP-01 hygiene: a subscription id MUST be less than 64 characters. Relays
 # accept an over-long REQ id but reject the matching CLOSE ("bad close:
 # invalid subscription id length" NOTICEs from relay.primal.net, nostr.mom,
@@ -336,6 +359,266 @@ NIP50_SEARCH_TIMEOUT_S = 10
 NIP50_RESULTS_LIMIT = 30
 
 
+# --- req-budget-v1: per-connection concurrent-sub budget engine -------------
+# The whole budget lives here as module functions so the seam test can
+# AST-extract them against a fake relay (house pattern, cf.
+# tests/test_relay_usage_economy.py). Every relay attribute is read through
+# getattr with a lazy default so a SimpleNamespace fake carrying only
+# {url, active_sub_ids, ws} drives the whole ladder. See docs/specs/
+# req-budget-v1.md §2/§3/§4.
+
+
+def sub_budget(url):
+    """Per-connection concurrent-sub budget for `url` (spec §2.1):
+    NIP-11 max_subscriptions - SUB_BUDGET_MARGIN, floored at SUB_BUDGET_FLOOR;
+    relays that omit the cap get SUB_BUDGET_UNDECLARED. Reads only the cached
+    NIP-11 (never a network call on the REQ hot path)."""
+    sentinel = getattr(gnostr, "relay_sentinel", None)
+    declared = None
+    if sentinel is not None:
+        try:
+            cap = sentinel.cached_capability(url)
+            declared = (getattr(cap, "limits", None) or {}).get("max_subscriptions")
+        except Exception:
+            declared = None
+    if isinstance(declared, int) and declared > 0:
+        return max(SUB_BUDGET_FLOOR, declared - SUB_BUDGET_MARGIN)
+    return SUB_BUDGET_UNDECLARED
+
+
+def _budget_chunk_count(relay, sub_id, filters):
+    """How many REQ chunks a sub will occupy (spec §2.5: plan_chunks runs
+    first; admission requires free >= n_chunks). 1 when no sentinel is wired."""
+    sentinel = getattr(gnostr, "relay_sentinel", None)
+    if sentinel is None:
+        return 1
+    try:
+        cap = sentinel.cached_capability(getattr(relay, "url", ""))
+        flist = filters if isinstance(filters, list) else [filters]
+        chunks, _meta = sentinel.plan_chunks(sub_id, flist, cap)
+        return max(1, len(chunks))
+    except Exception:
+        return 1
+
+
+def _subscribe_kwargs(relay, extra):
+    """req-budget-v1: drop subscribe() kwargs the target relay does not accept.
+    Older ast-extracted fakes in the suites predate the `cls` argument (and some
+    predate `exclusive`); the real NostrRelay accepts both. Passing only the
+    supported kwargs keeps those fakes running their pre-budget path untouched."""
+    try:
+        params = inspect.signature(relay.subscribe).parameters
+    except (TypeError, ValueError):
+        return dict(extra)
+    if any(p.kind == p.VAR_KEYWORD for p in params.values()):
+        return dict(extra)
+    return {k: v for k, v in extra.items() if k in params}
+
+
+def _budget_record_admit(relay, base_sub_id, cls):
+    """Remember an admitted sub's class + admission order (for the eviction
+    ladder). The send path populates active_sub_ids; this only tracks class."""
+    clsmap = getattr(relay, "_sub_cls", None)
+    if clsmap is None:
+        clsmap = {}
+        setattr(relay, "_sub_cls", clsmap)
+    seqmap = getattr(relay, "_sub_admit_seq", None)
+    if seqmap is None:
+        seqmap = {}
+        setattr(relay, "_sub_admit_seq", seqmap)
+    seq = getattr(relay, "_sub_seq", 0) + 1
+    setattr(relay, "_sub_seq", seq)
+    clsmap[base_sub_id] = cls
+    seqmap[base_sub_id] = seq
+
+
+def _budget_forget(relay, base_sub_id):
+    """Drop class/seq tracking when a sub closes (handle_sub_closed / close_sub)."""
+    for attr in ("_sub_cls", "_sub_admit_seq"):
+        m = getattr(relay, attr, None)
+        if m is not None:
+            m.pop(base_sub_id, None)
+
+
+def _budget_close_base(relay, base):
+    """Close every open chunk id belonging to `base` (chunk ids are the base
+    clamped at 60 chars plus a '_NN' suffix; id 0 keeps the base — cf.
+    relay_sentinel.plan_chunks). Sends CLOSE, drops collectors, surfaces a
+    refused LIVE sub through the existing seam. Returns slots freed."""
+    active = getattr(relay, "active_sub_ids", None)
+    if active is None:
+        return 0
+    ids = [i for i in list(active) if i == base or str(i).startswith(base + "_")]
+    ws = getattr(relay, "ws", None)
+    for i in ids:
+        active.discard(i)
+        if ws is not None:
+            try:
+                ws.send(json.dumps(["CLOSE", i]))
+            except Exception:
+                pass
+    live = getattr(relay, "live_subs", None)
+    was_live = bool(live) and base in live
+    if live is not None:
+        live.discard(base)
+    watch = getattr(relay, "_sub_watch", None)
+    if watch is not None:
+        for i in ids:
+            watch.pop(i, None)
+        watch.pop(base, None)
+    _budget_forget(relay, base)
+    if was_live:
+        cb = getattr(relay, "on_sub_closed", None)
+        if callable(cb):
+            try:
+                cb(getattr(relay, "url", ""), base, "sub budget eviction", None)
+            except Exception:
+                pass
+    return len(ids)
+
+
+def _budget_evict(relay, need):
+    """Evict admitted class-4 then class-3 subs (newest first) until `need`
+    slots free (spec §3 rule 2). Mandatory classes are never evicted. Returns
+    slots freed (may be < need when nothing is evictable)."""
+    clsmap = getattr(relay, "_sub_cls", None) or {}
+    seqmap = getattr(relay, "_sub_admit_seq", None) or {}
+    cands = [b for b, c in clsmap.items() if c > CLS_MANDATORY_MAX]
+    # (cls, seq) descending => class 4 before class 3, newest before oldest.
+    cands.sort(key=lambda b: (clsmap[b], seqmap.get(b, 0)), reverse=True)
+    freed = 0
+    for b in cands:
+        if freed >= need:
+            break
+        freed += _budget_close_base(relay, b)
+    return freed
+
+
+def _budget_surface(relay):
+    """Route a sub_limit event to the client surfacing seam (throttled there)."""
+    cb = getattr(relay, "on_sub_limit", None)
+    if callable(cb):
+        try:
+            cb(getattr(relay, "url", ""))
+        except Exception:
+            pass
+
+
+def budget_admit(relay, base_sub_id, cls, n_chunks=1, filters=None, snapshot=False):
+    """Single admission decision at the REQ-send choke point (spec §2.5/§3).
+    Returns 'admitted' (caller sends the REQ), 'queued' (parked/queued here —
+    do NOT send), or 'dropped'. Occupancy is len(active_sub_ids); the caller
+    adds the chunk ids to active_sub_ids when it actually sends."""
+    budget = sub_budget(getattr(relay, "url", ""))
+    active = getattr(relay, "active_sub_ids", None)
+    occupancy = len(active) if active is not None else 0
+    free = budget - occupancy
+    if free >= n_chunks:
+        _budget_record_admit(relay, base_sub_id, cls)
+        return "admitted"
+    need = n_chunks - free
+    if cls <= CLS_MANDATORY_MAX:
+        # Mandatory: evict lower classes (4 then 3, newest first) to make room.
+        if _budget_evict(relay, need) >= need:
+            _budget_record_admit(relay, base_sub_id, cls)
+            return "admitted"
+        # Nothing evictable: park with a bounded wait (never send into a full
+        # relay). Dropped + surfaced by budget_sweep after SUB_BUDGET_PARK_S.
+        parked = getattr(relay, "_budget_parked", None)
+        if parked is None:
+            parked = {}
+            setattr(relay, "_budget_parked", parked)
+        parked[base_sub_id] = {
+            "cls": cls,
+            "ts": time.monotonic(),
+            "n_chunks": n_chunks,
+            "filters": filters,
+            "snapshot": snapshot,
+        }
+        return "queued"
+    # Optional class: enqueue by (cls, FIFO) with a TTL (spec §3 table).
+    q = getattr(relay, "_budget_queue", None)
+    if q is None:
+        q = []
+        setattr(relay, "_budget_queue", q)
+    q.append(
+        {
+            "sub_id": base_sub_id,
+            "cls": cls,
+            "n_chunks": n_chunks,
+            "ts": time.monotonic(),
+            "filters": filters,
+            "snapshot": snapshot,
+        }
+    )
+    return "queued"
+
+
+def _budget_drain(relay):
+    """Admit parked/queued subs opportunistically when a slot frees (spec §3
+    'admitted opportunistically when a slot frees', §4.3 parked replay). Sends
+    their REQs directly (they already carry filters)."""
+    ws = getattr(relay, "ws", None)
+    if ws is None or not getattr(relay, "is_connected", False):
+        return
+    budget = sub_budget(getattr(relay, "url", ""))
+    parked = getattr(relay, "_budget_parked", None) or {}
+    q = getattr(relay, "_budget_queue", None) or []
+    items = [(v["cls"], v["ts"], base, v) for base, v in parked.items()]
+    items += [(it["cls"], it["ts"], it["sub_id"], it) for it in q]
+    items.sort(key=lambda t: (t[0], t[1]))  # class asc, then FIFO
+    for cls, _ts, base, v in items:
+        active = getattr(relay, "active_sub_ids", None)
+        free = budget - (len(active) if active is not None else 0)
+        if free < v.get("n_chunks", 1):
+            break
+        filters = v.get("filters")
+        parked.pop(base, None)
+        for it in list(q):
+            if it["sub_id"] == base:
+                q.remove(it)
+        if filters is None:
+            continue
+        try:
+            relay_send_req_chunks(
+                relay, base, filters, snapshot=v.get("snapshot", cls >= 3)
+            )
+            _budget_record_admit(relay, base, cls)
+        except Exception:
+            pass
+
+
+def budget_sweep(relay, now=None):
+    """Expire TTL'd queued subs and timed-out parked subs (drop + surface via
+    §6), then drain any that now fit. Callable on an injected clock so the seam
+    test exercises expiry deterministically. Returns True if anything surfaced."""
+    now = time.monotonic() if now is None else now
+    surfaced = False
+    q = getattr(relay, "_budget_queue", None)
+    if q:
+        keep = []
+        for it in q:
+            ttl = CLS_TTL.get(it["cls"], 0.0)
+            if now - it["ts"] >= ttl:
+                _budget_surface(relay)
+                surfaced = True
+            else:
+                keep.append(it)
+        setattr(relay, "_budget_queue", keep)
+    parked = getattr(relay, "_budget_parked", None)
+    if parked:
+        live = getattr(relay, "live_subs", None)
+        for base in list(parked):
+            if now - parked[base]["ts"] >= SUB_BUDGET_PARK_S:
+                del parked[base]
+                if live is not None:
+                    live.discard(base)
+                _budget_surface(relay)
+                surfaced = True
+    _budget_drain(relay)
+    return surfaced
+
+
 class NostrRelay(GObject.Object):
     def __init__(
         self,
@@ -346,6 +629,7 @@ class NostrRelay(GObject.Object):
         on_eose=None,
         on_connect_error=None,
         on_sub_closed=None,
+        on_sub_limit=None,
         sign_auth=None,
     ):
         super().__init__()
@@ -445,6 +729,21 @@ class NostrRelay(GObject.Object):
         # collect per-query results with exact attribution). Self-cleans on
         # EOSE/CLOSED; watch_sub() registers.
         self._sub_watch = {}
+        # req-budget-v1: sub_limit surfacing seam (a 'too many concurrent REQs'
+        # NOTICE, a local budget drop, or a §4.3 parked event). The client wires
+        # it to the throttled subscribe-failed path; getattr-guarded default so
+        # ast-extracted fakes that predate the hook keep constructing.
+        self.on_sub_limit = on_sub_limit or (lambda *a: None)
+        # Per-connection concurrent-sub budget state (spec §3). _sub_cls /
+        # _sub_admit_seq track admitted subs for the eviction ladder;
+        # _budget_queue holds over-budget optional-class subs (TTL);
+        # _budget_parked holds mandatory subs that could not evict (§3.1) and
+        # §4.3 replay overflow. All lazily created by the budget engine.
+        self._sub_cls = {}
+        self._sub_admit_seq = {}
+        self._sub_seq = 0
+        self._budget_queue = []
+        self._budget_parked = {}
 
     def _refill_tokens(self):
         now = time.monotonic()
@@ -575,6 +874,12 @@ class NostrRelay(GObject.Object):
                     h = getattr(self, "_maybe_handle_challenge", None)
                     if callable(h):
                         h(d[1] if len(d) > 1 else "")
+                    # req-budget-v1 §6: a subscription-path NOTICE ('too many
+                    # concurrent REQs' / 'rate limit') is a sub_limit event.
+                    # getattr guard (house rule): ast-extracted fakes predate it.
+                    sl = getattr(self, "_maybe_surface_sub_limit", None)
+                    if callable(sl):
+                        sl(d[1] if len(d) > 1 else "")
                 elif d[0] == "AUTH":
                     # NIP-42: a relay carries its AUTH demand in an AUTH
                     # frame — either a signed kind-22242 challenge event or
@@ -608,7 +913,13 @@ class NostrRelay(GObject.Object):
             # (issue #26: reconnect used to drop sub_following/dm_sub until
             # the next manual feed switch — DMs silently stopped arriving).
             # Snapshots are excluded: they already closed at their EOSE.
-            for sid, filters in self.live_subs.items():
+            # req-budget-v1 §4.2: replay in class-priority order (feed > DM >
+            # group > search > rank) so the budget admits the mandatory subs
+            # first and the overflow optional subs park instead of the reverse.
+            _lcls = getattr(self, "_live_cls", {})
+            for sid, filters in sorted(
+                self.live_subs.items(), key=lambda kv: _lcls.get(kv[0], 0)
+            ):
                 self._enqueue(sid, filters)
             self.process_queue()
             self._flush_publish_queue()
@@ -744,7 +1055,24 @@ class NostrRelay(GObject.Object):
     def _send_req_chunks(self, sub_id, filters, snapshot=False):
         return relay_send_req_chunks(self, sub_id, filters, snapshot=snapshot)
 
-    def subscribe(self, sub_id, filters, snapshot=False, exclusive=True):
+    def _maybe_surface_sub_limit(self, text):
+        """req-budget-v1 §6: a subscription-path NOTICE ('too many concurrent
+        REQs' / 'rate limit') is a sub_limit event — the relay refused a REQ we
+        believed fit. The local budget already stops us sending the offending
+        REQ; this catches a relay whose real wall is lower than its NIP-11
+        declaration. Routes to the throttled surfacing seam (the client applies
+        the shared 10-min per-relay window, §6.2)."""
+        rq = getattr(gnostr, "relay_quiet", None)
+        if rq is None:
+            return
+        try:
+            kind = rq.classify_sub_notice(text)
+        except Exception:
+            kind = None
+        if kind == "sub_limit":
+            _budget_surface(self)
+
+    def subscribe(self, sub_id, filters, snapshot=False, exclusive=True, cls=0):
         # NIP-01: clamp before anything keys on the id (previous-CLOSE,
         # snapshot/live sets, REQ) so CLOSE always matches what was REQ'd.
         sub_id = nip01_sub_id(sub_id)
@@ -781,6 +1109,11 @@ class NostrRelay(GObject.Object):
         if exclusive:
             self.sub_id = sub_id
 
+        # req-budget-v1 §3: remember the class so a reconnect replay orders by
+        # priority (§4.2) and the worker gate can look it up for queued subs.
+        self._live_cls = getattr(self, "_live_cls", {})
+        self._live_cls[sub_id] = cls
+
         if not self.is_connected:
             # Record the live sub even while down (issue #26): on_open replays
             # live_subs after a flap, so a startup or post-flap subscribe is
@@ -794,6 +1127,29 @@ class NostrRelay(GObject.Object):
             if self._idle_closed:
                 self.wake()  # explicit activity: park ends, on_open replays
             return
+
+        # req-budget-v1 §2.5: single admission gate at the REQ-send choke point.
+        # plan_chunks runs first (n_chunks); a sub that does not fit the budget
+        # is parked/queued here (NEVER sent into a full relay) and admitted when
+        # a slot frees. EOSE is not an admission signal — this local budget is
+        # the source of truth (§1.4). globals().get guard (house rule): older
+        # ast-extracted fakes predate the budget engine and must run the
+        # pre-budget send path untouched when it is absent from their namespace.
+        _ba = globals().get("budget_admit")
+        _bcc = globals().get("_budget_chunk_count")
+        if callable(_ba) and callable(_bcc):
+            if (
+                _ba(
+                    self,
+                    sub_id,
+                    cls,
+                    _bcc(self, sub_id, filters),
+                    filters=filters,
+                    snapshot=snapshot,
+                )
+                == "queued"
+            ):
+                return
 
         # NIPW1126-P1: chunk plan before ws.send (see _send_req_chunks).
         relay_send_req_chunks(self, sub_id, filters, snapshot=snapshot)
@@ -873,6 +1229,16 @@ class NostrRelay(GObject.Object):
         self.request_queue = [
             (sid, f) for (sid, f) in self.request_queue if sid not in (sub_id, base)
         ]
+        # req-budget-v1 §3: a slot just freed. Clean the class registry and
+        # admit any parked/queued sub that now fits. globals().get guard (house
+        # rule): ast-extracted fakes in the older suites run the pre-budget path
+        # untouched when the budget engine is not in their namespace.
+        _bf = globals().get("_budget_forget")
+        if callable(_bf):
+            _bf(self, base)
+        _bd = globals().get("_budget_drain")
+        if callable(_bd):
+            _bd(self)
 
         def _notify():
             # NIPW-UA 3.7 §4: a refused/re-swept-and-given-up LIVE sub is
@@ -1277,6 +1643,29 @@ class NostrRelay(GObject.Object):
                 wait = self._next_send_wait()
                 if wait > 0:
                     time.sleep(wait)
+                # req-budget-v1 §2.5: the SAME admission gate on the queued
+                # path, after the token-bucket wait (both REQ-send paths funnel
+                # through budget_admit). A sub that does not fit is parked/queued
+                # by budget_admit (it carries the filters) and admitted when a
+                # slot frees — do NOT send it here, and do NOT re-insert into
+                # request_queue (the budget owns it). globals().get guard (house
+                # rule): ast-extracted fakes predate the budget engine.
+                _ba = globals().get("budget_admit")
+                _bcc = globals().get("_budget_chunk_count")
+                if callable(_ba) and callable(_bcc):
+                    cls = getattr(self, "_live_cls", {}).get(sub_id, 0)
+                    if (
+                        _ba(
+                            self,
+                            sub_id,
+                            cls,
+                            _bcc(self, sub_id, filters),
+                            filters=filters,
+                            snapshot=sub_id in self.snapshot_ids,
+                        )
+                        == "queued"
+                    ):
+                        continue
                 # NIPW1126-P1: chunk plan before ws.send.
                 if not relay_send_req_chunks(
                     self, sub_id, filters, snapshot=sub_id in self.snapshot_ids
@@ -1974,7 +2363,11 @@ class NostrClient(GObject.Object):
                     sub_id,
                     lambda ev, q=qid, u=url: self._search_note(q, ev, u),
                 )
-            r.subscribe(sub_id, filt, snapshot=True)
+            r.subscribe(
+                sub_id,
+                filt,
+                **_subscribe_kwargs(r, {"snapshot": True, "cls": CLS_SEARCH}),
+            )
         GLib.timeout_add_seconds(
             NIP50_SEARCH_TIMEOUT_S, lambda: self._finish_search(qid) or False
         )
@@ -2027,7 +2420,11 @@ class NostrClient(GObject.Object):
             if callable(watch):
                 watch(sub_id, lambda ev, q=qid: self._search_note(q, ev))
             try:
-                r.subscribe(sub_id, filt, snapshot=True)
+                r.subscribe(
+                    sub_id,
+                    filt,
+                    **_subscribe_kwargs(r, {"snapshot": True, "cls": CLS_SEARCH}),
+                )
             except Exception:
                 p["expected"] -= 1
         if p["expected"] <= 0:
@@ -2427,6 +2824,11 @@ class NostrClient(GObject.Object):
             # tor-state / tor-ws-proxy suites predate the hook and pass None
             # -> the relay's no-op default keeps their assertions intact.
             on_sub_closed=getattr(self, "_handle_sub_closed", None),
+            # req-budget-v1 §6: sub_limit surfacing (a 'too many concurrent
+            # REQs' NOTICE, a local budget drop, or a §4.3 parked event).
+            # Throttled per relay per 10 min in _on_sub_limit. getattr guard
+            # (house rule): ast-extracted FakeClients predate the hook.
+            on_sub_limit=getattr(self, "_on_sub_limit", None),
             # NIP-42 (nipw2026-1210-nip42-auth-v1): hand the relay the
             # client's signing funnel so it can answer AUTH challenges.
             # GNOSTR-AUTH42 scope 2: per-relay AUTH identity — default is
@@ -2923,7 +3325,7 @@ class NostrClient(GObject.Object):
             },
         )
 
-    def subscribe(self, sub_id, filters, snapshot=False):
+    def subscribe(self, sub_id, filters, snapshot=False, cls=0):
         # NIP-01: clamp at the client level (see request_once) so every
         # relay receives — and later CLOSEs — the identical legal id.
         sub_id = nip01_sub_id(sub_id)
@@ -2932,7 +3334,11 @@ class NostrClient(GObject.Object):
         # model is absent (legacy fakes) or no relay carries `read` — a
         # client that reads from nothing would show an empty feed.
         for url, r in self._read_relays().items():
-            r.subscribe(sub_id, filters, snapshot=snapshot)
+            r.subscribe(
+                sub_id,
+                filters,
+                **_subscribe_kwargs(r, {"snapshot": snapshot, "cls": cls}),
+            )
 
     def _routed_relays(self, role):
         """Connected relays carrying `role`. When the entry model is absent
@@ -3395,6 +3801,30 @@ class NostrClient(GObject.Object):
         if failed is not None and filters:
             failed[key] = filters
         GLib.idle_add(self.emit, "subscribe-failed", str(sub_id), str(url), reason_s)
+
+    def _on_sub_limit(self, url):
+        """req-budget-v1 §6.2: surface a sub_limit event (a 'too many concurrent
+        REQs' NOTICE, a local budget drop, or a §4.3 parked event) through the
+        existing subscribe-failed layer, throttled to ONE event per relay per
+        SUB_LIMIT_TOAST_WINDOW_S — the same 10-minute window QUIET5 introduced.
+        The UI shows a single honest toast for reason 'sub_limit' instead of the
+        generic 'Couldn't reach your sync servers' card."""
+        quiet = getattr(gnostr, "relay_quiet", None)
+        if quiet is not None and not quiet.should_surface_sub_limit(url):
+            return
+        GLib.idle_add(self.emit, "subscribe-failed", "", str(url), "sub_limit")
+
+    def sweep_sub_budgets(self):
+        """req-budget-v1 §3.1/§4.3: expire TTL'd queued subs and timed-out
+        parked subs (drop + surface via §6) and admit any that now fit. Driven
+        from a short periodic timer so a parked mandatory sub's bounded wait and
+        a queued search's TTL are honoured even with no other relay activity.
+        Cheap: relays with nothing pending return immediately."""
+        for relay in list(getattr(self, "relays", {}).values()):
+            try:
+                budget_sweep(relay)
+            except Exception:
+                pass
 
     def retry_failed_subscriptions(self):
         """Card Retry now for subscriptions (spec §4): re-REQ the remembered
@@ -5987,7 +6417,7 @@ class NostrClient(GObject.Object):
 
     # --- NIP-29 group routing (spec nipw-communities-v1 §3) -----------------
 
-    def subscribe_on_relay(self, url, sub_id, filters, snapshot=False):
+    def subscribe_on_relay(self, url, sub_id, filters, snapshot=False, cls=2):
         """Open a subscription on ONE specific relay (group relays are the
         group's own hint URL — group REQs must never fan out to read-role
         relays). Connects the relay on demand. Returns True if dispatched
@@ -6000,7 +6430,13 @@ class NostrClient(GObject.Object):
         if ok:
             # exclusive=False (NIPW-P3-FIX-3): group subs coexist with the
             # relay's feed sub and with each other — no CLOSE cascade.
-            r.subscribe(sub_id, filters, snapshot=snapshot, exclusive=False)
+            r.subscribe(
+                sub_id,
+                filters,
+                **_subscribe_kwargs(
+                    r, {"snapshot": snapshot, "exclusive": False, "cls": cls}
+                ),
+            )
         if is_group_sub_id(sub_id):
             print(
                 f"[GROUP] step=sub_open relay={url} sub={sub_id} "

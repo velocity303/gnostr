@@ -35,6 +35,11 @@ import time
 
 # One toast per relay per 10 min for rate-limited refusals (spec §5 row 4).
 RATE_LIMIT_TOAST_WINDOW_S = 600.0
+# req-budget-v1 §6.2: the subscription-path NOTICE surfacing shares this 10-min
+# per-relay window (same throttle QUIET5 introduced). The classification table is
+# SEPARATE (§6.3: publish-path vs subscription-path must not merge) — only the
+# window length and the timer pattern are shared.
+SUB_LIMIT_TOAST_WINDOW_S = RATE_LIMIT_TOAST_WINDOW_S
 # Repeated blocked refusals => suggest removing the relay from Write and keep
 # it out of the write fan-out until the user re-enables it (card §5 item 3).
 BLOCKED_SUSPEND_THRESHOLD = 3
@@ -71,6 +76,24 @@ def classify(message):
     return failure_copy.classify_rejection(message)
 
 
+def classify_sub_notice(message):
+    """req-budget-v1 §6.1: subscription-path NOTICE classification. A NOTICE
+    matching 'too many concurrent' / 'concurrent reqs' / 'rate limit' is a
+    ``sub_limit`` event (the relay refused a REQ for a sub we believed open).
+    SEPARATE table from classify()/failure_copy (§6.3: publish-path and
+    subscription-path must not merge) — only the surfacing window is shared.
+    Returns 'sub_limit' or None."""
+    msg = (message or "").lower()
+    if (
+        "too many concurrent" in msg
+        or "concurrent reqs" in msg
+        or "concurrent req" in msg
+        or "rate limit" in msg
+    ):
+        return "sub_limit"
+    return None
+
+
 class RelayQuiet:
     """Per-relay refusal state machine. All state is session-scoped (nothing
     persists to disk); ``reset()`` clears it (test hook + app restart)."""
@@ -79,6 +102,11 @@ class RelayQuiet:
         self._clock = clock
         self._badges = {}  # url -> set[str]
         self._rate_toast_ts = {}  # url -> monotonic of last surfaced toast
+        # req-budget-v1 §6.2: subscription-path sub_limit surfacing throttle
+        # (one event per relay per SUB_LIMIT_TOAST_WINDOW_S). Separate dict from
+        # _rate_toast_ts so the publish-path and subscription-path windows never
+        # consume each other (§6.3).
+        self._sub_limit_ts = {}  # url -> monotonic of last surfaced sub_limit
         self._blocked_count = {}  # url -> int (cumulative this session)
         self._write_suspended = set()  # urls out of the write fan-out
         self._read_suspended = set()  # urls out of the read fan-out
@@ -157,6 +185,19 @@ class RelayQuiet:
         """An accepted OK proves the relay is working again: re-arm its rate
         toast window so a FUTURE rate-limit is worth mentioning again."""
         self._rate_toast_ts.pop(_norm(url), None)
+
+    def should_surface_sub_limit(self, url):
+        """req-budget-v1 §6.2: gate for a sub_limit surfacing (a 'too many
+        concurrent REQs' NOTICE, a local budget drop, or a §4.3 parked event).
+        At most one event per relay per SUB_LIMIT_TOAST_WINDOW_S; the window is
+        consumed here, at the surfacing point. Returns True to surface."""
+        url = _norm(url)
+        now = self._clock()
+        last = self._sub_limit_ts.get(url)
+        if last is not None and (now - last) < SUB_LIMIT_TOAST_WINDOW_S:
+            return False
+        self._sub_limit_ts[url] = now
+        return True
 
     # -- read path (NIP-42) ---------------------------------------------------
 
@@ -241,6 +282,7 @@ class RelayQuiet:
         self._auth_toast_shown.clear()
         self._kind_excluded.clear()
         self._suggested.clear()
+        self._sub_limit_ts.clear()
 
     def _add_badge(self, url, badge):
         self._badges.setdefault(url, set()).add(badge)
@@ -257,6 +299,10 @@ def record_publish_refusal(url, message, kind=None):
 
 def should_surface_publish_failure(url, message):
     return QUIET.should_surface_publish_failure(url, message)
+
+
+def should_surface_sub_limit(url):
+    return QUIET.should_surface_sub_limit(url)
 
 
 def record_publish_success(url):
