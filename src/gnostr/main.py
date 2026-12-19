@@ -1113,6 +1113,25 @@ class MainWindow(Adw.ApplicationWindow):
             # full row and let FeedModel decide: buffer for the "N new
             # posts" pill, or flush inline when the user is at the top.
             if self.feed_view.feed_model is not None:
+                # GNOSTR-FLX3 C: the live burst used to do one
+                # get_event_by_id per event on the main thread (device
+                # stall dump: 3.2 s). The first event of a burst still
+                # reads synchronously (instant for the common lone event);
+                # events that keep arriving inside the coalescing window
+                # are collected and flushed with ONE get_events_by_ids IN
+                # query (pattern: has_events #176 / get_profiles_bulk
+                # #187). getattr guard on timeout_add: extracted-method
+                # harnesses stub GLib with idle_add only. The single-event
+                # decision stays inline in this method (ast-extraction
+                # harnesses bind ONLY this method onto fakes).
+                pending = getattr(self, "_live_pending", None)
+                if pending is not None:
+                    pending.add(eid)
+                    if not getattr(self, "_live_timer_armed", False):
+                        self._live_timer_armed = True
+                        GLib.timeout_add(800, self._live_flush)
+                    return
+                self._live_pending = set()
                 row = self.db.get_event_by_id(eid)
                 # The subscription can be broader than the feed (global
                 # sub on the 'me' feed): the source decides membership.
@@ -1124,21 +1143,26 @@ class MainWindow(Adw.ApplicationWindow):
                     # the DB; a pill here would bump the viewport mid-scroll.
                     # A model without is_live (test fake) is treated live.
                     is_live = getattr(self.feed_view.feed_model, "is_live", None)
-                    if is_live is not None and not is_live(row):
-                        return
-                    inserted = self.feed_view.feed_model.prepend_new([row])
-                    if inserted:
-                        # Startup freshness hold (spec Phase B2b): gap-fill
-                        # events surface as the "N new posts" pill, never an
-                        # inline flush — the user chooses when the viewport
-                        # moves. Live events during the hold buffer too;
-                        # the pill tap flushes everything in model order.
-                        if (
-                            getattr(self, "_freshness_hold", 0.0) > time.monotonic()
-                        ) or not self.feed_view.feed_model.at_top:
-                            self.feed_view.buffered_new(inserted)
-                        else:
-                            self.feed_view.flush_new()
+                    if is_live is None or is_live(row):
+                        inserted = self.feed_view.feed_model.prepend_new([row])
+                        if inserted:
+                            # Startup freshness hold (spec Phase B2b):
+                            # gap-fill events surface as the "N new posts"
+                            # pill, never an inline flush — the user chooses
+                            # when the viewport moves. Live events during
+                            # the hold buffer too; the pill tap flushes
+                            # everything in model order.
+                            if (
+                                getattr(self, "_freshness_hold", 0.0)
+                                > time.monotonic()
+                            ) or not self.feed_view.feed_model.at_top:
+                                self.feed_view.buffered_new(inserted)
+                            else:
+                                self.feed_view.flush_new()
+                arm = getattr(GLib, "timeout_add", None)
+                if arm is not None and not getattr(self, "_live_timer_armed", False):
+                    self._live_timer_armed = True
+                    arm(800, self._live_flush)
                 return
             # Legacy inline feed (global / me): dedup against posts already
             # rendered: the live subscription re-delivers DB-backfilled
@@ -1173,6 +1197,56 @@ class MainWindow(Adw.ApplicationWindow):
             # Slot into the correct time position (newest-at-top), not a blind
             # prepend — backfilled/older posts keep the feed in time order.
             PostWidget.insert_time_sorted(self.feed_view.posts_box, w)
+
+    def _live_accept_prepend(self, rows):
+        """GNOSTR-FLX3 C: the shared decision path for live rows (single sync
+        read or batched flush) — the rules the per-event dispatcher used:
+        the subscription can be broader than the feed (source decides
+        membership; a model without a source accepts all), backfill history
+        older than the window tail is NOT a new post (is_live), and during
+        the startup freshness hold — or when the viewport is scrolled away —
+        inserts surface as the pill instead of moving the viewport."""
+        feed_model = self.feed_view.feed_model
+        kept = []
+        for row in rows:
+            src = getattr(feed_model, "source", None)
+            if src is not None and not src.accepts(row):
+                continue
+            is_live = getattr(feed_model, "is_live", None)
+            if is_live is not None and not is_live(row):
+                continue
+            kept.append(row)
+        if not kept:
+            return
+        inserted = feed_model.prepend_new(kept)
+        if inserted:
+            if (
+                getattr(self, "_freshness_hold", 0.0) > time.monotonic()
+                or not feed_model.at_top
+            ):
+                self.feed_view.buffered_new(inserted)
+            else:
+                self.feed_view.flush_new()
+
+    def _live_flush(self):
+        """GNOSTR-FLX3 C: close the live burst with ONE get_events_by_ids
+        IN-query for every id collected after the burst's first event
+        (returns False: the timer source is consumed; the next event
+        re-arms)."""
+        self._live_timer_armed = False
+        ids = getattr(self, "_live_pending", None)
+        self._live_pending = None
+        if not ids or self.feed_view.feed_model is None:
+            return False
+        try:
+            rows = self.db.get_events_by_ids(list(ids))
+        except Exception:
+            rows = []
+        # Newest first, matching per-event arrival order (each prepend
+        # lands above the previous one).
+        rows.sort(key=lambda r: r.get("created_at") or 0, reverse=True)
+        self._live_accept_prepend(rows)
+        return False
 
     def on_quote_event_received(self, client, event_json):
         """Populate pending quote/naddr cards when their event arrives.
@@ -1718,6 +1792,21 @@ class MainWindow(Adw.ApplicationWindow):
         # set_keys, so the saved-key startup path must too or publish_* (like,
         # repost, reply, follow) silently no-ops with "No private key loaded".
         self.client.set_keys(self.pub_key, self.priv_key)
+        # GNOSTR-FLX3 A: the verify worker stamps precomputed mute verdicts
+        # at ingest (off-thread); it needs the mute-snapshot hook plus a
+        # rebind callback for the bounded recheck loop. Installed per login
+        # (the version counter is account-scoped); the initial recheck
+        # re-stamps legacy rows that predate the feature. getattr guards:
+        # ast-bound fakes lack the hooks.
+        snap = getattr(self, "_mute_snapshot_for_worker", None)
+        if callable(snap):
+            self.client._mute_snapshot_fn = snap
+            self.client._mute_recheck_done_fn = getattr(
+                self, "_schedule_shield_rebind", None
+            )
+            recheck = getattr(self.client, "request_mute_recheck", None)
+            if callable(recheck):
+                recheck()
         # Build the DM gateway + service and open the kind-4 subscription at
         # login (not lazily on first rumor) so the inbox/thread views can
         # connect to dm-decrypted immediately.
@@ -1912,6 +2001,19 @@ class MainWindow(Adw.ApplicationWindow):
         state = (self.db.get_mute_state(), active) if active else None
         return state, signature
 
+    def _mute_snapshot_for_worker(self):
+        """FLX3 A: (version, own_state, active_overlay_records) for the
+        verify worker's verdict stamping and the bounded recheck loop.
+        Worker-safe by construction — these are exactly the reads
+        _shield_compute_state already runs off-main since GNOSTR-MAINSTALL
+        (Database lock makes them safe). The version is the account-scoped
+        mute-version counter: rows stamped at an older version are
+        re-evaluated lazily after every mute-set change."""
+        state, _sig = self._shield_compute_state()
+        own = self.db.get_mute_state()
+        active = state[1] if state else None
+        return (self.db.get_mute_version(), own, active)
+
     def _shield_active_sets(self):
         """Return (own_mute_state, active_set_records) for the current local
         state, or None when nothing is applied.
@@ -1973,17 +2075,41 @@ class MainWindow(Adw.ApplicationWindow):
         if state is None:
             if not own_has:
                 return None
-            return lambda row: (
-                nip51.mute_state_match(own, nip51.event_from_feed_row(row)) is not None
+            active = None
+        else:
+            # Fresh `own` (not the memoized copy): the own tier always wins
+            # and must see the current list even when the overlay signature
+            # is unchanged. mute_set_match evaluates own first, then the
+            # overlay.
+            _own_cached, active = state
+        # GNOSTR-FLX3 A: rows stamped with a verdict at the CURRENT mute
+        # version read the stored flag — zero normalize_text work on the
+        # main thread (the FLX1 stall dumps caught per-row text
+        # normalization inside mute_state_match here). Rows without a fresh
+        # verdict (legacy rows, or rows predating a mute-set change) fall
+        # back to the shipped synchronous match; the bounded worker recheck
+        # re-stamps them off-thread and the rebind flips them onto the fast
+        # path. getattr guard: ast-bound fakes lack the version counter.
+        _get_ver = getattr(self.db, "get_mute_version", None)
+        ver = _get_ver() if callable(_get_ver) else None
+
+        def _filter(row):
+            try:
+                if row.get("mute_ver") == ver and row.get("mute_flag") is not None:
+                    return bool(row["mute_flag"])
+            except Exception:
+                pass
+            if active is None:
+                return (
+                    nip51.mute_state_match(own, nip51.event_from_feed_row(row))
+                    is not None
+                )
+            return (
+                nip51.mute_set_match(own, active, nip51.event_from_feed_row(row))
+                is not None
             )
-        # Fresh `own` (not the memoized copy): the own tier always wins and
-        # must see the current list even when the overlay signature is
-        # unchanged. mute_set_match evaluates own first, then the overlay.
-        _own_cached, active = state
-        return lambda row: (
-            nip51.mute_set_match(own, active, nip51.event_from_feed_row(row))
-            is not None
-        )
+
+        return _filter
 
     def _on_mute_list_updated(self, _client=None, _pubkey=None):
         """Own kind-10000 changed (local mute/unmute publish, or a replace
@@ -1993,6 +2119,16 @@ class MainWindow(Adw.ApplicationWindow):
         copy refreshes too (signature reset forces a rebuild)."""
         self._shield_state = None
         self._shield_signature = None
+        # GNOSTR-FLX3 A: the own list changed — stored verdicts are stale.
+        # Bump the version (rows now read as stale) and re-stamp them
+        # off-thread, bounded. getattr guards: ast-bound fakes lack the
+        # counter / the client hook.
+        bump = getattr(self.db, "bump_mute_version", None)
+        if callable(bump):
+            bump()
+        recheck = getattr(getattr(self, "client", None), "request_mute_recheck", None)
+        if callable(recheck):
+            recheck()
         self._schedule_shield_rebind()
 
     def _on_mute_sets_signal(self, _client=None, coord=None):
@@ -2054,6 +2190,20 @@ class MainWindow(Adw.ApplicationWindow):
                 self._shield_signature = signature
                 self._shield_state = state
                 after = tuple(r.get("coord") for r in state[1]) if state else ()
+                # GNOSTR-FLX3 A: the overlay moved (membership OR set
+                # content — the signature covers both), so stored mute
+                # verdicts are stale: bump the version and re-stamp them
+                # off-thread, bounded. The feed rebind only matters when
+                # the applied membership itself changed. getattr guards:
+                # ast-bound fakes lack the counter / the client hook.
+                bump = getattr(self.db, "bump_mute_version", None)
+                if callable(bump):
+                    bump()
+                recheck = getattr(
+                    getattr(self, "client", None), "request_mute_recheck", None
+                )
+                if callable(recheck):
+                    recheck()
                 if after != before:
                     self._schedule_shield_rebind()
                 return False

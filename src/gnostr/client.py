@@ -1477,6 +1477,10 @@ class NostrClient(GObject.Object):
         self._verify_queue = queue.Queue(maxsize=4096)
         self._verify_worker = None
         self._verify_worker_lock = threading.Lock()
+        # GNOSTR-FLX3 A: bounded lazy re-evaluation of stored mute verdicts
+        # (request_mute_recheck / _mute_recheck_loop below).
+        self._mute_recheck_lock = threading.Lock()
+        self._mute_recheck_worker = None
         self.dropped_invalid_events = 0
         self._drop_log_ts = 0.0
         self._zap_seen = collections.deque(maxlen=4096)
@@ -4097,6 +4101,15 @@ class NostrClient(GObject.Object):
             pending.append((ev, url))
         if not pending:
             return
+        # GNOSTR-FLX3 A: precomputed mute verdicts. The feed filter used to
+        # re-normalize post text against every mute rule on the MAIN THREAD
+        # for every appended row (FLX1 stall dumps: 13.5 s). The verdict is
+        # computed HERE (verify worker, already off-thread) once per event
+        # and persisted with the row; the filter reads the flag. getattr
+        # guard: _verify_batch is ast-bound onto fakes lacking the hook.
+        _attach = getattr(self, "_attach_mute_verdicts", None)
+        if _attach is not None:
+            _attach([ev for ev, _ in pending])
         if batch_verify([ev for ev, _ in pending]):
             for ev, url in pending:
                 self._handle_event(ev, relay_url=url)
@@ -4120,6 +4133,105 @@ class NostrClient(GObject.Object):
                 f"dropped invalid event {eid} from {relay_url or '?'} "
                 f"(total {self.dropped_invalid_events})"
             )
+
+    # ------------------------------------------------ GNOSTR-FLX3 verdicts
+    def _attach_mute_verdicts(self, events):
+        """Stamp ev['_mute_flag'/'_mute_reason'/'_mute_ver'] on kind-1
+        events using ONE mute snapshot per batch (own list + shield
+        overlay + version, read via the _mute_snapshot_fn main installs at
+        login). Runs on the verify worker — this is where the text
+        normalization moved OFF the main thread. Never raises: a failed
+        verdict leaves the row NULL and the filter's sync fallback plus the
+        lazy recheck cover it."""
+        snap_fn = getattr(self, "_mute_snapshot_fn", None)
+        if snap_fn is None:
+            return
+        try:
+            ver, own, active = snap_fn()
+        except Exception:
+            return
+        from . import nip51
+
+        for ev in events:
+            if ev.get("kind") != 1:
+                continue
+            try:
+                hit = (
+                    nip51.mute_set_match(own, active, ev) if (own or active) else None
+                )
+                ev["_mute_flag"] = 1 if hit is not None else 0
+                ev["_mute_reason"] = (
+                    f"{hit.origin}:{hit.tag_type}" if hit is not None else ""
+                )
+                ev["_mute_ver"] = ver
+            except Exception:
+                continue
+
+    def request_mute_recheck(self):
+        """FLX3 A: the mute-set version moved (own list edit, overlay
+        change, login) — re-stamp stored verdicts off-thread, bounded per
+        tick (one chunk of rows per pass with a sleep between passes so the
+        main thread's feed reads keep the DB lock). Idempotent: a bump that
+        lands while a pass is running just keeps the loop alive one more
+        round. getattr-guarded on the snapshot hook: no login, no recheck."""
+        if getattr(self, "_mute_snapshot_fn", None) is None:
+            return
+        lock = getattr(self, "_mute_recheck_lock", None)
+        if lock is None:
+            return
+        with lock:
+            if self._mute_recheck_worker is None:
+                self._mute_recheck_worker = threading.Thread(
+                    target=self._mute_recheck_loop, daemon=True
+                )
+                self._mute_recheck_worker.start()
+
+    def _mute_recheck_loop(self):
+        rebind_fired = False
+        while True:
+            try:
+                n = self._mute_recheck_tick()
+            except Exception:
+                n = 0
+            if n == 0:
+                with self._mute_recheck_lock:
+                    self._mute_recheck_worker = None
+                return
+            # The first chunk covers the newest rows (the feed window):
+            # rebind once so the visible rows flip to their fresh flags;
+            # older chunks refresh content nobody is looking at.
+            if not rebind_fired:
+                rebind_fired = True
+                done = getattr(self, "_mute_recheck_done_fn", None)
+                if done is not None:
+                    GLib.idle_add(done)
+            time.sleep(0.05)
+
+    def _mute_recheck_tick(self, limit=200):
+        """One bounded pass: re-stamp at most `limit` stale kind-1 rows
+        (verdict never computed, or stamped at an older version). Returns
+        the number stamped — 0 means nothing is stale / no snapshot."""
+        snap_fn = getattr(self, "_mute_snapshot_fn", None)
+        if snap_fn is None:
+            return 0
+        ver, own, active = snap_fn()
+        rows = self.db.mute_recheck_candidates(ver, limit)
+        if not rows:
+            return 0
+        from . import nip51
+
+        updates = {}
+        for ev in rows:
+            hit = (
+                nip51.mute_set_match(own, active, ev) if (own or active) else None
+            )
+            updates[ev["id"]] = (
+                1 if hit is not None else 0,
+                f"{hit.origin}:{hit.tag_type}" if hit is not None else "",
+                ver,
+            )
+        self.db.set_mute_verdicts(updates)
+        return len(updates)
 
     def _ephemeral_event_gate(self, ev, url, state):
         """GNOSTR-VERIFY: per-event gate for _open_ephemeral snapshot events

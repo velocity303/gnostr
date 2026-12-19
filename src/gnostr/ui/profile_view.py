@@ -340,6 +340,20 @@ class ProfileView(Adw.Bin):
 
         # Load posts from DB
         posts = self.main_window.db.get_feed_for_user(pubkey)
+        # GNOSTR-FLX3 D: ONE engagement + ONE zap-totals query for the
+        # whole profile instead of two per widget (device stall dump:
+        # 3.4 s synchronous tally aggregation on profile open). The maps
+        # ride into PostWidget as seeds; a db without the batch methods
+        # leaves them None and every widget keeps the shipped per-widget
+        # query.
+        seed_tallies = seed_zaps = None
+        try:
+            _ids = [ev["id"] for ev in posts]
+            if _ids:
+                seed_tallies = self.main_window.db.engagement_tallies_for_events(_ids)
+                seed_zaps = self.main_window.db.zap_totals_for_events(_ids)
+        except Exception:
+            seed_tallies = seed_zaps = None
         for ev in posts:
             # trust-shield-v1 §3.2: profile posts collapse per policy (same
             # ladder as the feed; flag off => always normal). The event rides
@@ -366,6 +380,8 @@ class ProfileView(Adw.Bin):
                     ev.get("tags", []),
                     is_hero=False,
                     collapse_cap=collapse_util.collapse_chars(),
+                    seed_tallies=seed_tallies,
+                    seed_zap_totals=seed_zaps,
                 )
             self.posts_box.append(w)
 

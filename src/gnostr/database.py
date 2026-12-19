@@ -84,9 +84,26 @@ class Database:
                     kind INTEGER,
                     content TEXT,
                     tags TEXT,
-                    sig TEXT
+                    sig TEXT,
+                    mute_flag INTEGER,
+                    mute_reason TEXT,
+                    mute_ver INTEGER
                 )
             """)
+
+            # GNOSTR-FLX3 A: precomputed mute verdicts. mute_flag (NULL =
+            # never computed, 0 = visible, 1 = muted) + mute_reason + the
+            # mute-set version it was computed at ride the row so the feed
+            # filter reads a flag instead of re-normalizing post text on
+            # the main thread per appended row (FLX1 stall dumps: 13.5 s).
+            ev_cols = {r[1] for r in cursor.execute("PRAGMA table_info(events)")}
+            for col, decl in (
+                ("mute_flag", "INTEGER"),
+                ("mute_reason", "TEXT"),
+                ("mute_ver", "INTEGER"),
+            ):
+                if col not in ev_cols:
+                    cursor.execute(f"ALTER TABLE events ADD COLUMN {col} {decl}")
 
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS profiles (
@@ -361,6 +378,11 @@ class Database:
                         event["content"],
                         json.dumps(event["tags"]),
                         event["sig"],
+                        # GNOSTR-FLX3 A: verdict stamped by the verify
+                        # worker (absent = NULL = never computed).
+                        event.get("_mute_flag"),
+                        event.get("_mute_reason"),
+                        event.get("_mute_ver"),
                     )
                 )
             except Exception as e:
@@ -371,8 +393,11 @@ class Database:
             try:
                 self.conn.executemany(
                     """
-                    INSERT OR IGNORE INTO events (id, pubkey, created_at, kind, content, tags, sig)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    INSERT OR IGNORE INTO events (
+                        id, pubkey, created_at, kind, content, tags, sig,
+                        mute_flag, mute_reason, mute_ver
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     rows,
                 )
@@ -1542,17 +1567,24 @@ class Database:
         events = []
         for row in rows:
             try:
-                events.append(
-                    {
-                        "id": row[0],
-                        "pubkey": row[1],
-                        "created_at": row[2],
-                        "kind": row[3],
-                        "content": row[4],
-                        "tags": json.loads(row[5]),
-                        "sig": row[6],
-                    }
-                )
+                ev = {
+                    "id": row[0],
+                    "pubkey": row[1],
+                    "created_at": row[2],
+                    "kind": row[3],
+                    "content": row[4],
+                    "tags": json.loads(row[5]),
+                    "sig": row[6],
+                }
+                # GNOSTR-FLX3 A: the precomputed mute verdict rides along
+                # when present (SELECT * rows carry the trio at positions
+                # 7-9). NULL columns stay absent so legacy rows look
+                # exactly like old rows to the feed filter's fast path.
+                if len(row) > 7 and row[7] is not None:
+                    ev["mute_flag"] = row[7]
+                    ev["mute_reason"] = row[8]
+                    ev["mute_ver"] = row[9]
+                events.append(ev)
             except Exception:
                 pass
         return events
@@ -1818,6 +1850,58 @@ class Database:
             "source": str(source),
         }
         self._kv_set("mute_meta", json.dumps(meta))
+
+    # ------------------------------------------- GNOSTR-FLX3 mute verdicts
+    def get_mute_version(self):
+        """Account-scoped mute-set version counter (FLX3 A). Every mute-set
+        change bumps it; rows stamped at an older version are re-evaluated
+        lazily off-thread. 0 = never changed since install."""
+        try:
+            return int(self._kv_get("mute_ver", "0") or 0)
+        except Exception:
+            return 0
+
+    def bump_mute_version(self):
+        """Advance the mute-set version (called on every point where the old
+        code rebound the feed). Returns the new version."""
+        v = self.get_mute_version() + 1
+        self._kv_set("mute_ver", str(v))
+        return v
+
+    def mute_recheck_candidates(self, ver, limit=200):
+        """kind-1 rows whose stored verdict predates `ver` or was never
+        computed, newest first (the feed window is the newest rows, so the
+        first chunk refreshes what the user is actually looking at)."""
+        if not self.conn:
+            return []
+        with self.lock:
+            try:
+                rows = self.conn.execute(
+                    "SELECT * FROM events WHERE kind = 1 "
+                    "AND (mute_ver IS NULL OR mute_ver < ?) "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (ver, limit),
+                ).fetchall()
+            except Exception:
+                return []
+        return self._rows_to_events(rows)
+
+    def set_mute_verdicts(self, updates):
+        """updates: {event_id: (flag, reason, ver)} — one executemany, one
+        commit (same batching discipline as save_events)."""
+        if not self.conn or not updates:
+            return
+        rows = [(f, r, v, eid) for eid, (f, r, v) in updates.items()]
+        with self.lock:
+            try:
+                self.conn.executemany(
+                    "UPDATE events SET mute_flag = ?, mute_reason = ?, mute_ver = ? "
+                    "WHERE id = ?",
+                    rows,
+                )
+                self.conn.commit()
+            except Exception as e:
+                print(f"⚠️ DB mute verdict update failed: {e}")
 
     # ------------------------------------------------- community-shield state
     # NIPW Community Shield (NIP-51 10026 -> 30029 overlay). Local state only:
