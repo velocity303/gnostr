@@ -15,7 +15,7 @@ Nostr relay connection gateway — manages WebSocket connections to relays, hand
 - Gateway parses incoming Nostr events and dispatches to registered callbacks
 
 ## Work Guidance
-- Gateway uses Python's `websockets` library for relay connections
+- Relay connections live in client.py NostrRelay (websocket-client, NOT the websockets library) — this package is the persistence/gateway layer and holds no sockets itself
 - Event parsing follows NIP-01 protocol: JSON array with [type, ...] structure
 - On connection loss, Gateway waits 3 seconds before reconnecting
 - Gateway tracks connection state and exposes it via status callbacks
