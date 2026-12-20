@@ -270,6 +270,36 @@ class Database:
                 "ON zaps(bolt11)"
             )
 
+            # algofeed-v1 §3: per-post engagement aggregates backing the
+            # ranked Global feed. One row per kind-1 post, created at ingest
+            # with zero aggregates; only ever UPDATEd after that. own_score is
+            # the author-agnostic base (reply inheritance is added in P2);
+            # score is the final value the page query orders on.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS post_stats (
+                    event_id TEXT PRIMARY KEY,
+                    created_at INTEGER NOT NULL,
+                    zap_count INTEGER NOT NULL DEFAULT 0,
+                    zap_sats INTEGER NOT NULL DEFAULT 0,
+                    zap_follow_count INTEGER NOT NULL DEFAULT 0,
+                    zap_weighted REAL NOT NULL DEFAULT 0,
+                    reactions INTEGER NOT NULL DEFAULT 0,
+                    reposts INTEGER NOT NULL DEFAULT 0,
+                    parent_id TEXT,
+                    own_score REAL NOT NULL DEFAULT 0,
+                    score REAL NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL
+                )
+            """)
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_post_stats_score "
+                "ON post_stats(score DESC, created_at DESC)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_post_stats_react "
+                "ON post_stats(reactions DESC, created_at DESC)"
+            )
+
             # trust-shield-v1 §5.2: NIP-85 kind-30382 provider ranks.
             # rank_updated = the rank event's created_at (provider's clock,
             # R6 selection key); fetched_at = our wall clock (staleness).
@@ -391,7 +421,28 @@ class Database:
             return
         with self.lock:
             try:
-                self.conn.executemany(
+                cur = self.conn.cursor()
+                # algofeed-v1 §4.1 echo gate: capture which kind-6/7 ids are
+                # already stored BEFORE the INSERT, so a relay echo of an
+                # already-counted reaction never inflates the counters
+                # (INSERT OR IGNORE swallows echoes silently; §4.2's receipt
+                # gate is the precedent).
+                react_ids = [
+                    ev["id"]
+                    for ev in events
+                    if isinstance(ev, dict) and ev.get("kind") in (6, 7)
+                ]
+                pre_existing = set()
+                if react_ids:
+                    marks = ",".join("?" * len(react_ids))
+                    pre_existing = {
+                        r[0]
+                        for r in cur.execute(
+                            f"SELECT id FROM events WHERE id IN ({marks})",
+                            react_ids,
+                        ).fetchall()
+                    }
+                cur.executemany(
                     """
                     INSERT OR IGNORE INTO events (
                         id, pubkey, created_at, kind, content, tags, sig,
@@ -401,6 +452,7 @@ class Database:
                 """,
                     rows,
                 )
+                self._save_events_post_stats(cur, events, pre_existing)
                 self.conn.commit()
             except Exception as e:
                 try:
@@ -408,6 +460,69 @@ class Database:
                 except Exception:
                     pass
                 print(f"⚠️ DB Save Events Error: {e}")
+
+    def _save_events_post_stats(self, cur, events, pre_existing=frozenset()):
+        """algofeed-v1 §4.1: keep post_stats in step with the events batch,
+        inside the SAME transaction as the event INSERT. Kind-1 posts get a
+        zero-aggregate row (INSERT OR IGNORE - batched); kind-6/7 events
+        apply a first-e-tag delta (reposts +1 per kind-6; reactions +1 per
+        kind-7 '+', -1 per '-', other emoji no-op). Echoes (ids in
+        pre_existing) and in-batch repeats contribute no delta. The delta
+        UPDATE only touches existing rows, so a reaction for a not-yet-
+        ingested post is a no-op - the §12 backfill covers the historical
+        case."""
+        now = int(time.time())
+        post_rows = []
+        deltas = {}
+        seen_react_ids = set()
+        for event in events:
+            kind = event.get("kind")
+            if kind == 1:
+                try:
+                    post_rows.append(
+                        (event["id"], event["created_at"], now)
+                    )
+                except Exception:
+                    continue
+            elif kind in (6, 7):
+                if event.get("id") in pre_existing or event.get("id") in seen_react_ids:
+                    continue
+                seen_react_ids.add(event.get("id"))
+                target = None
+                for tag in event.get("tags") or []:
+                    if (
+                        isinstance(tag, (list, tuple))
+                        and len(tag) >= 2
+                        and tag[0] == "e"
+                    ):
+                        target = tag[1]
+                        break
+                if not target:
+                    continue
+                d = deltas.setdefault(target, [0, 0])
+                if kind == 6:
+                    d[1] += 1
+                else:
+                    content = (event.get("content") or "").strip()
+                    if content == "+":
+                        d[0] += 1
+                    elif content == "-":
+                        d[0] -= 1
+        if post_rows:
+            cur.executemany(
+                "INSERT OR IGNORE INTO post_stats "
+                "(event_id, created_at, updated_at) VALUES (?, ?, ?)",
+                post_rows,
+            )
+        if deltas:
+            cur.executemany(
+                "UPDATE post_stats SET reactions = reactions + ?, "
+                "reposts = reposts + ?, updated_at = ? WHERE event_id = ?",
+                [
+                    (d[0], d[1], now, target)
+                    for target, d in deltas.items()
+                ],
+            )
 
     def is_invoice_paid(self, bolt11):
         """Double-pay guard (spec zaps-payments-v1 §3.3): True when this
@@ -497,6 +612,65 @@ class Database:
                         int(info.get("ts") or 0) or int(time.time()),
                     ),
                 )
+                if cur.rowcount > 0 and info.get("target_e"):
+                    # algofeed-v1 §4.2: dedupe gate passed - a relay echo of
+                    # the same 9735 never double-counts. Aggregate increment
+                    # (per-zap CAP_SATS=250 cap, FOLLOW_WEIGHT=2.0) plus the
+                    # inline single-row score recompute, same transaction.
+                    now = int(time.time())
+                    msat = int(info["amount_msat"])
+                    sender = info["sender"]
+                    me = self._acct
+                    target = info["target_e"]
+                    cur.execute(
+                        """
+                        UPDATE post_stats SET
+                            zap_count        = zap_count + 1,
+                            zap_sats         = zap_sats + CAST(? AS INTEGER),
+                            zap_follow_count = zap_follow_count + (
+                                SELECT COUNT(*) FROM following
+                                WHERE owner_pubkey = ?
+                                  AND followed_pubkey = ?),
+                            zap_weighted     = zap_weighted
+                                + MIN(? / 1000.0, 250.0)
+                                * (CASE WHEN EXISTS(SELECT 1 FROM following
+                                       WHERE owner_pubkey = ?
+                                         AND followed_pubkey = ?)
+                                       THEN 2.0 ELSE 1.0 END),
+                            updated_at       = ?
+                        WHERE event_id = ?
+                        """,
+                        (
+                            round(msat / 1000),
+                            me,
+                            sender,
+                            msat,
+                            me,
+                            sender,
+                            now,
+                            target,
+                        ),
+                    )
+                    cur.execute(
+                        """
+                        UPDATE post_stats SET
+                            own_score = CASE
+                                WHEN ? - created_at > 604800 THEN 0.0
+                                ELSE log(2.718281828459045, 1.0 + zap_weighted)
+                                     * exp(-0.6931471805599453
+                                           * (? - created_at) / 43200.0)
+                            END,
+                            score = CASE
+                                WHEN ? - created_at > 604800 THEN 0.0
+                                ELSE log(2.718281828459045, 1.0 + zap_weighted)
+                                     * exp(-0.6931471805599453
+                                           * (? - created_at) / 43200.0)
+                            END,
+                            updated_at = ?
+                        WHERE event_id = ?
+                    """,
+                        (now, now, now, now, now, target),
+                    )
                 self.conn.commit()
             except Exception as e:
                 print(f"⚠️ DB save_zap Error: {e}")
@@ -1379,6 +1553,329 @@ class Database:
                     (kind,) + author_args + (before_created_at, before_id, limit),
                 )
             return self._rows_to_events(cursor.fetchall())
+
+    # --- algofeed-v1: ranked Global feed ---------------------------------
+    # Constants (spec §5.1, do not retune): HALF_LIFE_S=43200, CAP_SATS=250
+    # (any cap >= 500 breaks the agreed whale property), FOLLOW_WEIGHT=2.0,
+    # DECAY_FLOOR_S=604800, LN2=0.6931471805599453 written literally in SQL.
+
+    # First-page keyset bound: a tuple above every real row, so the page
+    # query is ONE statement in every case and the planner always takes
+    # idx_post_stats_score (row-value range scan, early LIMIT termination).
+    _RANK_TOP = (1e18, 9223372036854775807, "~")
+
+    def get_feed_pulse(self, limit=50, before=None, after=None,
+                       hide_muted=True):
+        """Community Pulse page (spec §7.1): kind-1 posts ordered by
+        post_stats.score DESC, created_at DESC, id DESC with keyset
+        pagination on the same triple. `before`/`after` are the tail
+        (created_at, id) of the previous page; the tail's score is resolved
+        at page time (missing row -> 0; drift between pages accepted, §7.3).
+        Returned event dicts carry `_rank_*` fields for the why-label (§11).
+        Mute hard-exclusion (§9.1) when hide_muted."""
+        if not self.conn:
+            return []
+        with self.lock:
+            cursor = self.conn.cursor()
+            if before is not None or after is not None:
+                cursor_tuple = before if before is not None else after
+                if cursor_tuple is None:
+                    return []
+                created_at, event_id = cursor_tuple
+                row = cursor.execute(
+                    "SELECT score FROM post_stats WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone()
+                cs = float(row[0]) if row else 0.0
+                bound = (cs, created_at, event_id)
+                op = "<" if before is not None else ">"
+            else:
+                bound = self._RANK_TOP
+                op = "<"
+            mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            cursor.execute(
+                f"""
+                SELECT e.*, ps.score, ps.zap_count, ps.zap_sats,
+                       ps.zap_follow_count, ps.reactions, ps.reposts
+                FROM post_stats ps JOIN events e ON e.id = ps.event_id
+                WHERE e.kind = 1
+                  {mute_sql}
+                  AND (ps.score, ps.created_at, ps.event_id) {op} (?, ?, ?)
+                ORDER BY ps.score DESC, ps.created_at DESC,
+                         ps.event_id DESC
+                LIMIT ?
+                """,
+                bound + (limit,),
+            )
+            rows = cursor.fetchall()
+        events = self._rows_to_events(rows)
+        for ev, row in zip(events, rows):
+            ev["_rank_score"] = float(row[10] or 0.0)
+            ev["_rank_zap_count"] = int(row[11] or 0)
+            ev["_rank_zap_sats"] = int(row[12] or 0)
+            ev["_rank_zap_follow_count"] = int(row[13] or 0)
+            ev["_rank_reactions"] = int(row[14] or 0)
+            ev["_rank_reposts"] = int(row[15] or 0)
+        return events
+
+    def get_feed_filtered(self, limit=50, before=None, after=None,
+                          hide_muted=True):
+        """Global-filtered page (spec §5.5): chronological like
+        get_feed_global minus the spam heuristic - bot-flagged profiles
+        (unknown profile is NOT a bot) and authors with zero stored follows
+        AND zero received zaps. Same keyset contract as get_feed_kind."""
+        if not self.conn:
+            return []
+        with self.lock:
+            cursor = self.conn.cursor()
+            mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            keyset_sql = ""
+            args: tuple = ()
+            if after is not None:
+                keyset_sql = "AND (e.created_at, e.id) > (?, ?) "
+                args = (after[0], after[1])
+            elif before is not None:
+                keyset_sql = "AND (e.created_at, e.id) < (?, ?) "
+                args = (before[0], before[1])
+            cursor.execute(
+                f"""
+                SELECT e.* FROM events e
+                LEFT JOIN profiles p ON p.pubkey = e.pubkey
+                WHERE e.kind = 1
+                  {mute_sql}
+                  AND COALESCE(p.bot, 0) = 0
+                  AND ( EXISTS(SELECT 1 FROM following f
+                               WHERE f.owner_pubkey = e.pubkey)
+                     OR EXISTS(SELECT 1 FROM zaps z
+                               WHERE z.recipient = e.pubkey) )
+                  {keyset_sql}
+                ORDER BY e.created_at DESC, e.id DESC LIMIT ?
+                """,
+                args + (limit,),
+            )
+            return self._rows_to_events(cursor.fetchall())
+
+    def rank_backfill_pending(self):
+        """§12 first-creation detection: post_stats empty while kind-1
+        events exist means the table was just introduced - a one-time
+        backfill is owed. Cheap: one COUNT + one EXISTS."""
+        if not self.conn:
+            return False
+        with self.lock:
+            try:
+                row = self.conn.execute(
+                    "SELECT (SELECT COUNT(*) FROM post_stats) = 0 "
+                    "AND EXISTS(SELECT 1 FROM events WHERE kind = 1)"
+                ).fetchone()
+                return bool(row and row[0])
+            except Exception as e:
+                print(f"⚠️ DB rank_backfill_pending Error: {e}")
+                return False
+
+    def rank_backfill(self, chunk=500, owner_pubkey=""):
+        """§12 one-time backfill, OFF-THREAD ONLY (AGENTS.md startup rule):
+        create the post_stats rows for every stored kind-1 post, aggregate
+        received zaps, then count reactions/reposts per target from stored
+        kind-6/7 first-e-tags.
+        Chunked 500 rows with a 0.05 s sleep between chunks (the
+        mute-recheck shape) so feed reads keep the DB lock between chunks.
+        The kind-6/7 pass is bounded to the rowids present at entry: events
+        ingested mid-pass already got their live §4.1 delta and must not be
+        counted twice. Returns rows touched.
+
+        The zap-aggregation UPDATE is not spelled out in §12's illustrative
+        SQL but is REQUIRED by its binding rule 'Backfilled aggregates must
+        equal live-path aggregates (test V9)': the live path fills
+        zap_count/zap_sats/zap_follow_count per receipt and the sweep only
+        self-heals zap_weighted, so without this pass V9 parity fails on
+        those three columns."""
+        if not self.conn:
+            return 0
+        with self.lock:
+            max_rowid = self.conn.execute(
+                "SELECT COALESCE(MAX(rowid), 0) FROM events"
+            ).fetchone()[0]
+            now = int(time.time())
+            self.conn.execute(
+                "INSERT OR IGNORE INTO post_stats "
+                "(event_id, created_at, updated_at) "
+                "SELECT id, created_at, ? FROM events WHERE kind = 1",
+                (now,),
+            )
+            self.conn.commit()
+            self.conn.execute(
+                """
+                UPDATE post_stats SET
+                  zap_count = COALESCE((SELECT COUNT(*) FROM zaps z
+                        WHERE z.target_event = post_stats.event_id), 0),
+                  zap_sats = COALESCE((SELECT CAST(ROUND(SUM(z.msat / 1000.0))
+                        AS INTEGER) FROM zaps z
+                        WHERE z.target_event = post_stats.event_id), 0),
+                  zap_follow_count = COALESCE((SELECT COUNT(*) FROM zaps z
+                        JOIN following f ON f.followed_pubkey = z.sender
+                         AND f.owner_pubkey = :me
+                        WHERE z.target_event = post_stats.event_id), 0)
+                """,
+                {"me": owner_pubkey or ""},
+            )
+            self.conn.commit()
+        touched = 0
+        last_id = ""
+        while True:
+            with self.lock:
+                rows = self.conn.execute(
+                    "SELECT id, kind, tags, content FROM events "
+                    "WHERE kind IN (6, 7) AND rowid <= ? AND id > ? "
+                    "ORDER BY id LIMIT ?",
+                    (max_rowid, last_id, chunk),
+                ).fetchall()
+            if not rows:
+                break
+            deltas = {}
+            for _eid, kind, tags_json, content in rows:
+                try:
+                    tags = json.loads(tags_json or "[]")
+                except Exception:
+                    continue
+                target = None
+                for tag in tags:
+                    if (
+                        isinstance(tag, (list, tuple))
+                        and len(tag) >= 2
+                        and tag[0] == "e"
+                    ):
+                        target = tag[1]
+                        break
+                if not target:
+                    continue
+                d = deltas.setdefault(target, [0, 0])
+                if kind == 6:
+                    d[1] += 1
+                else:
+                    c = (content or "").strip()
+                    if c == "+":
+                        d[0] += 1
+                    elif c == "-":
+                        d[0] -= 1
+            if deltas:
+                with self.lock:
+                    self.conn.executemany(
+                        "UPDATE post_stats SET reactions = reactions + ?, "
+                        "reposts = reposts + ?, updated_at = ? "
+                        "WHERE event_id = ?",
+                        [
+                            (d[0], d[1], now, target)
+                            for target, d in deltas.items()
+                        ],
+                    )
+                    self.conn.commit()
+            touched += len(rows)
+            last_id = rows[-1][0]
+            time.sleep(0.05)
+        return touched
+
+    def rank_sweep(self, owner_pubkey, now=None):
+        """§6.2 decay sweep: two UPDATEs in one transaction, pure SQL
+        (SQLite math functions - verified in the bundled 3.53.1). (a)
+        self-heals owner-relative zap_weighted from the zaps table, (b)
+        recomputes own_score/score as a pure function of aggregates +
+        clock. Runs on the client rank_sweep_worker, never the main
+        thread. Falls back to a chunked Python pass (§6.2 note) only if
+        the runtime lacks SQLITE_ENABLE_MATH_FUNCTIONS."""
+        if not self.conn:
+            return
+        now = int(now or time.time())
+        me = owner_pubkey or ""
+        with self.lock:
+            try:
+                cur = self.conn.cursor()
+                cur.execute(
+                    """
+                    UPDATE post_stats SET zap_weighted = COALESCE((
+                      SELECT SUM(MIN(z.msat / 1000.0, 250.0) *
+                                 CASE WHEN f.followed_pubkey IS NOT NULL
+                                      THEN 2.0 ELSE 1.0 END)
+                      FROM zaps z LEFT JOIN following f
+                        ON f.followed_pubkey = z.sender
+                       AND f.owner_pubkey = :me
+                      WHERE z.target_event = post_stats.event_id), 0)
+                    """,
+                    {"me": me},
+                )
+                cur.execute(
+                    """
+                    UPDATE post_stats SET
+                      own_score = CASE
+                          WHEN :now - created_at > 604800 THEN 0.0
+                          ELSE log(2.718281828459045, 1.0 + zap_weighted)
+                               * exp(-0.6931471805599453
+                                     * (:now - created_at) / 43200.0)
+                      END,
+                      score = CASE
+                          WHEN :now - created_at > 604800 THEN 0.0
+                          ELSE log(2.718281828459045, 1.0 + zap_weighted)
+                               * exp(-0.6931471805599453
+                                     * (:now - created_at) / 43200.0)
+                      END,
+                      updated_at = :now
+                    """,
+                    {"now": now},
+                )
+                self.conn.commit()
+                return
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                if "no such function" not in str(e).lower():
+                    print(f"⚠️ DB rank_sweep Error: {e}")
+                    return
+        # Fallback (spec §6.2): math functions missing - chunked Python
+        # pass, same formulas, 500-row chunks, 0.05 s between chunks.
+        import math
+
+        with self.lock:
+            targets = self.conn.execute(
+                "SELECT event_id FROM post_stats"
+            ).fetchall()
+        for i in range(0, len(targets), 500):
+            chunk_ids = [r[0] for r in targets[i : i + 500]]
+            with self.lock:
+                cur = self.conn.cursor()
+                for eid in chunk_ids:
+                    row = cur.execute(
+                        "SELECT created_at FROM post_stats "
+                        "WHERE event_id = ?",
+                        (eid,),
+                    ).fetchone()
+                    if row is None:
+                        continue
+                    weighted = cur.execute(
+                        "SELECT COALESCE(SUM(MIN(z.msat / 1000.0, 250.0) * "
+                        "CASE WHEN f.followed_pubkey IS NOT NULL "
+                        "THEN 2.0 ELSE 1.0 END), 0) "
+                        "FROM zaps z LEFT JOIN following f "
+                        "ON f.followed_pubkey = z.sender "
+                        "AND f.owner_pubkey = ? "
+                        "WHERE z.target_event = ?",
+                        (me, eid),
+                    ).fetchone()[0]
+                    age = now - row[0]
+                    own = (
+                        0.0
+                        if age > 604800
+                        else math.log(1.0 + weighted)
+                        * math.exp(-0.6931471805599453 * age / 43200.0)
+                    )
+                    cur.execute(
+                        "UPDATE post_stats SET own_score = ?, score = ?, "
+                        "zap_weighted = ?, updated_at = ? "
+                        "WHERE event_id = ?",
+                        (own, own, weighted, now, eid),
+                    )
+                self.conn.commit()
+            time.sleep(0.05)
 
     def get_article_comments(self, article_id, address=None, limit=100):
         """Persisted kind-1111 comments bound to one article, newest

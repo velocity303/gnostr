@@ -1839,6 +1839,12 @@ class MainWindow(Adw.ApplicationWindow):
             recheck = getattr(self.client, "request_mute_recheck", None)
             if callable(recheck):
                 recheck()
+        # algofeed-v1 §6.3: login / account switch re-owns the owner-relative
+        # scores - bump the decay sweep worker (idempotent; the first pass
+        # runs the §12 backfill when post_stats was just introduced).
+        sweep = getattr(self.client, "request_rank_sweep", None)
+        if callable(sweep):
+            sweep()
         # Build the DM gateway + service and open the kind-4 subscription at
         # login (not lazily on first rumor) so the inbox/thread views can
         # connect to dm-decrypted immediately.
@@ -2365,7 +2371,7 @@ class MainWindow(Adw.ApplicationWindow):
                 profile=prof,
             )
             return
-        PostWidget(
+        w = PostWidget(
             self,
             ev["pubkey"],
             ev["content"],
@@ -2375,6 +2381,38 @@ class MainWindow(Adw.ApplicationWindow):
             collapse_cap=collapse_util.collapse_chars(),
             profile=prof,
         )
+        # algofeed-v1 §11: transparency line for ranked feeds, built from
+        # the _rank_* aggregates the page query already read (no scoring
+        # at render, §13). None for chronological feeds and for live-
+        # prepended posts with no stored aggregates yet.
+        try:
+            why = self._rank_why_text(ev)
+            if why:
+                w.set_rank_why(why)
+        except Exception:
+            pass
+
+    def _rank_why_text(self, ev):
+        """§11 pulse label: '5 zaps - 2 from people you follow', zero:
+        'Fresh - no zaps yet'. Aggregates come from the event dict when it
+        carries them, else the PulseFeedSource page cache."""
+        from gnostr import shield_settings as cs
+
+        if cs.shield_get("feed-ranking") != "pulse":
+            return None
+        meta = ev
+        if "_rank_zap_count" not in meta:
+            src = getattr(getattr(self, "feed_model", None), "source", None)
+            meta = getattr(src, "rank_meta", {}).get(ev["id"])
+        if not meta:
+            return None
+        zc = int(meta.get("_rank_zap_count", 0) or 0)
+        zf = int(meta.get("_rank_zap_follow_count", 0) or 0)
+        if zc <= 0:
+            return "Fresh - no zaps yet"
+        if zf > 0:
+            return f"{zc} zaps - {zf} from people you follow"
+        return f"{zc} zaps"
 
     def trust_reveal(self, author_pk):
         """trust-shield-v1 §3.1 'Show post': reveal instantly (content is

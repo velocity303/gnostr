@@ -86,6 +86,10 @@ REQ_RATE_LIMIT = 18  # REQ messages per relay per second (18/s < 200/10s cap)
 REQ_BURST = 5  # burst allowance for a legitimate simultaneous fan-out
 REQ_DEDUP_WINDOW = 2.0  # s; same sub_id enqueued twice inside this window = 1 REQ
 
+# algofeed-v1 §5.1: SWEEP_INTERVAL_S — 15 min of decay error at the 12 h
+# half-life is 0.8 %, invisible. Bound the rank_sweep_worker cadence.
+RANK_SWEEP_INTERVAL_S = 900
+
 # --- req-budget-v1: per-connection concurrent-sub budget -------------------
 # The relay's NIP-11 max_subscriptions is a per-CONNECTION limit (primal
 # declares 20; the probe-confirmed wall is 21). We self-limit below the
@@ -1870,6 +1874,12 @@ class NostrClient(GObject.Object):
         # (request_mute_recheck / _mute_recheck_loop below).
         self._mute_recheck_lock = threading.Lock()
         self._mute_recheck_worker = None
+        # algofeed-v1 §6: periodic post_stats decay sweep
+        # (request_rank_sweep / _rank_sweep_loop below).
+        self._rank_sweep_lock = threading.Lock()
+        self._rank_sweep_worker = None
+        self._rank_sweep_wake = threading.Event()
+        self._rank_sweep_stop = threading.Event()
         self.dropped_invalid_events = 0
         self._drop_log_ts = 0.0
         self._zap_seen = collections.deque(maxlen=4096)
@@ -4163,6 +4173,7 @@ class NostrClient(GObject.Object):
 
             def _after_legacy(signed):
                 self.db.save_contacts(self.my_pubkey, following)
+                self.request_rank_sweep()  # algofeed-v1 §6.3 trigger
                 GLib.idle_add(self.emit, "contacts-updated", self.my_pubkey)
 
             self._dispatch_signed(event, label, after=_after_legacy)
@@ -4187,6 +4198,7 @@ class NostrClient(GObject.Object):
 
         def _after(signed):
             self.db.save_contacts(self.my_pubkey, plan["canonical"])
+            self.request_rank_sweep()  # algofeed-v1 §6.3 trigger
             self.db.set_list_shard_d_tags(d_tags)
             self.db.set_last_list_ts(ts)
             GLib.idle_add(self.emit, "contacts-updated", self.my_pubkey)
@@ -4663,6 +4675,39 @@ class NostrClient(GObject.Object):
         self.db.set_mute_verdicts(updates)
         return len(updates)
 
+    def request_rank_sweep(self):
+        """algofeed-v1 §6.3: the post_stats decay sweep is owed (login /
+        account switch, follow-set change, or startup). Same idempotent-
+        bump shape as request_mute_recheck: a bump that lands while the
+        loop is running just wakes the next pass early; the loop never
+        exits (daemon thread, §6.1). The first pass runs the §12 backfill
+        when post_stats was just introduced, then sweeps."""
+        lock = getattr(self, "_rank_sweep_lock", None)
+        if lock is None:
+            return
+        with lock:
+            self._rank_sweep_wake.set()
+            if self._rank_sweep_worker is None:
+                self._rank_sweep_worker = threading.Thread(
+                    target=self._rank_sweep_loop, daemon=True
+                )
+                self._rank_sweep_worker.start()
+
+    def _rank_sweep_loop(self):
+        """Periodic decay sweep (§6.1): backfill-if-pending, sweep, wait
+        SWEEP_INTERVAL_S (900 s) or until a §6.3 trigger bumps the wake
+        event. Every statement is a single SQL UPDATE under the DB lock,
+        so feed reads interleave; nothing here runs on the main thread."""
+        while not self._rank_sweep_stop.is_set():
+            try:
+                if self.db.rank_backfill_pending():
+                    self.db.rank_backfill(owner_pubkey=self.my_pubkey or "")
+                self.db.rank_sweep(self.my_pubkey or "")
+            except Exception as e:
+                print(f"⚠️ rank sweep pass failed: {e}")
+            if self._rank_sweep_wake.wait(RANK_SWEEP_INTERVAL_S):
+                self._rank_sweep_wake.clear()
+
     def _ephemeral_event_gate(self, ev, url, state):
         """GNOSTR-VERIFY: per-event gate for _open_ephemeral snapshot events
         (arbitrary-relay fetches: quote cards, trust providers)."""
@@ -4944,6 +4989,9 @@ class NostrClient(GObject.Object):
             # owner-keyed, so foreign lists populate their own rows).
             c = gnostr.nostr_utils.extract_followed_pubkeys(ev)
             self.db.save_contacts(pubkey, c)
+            # algofeed-v1 §6.3: any author's follow-set change moves the
+            # pulse follow-weight and the filtered spam heuristic.
+            self.request_rank_sweep()
             if pubkey == self.my_pubkey:
                 self._log_relay(f"kind-3 received: {len(c)} follows reconciled")
                 # NIP-02 relay hints are DEPRECATED (replaced by NIP-65

@@ -63,11 +63,78 @@ def backfill_filter(kind, owner_pubkey, cursor, page_size, db):
     return dict(base, authors=contacts)
 
 
-def make_source(kind, db, owner_pubkey):
+def _shield_hide_muted():
+    """§9.1 mute hard-exclusion switch, read at page time (a toggle takes
+    effect on the next page/rebind, no source rebuild needed)."""
+    try:
+        from ..shield_settings import shield_get
+
+        return bool(shield_get("feed-hide-muted"))
+    except Exception:
+        return True
+
+
+class PulseFeedSource(FeedSource):
+    """Community Pulse (algofeed-v1 §7.1): kind-1 posts ordered by the
+    stored post_stats.score, keyset on (score, created_at, id) resolved
+    through the tail's stored row at page time. Scoring happens ONLY in
+    the write path and the decay sweep — never at render (§13). Live
+    prepending is unchanged (§7.4): a fresh post has score 0 and the
+    sweep promotes it on the next rebind, exactly like today's global.
+
+    FeedModel hydrates widgets from ids (the DB is the source of truth),
+    so the `_rank_*` fields read by the page query are cached here per
+    event; main.py's why-label reads this cache — no extra query at
+    render time."""
+
+    def __init__(self, db):
+        self.rank_meta = {}
+
+        def _fetch(limit, before=None, after=None):
+            rows = db.get_feed_pulse(
+                limit=limit,
+                before=before,
+                after=after,
+                hide_muted=_shield_hide_muted(),
+            )
+            for ev in rows:
+                self.rank_meta[ev["id"]] = {
+                    k: v for k, v in ev.items() if k.startswith("_rank_")
+                }
+            return rows
+
+        super().__init__("global", _fetch)
+
+
+class FilteredFeedSource(FeedSource):
+    """Global-filtered (algofeed-v1 §5.5): chronological like the plain
+    global feed minus the spam heuristic (bot-flagged authors, and
+    authors with no follows and no received zaps)."""
+
+    def __init__(self, db):
+        super().__init__(
+            "global",
+            lambda limit, before=None, after=None: db.get_feed_filtered(
+                limit=limit,
+                before=before,
+                after=after,
+                hide_muted=_shield_hide_muted(),
+            ),
+        )
+
+
+def make_source(kind, db, owner_pubkey, ranking=None):
     """Build the FeedSource for a feed kind.
 
     kind: 'following' | 'global' | 'me'. Unknown kinds fall back to
     'following' (the historical default).
+
+    ranking (algofeed-v1 §7.2, backward-compatible): only meaningful
+    with kind='global' — 'pulse' returns the Community Pulse source,
+    'filtered' the spam-filtered chronological source. None / unknown /
+    not-yet-shipped values ('liked', 'circle' arrive in P2) keep the
+    plain chronological global source, so every existing caller and
+    every mid-roll GSettings value degrades to today's behavior.
 
     Only the cursor the call actually needs is forwarded, so Database
     stand-ins that implement just one direction keep working.
@@ -99,6 +166,10 @@ def make_source(kind, db, owner_pubkey):
         return _page
 
     if kind == "global":
+        if ranking == "pulse":
+            return PulseFeedSource(db)
+        if ranking == "filtered":
+            return FilteredFeedSource(db)
         return FeedSource("global", lambda limit, before=None, after=None:
                           _global(limit, before=before, after=after))
     if kind == "articles":
