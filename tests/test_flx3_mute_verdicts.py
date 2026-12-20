@@ -328,7 +328,10 @@ def _burst_window(rows):
     def get_events_by_ids(eids):
         reads["batch"] += 1
         reads["batch_calls"].append(list(eids))
-        return [rows[e] for e in eids if e in rows]
+        # Real contract (database.py VID-FLX1-FREEZE): returns {id: event},
+        # NOT a list. The fake previously returned a list and masked the
+        # shipped _live_flush crash ('dict' object has no attribute 'sort').
+        return {e: rows[e] for e in eids if e in rows}
 
     model = _BurstFeedModel()
     timers = []

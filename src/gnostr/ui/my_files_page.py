@@ -103,8 +103,12 @@ class MyFilesPage(Gtk.Box):
     # -- helpers ------------------------------------------------------------
 
     def _toast(self, msg):
+        # AdwToast renders its title as Pango markup: raw exception text
+        # (e.g. 'File server unreachable: <urlopen error ...>') fails the
+        # parse and the toast renders BLANK (blade17/flx1 2026-12-19).
+        # Escape so arbitrary server/error text always displays.
         try:
-            self.main_window.add_toast(Adw.Toast(title=msg))
+            self.main_window.add_toast(Adw.Toast(title=GLib.markup_escape_text(msg)))
         except Exception:
             pass
 

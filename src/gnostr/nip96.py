@@ -157,7 +157,15 @@ def _request(url, method="GET", headers=None, data=None, timeout=_TIMEOUT):
         url, method=method, headers={"User-Agent": _UA, **(headers or {})}
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout, data=data) as resp:
+        # GNOSTR-NIP96-PROXY: route through the shared proxy_opener like
+        # every other gnostr urllib path (LNURL, NIP-05, media). Bare
+        # urlopen reads ambient http_proxy: with Tor ON, proxy_env sets
+        # http_proxy=socks5://... for libsoup, urllib cannot speak SOCKS,
+        # and tor answers 'Tunnel connection failed: 501 Tor is not an
+        # HTTP Proxy' (blade17/flx1 2026-12-19: My Files blank toast).
+        from . import proxy_opener
+
+        with proxy_opener.proxy_opener().open(req, timeout=timeout, data=data) as resp:
             return resp.status, resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")

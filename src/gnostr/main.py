@@ -1244,7 +1244,7 @@ class MainWindow(Adw.ApplicationWindow):
         if not ids or self.feed_view.feed_model is None:
             return False
         try:
-            rows = self.db.get_events_by_ids(list(ids))
+            rows = list(self.db.get_events_by_ids(list(ids)).values())
         except Exception:
             rows = []
         # Newest first, matching per-event arrival order (each prepend
