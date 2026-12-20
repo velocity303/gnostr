@@ -176,8 +176,55 @@ def test_rule4_p_tag_mismatch_rejected(vectors, receipt, lnurlp_pk):
 def test_rule4_P_tag_mismatch_rejected(vectors, receipt, lnurlp_pk):
     _set_tag(receipt, "P", "ef" * 32)
     _resign(receipt, vectors["keys"]["lnurlp_nostr_sec"])
-    with pytest.raises(ZapReceiptError, match="rule 4"):
+    with pytest.raises(ZapReceiptError, match="rule 4: P tag"):
         verify_9735(receipt, lnurlp_pk)
+
+
+def test_rule4_P_absent_accepted(vectors, receipt, lnurlp_pk):
+    """Spec rev 2026-12-19 (t_2b495c9e): P is optional-match. An absent P tag
+    is valid — the sender comes from the verified zap request (rule 2), not
+    from the tag."""
+    _drop_tag(receipt, "P")
+    _resign(receipt, vectors["keys"]["lnurlp_nostr_sec"])
+    info = verify_9735(receipt, lnurlp_pk)
+    assert info["sender"] == vectors["keys"]["sender_pub"]
+
+
+def test_v3b_live_receipt_no_p_verifies(vectors):
+    """Byte-exact LIVE 9735 from the funded StartOS LNbits 1.7.1 E2E
+    (t_cc9591e7; receipt 2d904fb1c20068c2…, published to nos.lol +
+    relay.primal.net). Carries no P tag, no preimage, no description-hash —
+    exercises rule 4 optional-match (absent P), rule 5's optional path, and
+    rule 1 against a real endpoint. Pre-fix strict rule 4 rejected it."""
+    v = vectors["v3b_live_receipt_no_p"]
+    receipt = copy.deepcopy(v["receipt"])
+    assert not any(t[0] == "P" for t in receipt["tags"])
+    info = verify_9735(receipt, v["lnurlp_nostr_pubkey"])
+    exp = v["expect"]
+    assert info["sender"] == exp["sender"]
+    assert info["recipient"] == exp["recipient"]
+    assert info["target_e"] == exp["target_e"]
+    assert info["target_k"] == exp["target_k"]
+    assert info["amount_msat"] == exp["amount_msat"]
+    assert info["event_id"] == receipt["id"]
+
+
+def test_v3b_present_but_wrong_P_still_rejects_rule4(vectors):
+    """Negative tamper for the live vector: a present-but-mismatched P must
+    still reject rule 4 (a wrong P poisons relay-side #P queries). The live
+    receipt cannot be re-signed (LNbits key not held), so the live request
+    bytes are embedded in a synthetic receipt signed with the fixture LNURL
+    key — rule 4 sees the untouched live request."""
+    v = vectors["v3b_live_receipt_no_p"]
+    live_req = _inner_request(copy.deepcopy(v["receipt"]))
+    synth = copy.deepcopy(vectors["v3_zap_receipt"])
+    live_req_p = next(t[1] for t in live_req["tags"] if t[0] == "p")
+    _set_tag(synth, "p", live_req_p)  # rule 4a must pass so rule 4b fires
+    _embed_request(synth, live_req, vectors)
+    _set_tag(synth, "P", "11" * 32)
+    _resign(synth, vectors["keys"]["lnurlp_nostr_sec"])
+    with pytest.raises(ZapReceiptError, match="rule 4: P tag"):
+        verify_9735(synth, vectors["v1_lnurlp_metadata"]["nostrPubkey"])
 
 
 def test_rule5_description_hash_pass(vectors, receipt, lnurlp_pk):

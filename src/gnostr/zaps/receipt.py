@@ -93,10 +93,19 @@ def verify_9735(receipt, lnurlp_nostr_pubkey=None):
     amount_msat = inv_msat if inv_msat else (req_amount or 0)
 
     # --- rule 4: recipient p tag and sender P tag bind the request -------
+    # Spec rev 2026-12-19 (t_2b495c9e): P is OPTIONAL-match.
+    # NIP-57 Appendix E marks P optional and Appendix F client validation
+    # never checks it; deployed LNURL servers omit it (live probe: 44% of
+    # 158 recent 9735s across 4 major relays). The sender is cryptographically
+    # bound by rule 2 (the request's BIP-340 sig over the description bytes
+    # verifies against its pubkey — that pubkey IS the sender), so an absent
+    # P loses no attribution; the tag only serves relay-side #P queries. A
+    # present-but-mismatched P still rejects: it would poison those queries.
     req_p = _tag(request, "p")
     if _tag(receipt, "p") != req_p:
         raise ZapReceiptError("rule 4: p tag does not match request")
-    if _tag(receipt, "P") != request.get("pubkey"):
+    sender_tag = _tag(receipt, "P")
+    if sender_tag is not None and sender_tag != request.get("pubkey"):
         raise ZapReceiptError("rule 4: P tag does not match request sender")
 
     # --- rule 5: description-hash (when present) --------------------------
