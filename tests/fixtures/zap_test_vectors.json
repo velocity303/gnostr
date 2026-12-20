@@ -161,5 +161,49 @@
   "v4_nwc_nip04_request_payload": "32e2dfaf151c1e48058cf3fc1ad1d0dec76b3788bac77528a29a8d16b4f4aa3af795114d6854c30544285367600ba26d3b5e9a2ade9c5137ceb50254b5f34229298d706859430aa8fdfda140ef3f4021cead01f054b49a991e5c8b2dd1ea75c3d16320c0b899df060bb76c44aefd55f70235a39c55b164b4dab8d52011776f054e154855ed96db20e85ff82c1c3fdbe66155b15193c8d065d4dca23cec6d19e562c15af75844d460dd2cb0d9ec846eae98e41c2fcfce630ae75f7fb323e9b14620e403208f7535af01eb2394e21dc04e7603cc15526dcf571ee289d1380e2665d7bdb22d751de39cba7f9cf8b4ee574d6cbe725457b4dcb6ecaab0f996d6f0dfac2a69a16bfa7cfb40a3ed300095a7cba1a93768fdd6ca56073a4413edce78f13d31b81d37eee37c3b415df3e6e608059e2f55cbd9808203f501c6e19357c2b1d46c1294a2cfb17bed5062b6b3340740386225a0881b30a85a3a6c4e01a94a0db20a3e6a2e7a90e100ac3d1f8cefa9861a20ed4771b742e38df8e59dd49e436c4ab7708a553932708bb236d23b330828f7a8d18917042f25b4266479b1bbfc5fa91b18d6941886f1f93751fb85e1919ab0879b1379c21b824b234399a32e8697?iv=00000000000000000000000000000000",
   "v4_nwc_nip04_response_payload": "484800028dd996ba7bb6b2f1f8100a0d81f2dab51a59226ff202022cba5acecebd61ef12e92cef30d435135a1c992496ead12b60947ea022f422848c43d23d681077ae439865f39665b02d78d3b3b0958e28ec1ee93bebf51dabec6a444d80b835fcc06ddfb63833a8bb848acf8056d8be258eb54c084cbed7b433f09d977e95fc69d730d27d8be0ca3b177aec827fa80b2544b88af39a5365cdc44da6a697c4?iv=00000000000000000000000000000000",
   "bolt11_hrp_21000_sats": "210u",
-  "bolt11_hrp_1000_sats": "10u"
+  "bolt11_hrp_1000_sats": "10u",
+  "v3b_live_receipt_no_p": {
+    "source": "funded live E2E t_cc9591e7 2026-12-19 — StartOS LNbits 1.7.1 (pay.livingonlinux.tech); stored on wss://nos.lol + wss://relay.primal.net; all data already public on those relays",
+    "lnurlp_nostr_pubkey": "f8bc5e0b4fca0c2237172a4125338f41faa0b5e753903c3f03e7a1706ac75761",
+    "receipt": {
+      "content": "goal E2E zap",
+      "created_at": 1797733658,
+      "id": "2d904fb1c20068c279823215982af67668e08dbb3e7995c2381c878ec03c29c6",
+      "kind": 9735,
+      "pubkey": "f8bc5e0b4fca0c2237172a4125338f41faa0b5e753903c3f03e7a1706ac75761",
+      "sig": "7d2a17a6712e73718d60722b5b4c81337e424b4897809e2def131225588beca3a3b8f89ebbcf13a932ea0f58f7eb2f5996ee446a4faec85b9e4abbc88944004f",
+      "tags": [
+        [
+          "p",
+          "f6408d34bc5dfb8e5f3e9ae7033450dc9d904f8359da2fae12f1fbdc96d5d812"
+        ],
+        [
+          "e",
+          "46f40adfec353e8da9fe74479168a79e210de252e3d097166ed672efe199019f"
+        ],
+        [
+          "k",
+          "9041"
+        ],
+        [
+          "bolt11",
+          "lnbc10u1p4jw0g6pp5yrxvxtr9vx67czse6fla2ve33s5lruthqel7n0hzjdjtqgu0959qhp5ymlrvuea5tcmdtrw4ekjnlwwzyp8kdwl8lzddlr05l6xhs3m7zxscqzpgxqzursp5m7atz6p88qzyd5e6ehsap6axsxpvpdhxwpr8hvpgv8qmqyllugkq9qxpqysgqrvgua8j9klv78ukx53sayggx32ayflkykvelnltdka7c4409z84yj0q5wc2xsu9yxd2c764d2a704vsuee60qprz6slu4fjvjw47ruqq9krwx7"
+        ],
+        [
+          "description",
+          "{\"kind\":9734,\"pubkey\":\"f6408d34bc5dfb8e5f3e9ae7033450dc9d904f8359da2fae12f1fbdc96d5d812\",\"created_at\":1797733657,\"tags\":[[\"relays\",\"wss://nos.lol\",\"wss://relay.primal.net\"],[\"amount\",\"1000000\"],[\"lnurl\",\"lnurl1dp68gurn8ghj7urp0yhxc6tkd9hxwmmwd35kuatc9e6x2cmg9uh8wetvdskkkmn0wahz7mrww4excup0vahx7um5wgkhgetnwsl6s2et\"],[\"p\",\"f6408d34bc5dfb8e5f3e9ae7033450dc9d904f8359da2fae12f1fbdc96d5d812\"],[\"e\",\"46f40adfec353e8da9fe74479168a79e210de252e3d097166ed672efe199019f\"],[\"k\",\"9041\"]],\"content\":\"goal E2E zap\",\"id\":\"ddf090e84b786b16a4783564f05212c22d6660d7ec66f2e02f0745f8225c1e91\",\"sig\":\"4de6b98f5c67d93609376ab9e900df76c90e119246fd4cdfef6066a608aebef07e683e6f2bcd0e610cb0dbb1fa0b8db40bf4406963c707c3debbfd3ab7c97740\"}"
+        ]
+      ]
+    },
+    "expect": {
+      "verify_9735": "pass (rule 4 relaxed: absent P accepted)",
+      "sender": "f6408d34bc5dfb8e5f3e9ae7033450dc9d904f8359da2fae12f1fbdc96d5d812",
+      "recipient": "f6408d34bc5dfb8e5f3e9ae7033450dc9d904f8359da2fae12f1fbdc96d5d812",
+      "target_e": "46f40adfec353e8da9fe74479168a79e210de252e3d097166ed672efe199019f",
+      "target_k": "9041",
+      "amount_msat": 1000000
+    },
+    "pre_fix_behavior": "REJECT 'rule 4: P tag does not match request sender' (strict P required)",
+    "negative_tamper": "append tag [\"P\", \"1111111111111111111111111111111111111111111111111111111111111111\"] -> reject rule 4 (present-but-mismatched P)"
+  }
 }
