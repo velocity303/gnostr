@@ -602,7 +602,7 @@ class ProfileView(Adw.Bin):
         provider = Gdk.ContentProvider.new_for_value(text)
         clipboard.set_content(provider)
         toast = Adw.Toast(title=vocab.text("copied_npub_toast"))
-        self.main_window.toast_overlay.add_toast(toast)
+        self.main_window.add_toast(toast)
 
     def _on_zap(self):
         """Profile zap (no e/k tags — recipient-only 9734, spec §1.3)."""

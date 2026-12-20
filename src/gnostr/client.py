@@ -3463,6 +3463,17 @@ class NostrClient(GObject.Object):
                 if not ok:
                     skipped.append(reason)
                     continue
+            # t_9776bfb7: filter disconnected relays BEFORE r.publish().
+            # Relay.publish() printed 'publish skipped: relay not
+            # connected' once per relay — rate-limited per relay, but
+            # FLX1 2026-12-12 still logged ~20 of those lines across 19
+            # relays within seconds. The aggregated 'skipped' line below
+            # is now the single notice for the whole fan-out. getattr
+            # default True keeps harness fakes (no attribute) publishing
+            # exactly as before.
+            if not getattr(r, "is_connected", True):
+                skipped.append("relay-not-connected")
+                continue
             if r.publish(event):
                 sent_urls.add(url)
         # Surface how many relays actually received the EVENT — the like flow
@@ -3473,7 +3484,7 @@ class NostrClient(GObject.Object):
         )
         if skipped:
             self._log_relay(
-                "[w] EVENT cap/auth gate skipped "
+                "[w] EVENT gate skipped "
                 f"{len(skipped)} write relay(s): {', '.join(sorted(set(skipped)))}"
             )
         return sent_urls

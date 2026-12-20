@@ -1660,9 +1660,9 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
     def add_toast(self, toast):
         parent = self.get_transient_for()
-        overlay = getattr(parent, "toast_overlay", None) if parent else None
-        if overlay is not None:
-            overlay.add_toast(toast)
+        add_toast = getattr(parent, "add_toast", None) if parent else None
+        if add_toast is not None:
+            add_toast(toast)
 
     def _build_muting_group(self, page):
         """Muting (mute-ux-v1 §2.3): live count of the own mute list + entry
