@@ -92,6 +92,16 @@
 			<summary>Collapse warning-tagged posts on the global feed</summary>
 			<description>Posts tagged 'content-warning' or 'spoiler' show the warning text and a Reveal button instead of the body. Turn off to always show them expanded.</description>
 		</key>
+		<!-- algofeed-v1 §10: Global feed ordering algorithm, local-only.
+		     The schema accepts all four values now (pulse|liked|circle|
+		     filtered); 'liked' and 'circle' ship in Phase 2 and fall back
+		     to chronological until then. Never leaves the device: no
+		     relay ever sees a ranking preference. -->
+		<key name="feed-ranking" type="s">
+			<default>'pulse'</default>
+			<summary>Global feed ordering</summary>
+			<description>How the Global feed orders posts: Community Pulse (recent engagement, decays over time), Liked first, Trusted Circle, or Global filtered (chronological, spam hidden). Applies to the Global feed only.</description>
+		</key>
 		<!-- Zaps (spec zaps-payments-v1 §2.5/§3.2): non-secret prefs only.
 		     The NWC connection URI itself is a spending credential and lives
 		     in libsecret via KeyManager, NEVER here. -->

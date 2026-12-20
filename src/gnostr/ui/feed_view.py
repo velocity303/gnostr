@@ -704,12 +704,23 @@ class FeedView(Adw.NavigationPage):
         # the own mute tier on the GLOBAL feed via feed-hide-muted
         # (following/me keep the unconditional §4.3 behaviour).
         shield_filter = getattr(mw, "shield_feed_filter", None)
+        # algofeed-v1 §10: the Global feed's ordering algorithm is a user
+        # choice (feed-ranking GSettings). Read at bind time; the settings
+        # dialog rebinds the feed on change, so no live re-sourcing here.
+        ranking = None
+        if kind == "global":
+            try:
+                from ..shield_settings import shield_get
+
+                ranking = shield_get("feed-ranking")
+            except Exception:
+                ranking = None
         self.feed_model = FeedModel(
             owner_pubkey=mw.pub_key,
             database=mw.db,
             page_size=50,
             max_window=100,
-            source=make_source(kind, mw.db, mw.pub_key),
+            source=make_source(kind, mw.db, mw.pub_key, ranking=ranking),
             mute_filter=shield_filter(kind) if callable(shield_filter) else None,
         )
         self.feed_model.load_first()

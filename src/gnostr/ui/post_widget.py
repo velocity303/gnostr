@@ -209,6 +209,16 @@ class PostWidget(Adw.Bin):
         )
         self.lbl_reactions.set_visible(False)
 
+        # algofeed-v1 §11: the why-label — one transparency line in the
+        # metrics row explaining WHY a ranked feed placed this post here
+        # ("5 zaps - 2 from people you follow"). Set by main.py from the
+        # _rank_* fields only when the active ranking is pulse/liked/circle;
+        # hidden otherwise. Same style as lbl_reactions.
+        self.lbl_rank_why = Gtk.Label(
+            label="", xalign=0, css_classes=["caption", "dim-label"]
+        )
+        self.lbl_rank_why.set_visible(False)
+
         # Zap (spec zaps-payments-v1 §2.1): hidden unless the author's cached
         # kind-0 carries an LNURL candidate AND it isn't my own post. The
         # authoritative §1.2 gate runs at click (fetch_metadata).
@@ -251,6 +261,7 @@ class PostWidget(Adw.Bin):
         footer.append(self.btn_repost)
         footer.append(self.btn_like)
         footer.append(self.lbl_reactions)
+        footer.append(self.lbl_rank_why)
         if self.btn_zap is not None:
             footer.append(self.btn_zap)
         self._footer_box = footer
@@ -662,6 +673,19 @@ class PostWidget(Adw.Bin):
         top = sorted(rx.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
         self.lbl_reactions.set_label("  ".join(f"{em} {n}" for em, n in top))
         self.lbl_reactions.set_visible(True)
+
+    def set_rank_why(self, text):
+        """algofeed-v1 §11: show the transparency line for this post in the
+        metrics row ("5 zaps - 2 from people you follow"). main.py builds
+        the text from the _rank_* fields only for ranked feeds; None /
+        empty hides the label (chronological feeds, live-prepended posts
+        that have no stored aggregates yet)."""
+        if not text:
+            self.lbl_rank_why.set_visible(False)
+            self.lbl_rank_why.set_label("")
+            return
+        self.lbl_rank_why.set_label(text)
+        self.lbl_rank_why.set_visible(True)
 
     def set_zap_total(self, sats):
         """Show/refresh the Σ sats of verified receipts. Consolidated UX:

@@ -1394,6 +1394,58 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         )
         g.add(row_cw)
 
+        # algofeed-v1 §10: ordering algorithm picker. Phase 1 ships the
+        # two implemented rows; 'liked'/'circle' join in Phase 2 (the
+        # schema already accepts all four values, no migration). The
+        # subtitle shows the SELECTED algorithm's one-liner.
+        self._RANKING_ROWS = [
+            (
+                "pulse",
+                "Community Pulse",
+                "Rises with zaps from the community, doubled from people "
+                "you follow; fades over half a day.",
+            ),
+            (
+                "filtered",
+                "Global, filtered",
+                "Chronological, minus bot-flagged and empty accounts.",
+            ),
+        ]
+        row_rank = Adw.ComboRow(
+            title="Feed ranking",
+            model=Gtk.StringList(strings=[label for _, label, _ in self._RANKING_ROWS]),
+        )
+        cur_rank = cs.shield_get("feed-ranking")
+        names = [name for name, _, _ in self._RANKING_ROWS]
+        idx = names.index(cur_rank) if cur_rank in names else 0
+        row_rank.set_selected(idx)
+        row_rank.set_subtitle(self._RANKING_ROWS[idx][2])
+        # notify:: emits (object, GParamSpec) — handler must take both args
+        # or the write never runs (FLX1 trust-switch lesson).
+        row_rank.connect(
+            "notify::selected-item",
+            lambda r, _ps: self._feed_ranking_changed(
+                min(r.get_selected(), len(self._RANKING_ROWS) - 1)
+            ),
+        )
+        self._ranking_row = row_rank
+        g.add(row_rank)
+
+    def _feed_ranking_changed(self, idx):
+        """Combo select -> persist + rebind (spec §10: same
+        feed_filter_changed path as the mute/CW switches). The subtitle
+        follows the selection so each algorithm shows its one-liner."""
+        from . import shield_settings as cs
+
+        _id, _label, why = self._RANKING_ROWS[idx]
+        row = getattr(self, "_ranking_row", None)
+        if row is not None:
+            row.set_subtitle(why)
+        cs.shield_set("feed-ranking", _id)
+        rebind = getattr(self.parent_window, "_schedule_shield_rebind", None)
+        if callable(rebind):
+            rebind()
+
     def _feed_filter_changed(self, key, value):
         from . import shield_settings as cs
 
