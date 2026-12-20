@@ -1,0 +1,117 @@
+{
+  "device": "librem5",
+  "evid_dir": "/home/purism/lab/evid-files",
+  "png_source": "/home/purism/lab/evid-files/upload.png",
+  "pass": 27,
+  "fail": 0,
+  "results": [
+    {
+      "ok": true,
+      "msg": "logged into the main window (ephemeral or rig-saved key; no keyring write)"
+    },
+    {
+      "ok": true,
+      "msg": "client holds the key"
+    },
+    {
+      "ok": true,
+      "msg": "sidebar shows the My Files row"
+    },
+    {
+      "ok": true,
+      "msg": "My Files page opens from the sidebar row"
+    },
+    {
+      "ok": true,
+      "msg": "page targets the NIP-96 server nostrcheck.me"
+    },
+    {
+      "ok": true,
+      "msg": "empty-state label shows before the first upload"
+    },
+    {
+      "ok": true,
+      "msg": "upload source exists: /home/purism/lab/evid-files/upload.png"
+    },
+    {
+      "ok": true,
+      "msg": "upload adds exactly one shelf row"
+    },
+    {
+      "ok": true,
+      "msg": "Refresh button rebuilds the shelf from the live list"
+    },
+    {
+      "ok": true,
+      "msg": "shelf holds exactly one new row after refresh"
+    },
+    {
+      "ok": true,
+      "msg": "uploaded row present on the rebuilt shelf"
+    },
+    {
+      "ok": true,
+      "msg": "row title is the hosted file URL"
+    },
+    {
+      "ok": true,
+      "msg": "row subtitle shows the mime type"
+    },
+    {
+      "ok": true,
+      "msg": "row subtitle shows the file size"
+    },
+    {
+      "ok": true,
+      "msg": "row subtitle shows the upload date"
+    },
+    {
+      "ok": true,
+      "msg": "hosted URL returns HTTP 200 (got 200)"
+    },
+    {
+      "ok": true,
+      "msg": "hosted URL serves a real image (352 bytes, image/webp)"
+    },
+    {
+      "ok": true,
+      "msg": "copy-URL button found on the real row"
+    },
+    {
+      "ok": true,
+      "msg": "clipboard holds the exact hosted URL"
+    },
+    {
+      "ok": true,
+      "msg": "delete button found on the real row"
+    },
+    {
+      "ok": true,
+      "msg": "delete confirmation dialog opens"
+    },
+    {
+      "ok": true,
+      "msg": "dialog asks for confirmation before deleting"
+    },
+    {
+      "ok": true,
+      "msg": "clicked the destructive Delete button in the confirm dialog"
+    },
+    {
+      "ok": true,
+      "msg": "uploaded row removed after confirmed delete"
+    },
+    {
+      "ok": true,
+      "msg": "empty-state matches the shelf after delete"
+    },
+    {
+      "ok": true,
+      "msg": "uploaded URL absent from the server list after delete"
+    },
+    {
+      "ok": true,
+      "msg": "server list empty again (0 entries)"
+    }
+  ]
+}

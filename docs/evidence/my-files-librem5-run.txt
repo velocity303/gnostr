@@ -1,0 +1,92 @@
+/home/purism/lab/evid-files/files_evidence.py:31: PyGIWarning: Adw was imported without specifying a version first. Use gi.require_version('Adw', '1') before import to ensure that the right version gets loaded.
+  from gi.repository import Adw, Gdk, GLib, Gtk  # noqa: E402
+Gst 1.0 required successfully
+launching gnostr (evid=/home/purism/lab/evid-files, png=/home/purism/lab/evid-files/upload.png)
+
+(files_evidence.py:2): Gdk-WARNING **: 20:29:53.986: Vulkan: ../src/amd/vulkan/radv_physical_device.c:2563: Device '/dev/dri/renderD128' is not using the AMDGPU kernel driver: No such file or directory (VK_ERROR_INCOMPATIBLE_DRIVER)
+
+(files_evidence.py:2): Gdk-WARNING **: 20:29:53.995: Vulkan: ../src/amd/vulkan/radv_physical_device.c:2563: Device '/dev/dri/renderD128' is not using the AMDGPU kernel driver: Success (VK_ERROR_INCOMPATIBLE_DRIVER)
+/app/share/gnostr/main.py:2087: Warning: GError set over the top of a previous GError or uninitialized memory.
+This indicates a bug in someone's code. You must ensure an error is NULL before it's set.
+The overwriting error message was: Unable to create a GL context
+  win.present()
+✅ Database initialized at: /home/purism/.var/app/tech.livingonlinux.gnostr/data/gnostr.db
+=== My Files evidence start (device=librem5) ===
+shot 01-fresh-start: captured
+ephemeral identity: npub17rl64g2qgfwx4ws4twnu7ls4n0gqm4g2yz075xurn47amdeu9kcq8xaync
+✅ DM Gateway initialized at: /home/purism/.var/app/tech.livingonlinux.gnostr/data/gnostr.db
+❌ [wss://relay.nostr.band] publish skipped: relay not connected
+PASS  logged into the main window (ephemeral or rig-saved key; no keyring write)
+PASS  client holds the key
+PASS  sidebar shows the My Files row
+shot 02-sidebar-row: captured
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:10.312: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:10.368: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+PASS  My Files page opens from the sidebar row
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:14.344: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+PASS  page targets the NIP-96 server nostrcheck.me
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:15.604: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+baseline shelf rows = 0
+PASS  empty-state label shows before the first upload
+shot 03-shelf-empty: captured
+PASS  upload source exists: /home/purism/lab/evid-files/upload.png
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:21.157: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+PASS  upload adds exactly one shelf row
+immediate row title = https://cdn.nostrcheck.me/f0ffaaa140425c6aba155ba7cf7e159bd00dd50a209fea1b839d7dddb73c2db0/c0edc091fee53041d63f34a68f11af425d420ec0ad175c07766742ed12d786aa.webp
+immediate subtitle= 352 B · image/webp (synthesized row from upload result)
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:26.143: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:27.934: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+pre-refresh: busy=False client=live
+PASS  Refresh button rebuilds the shelf from the live list
+post-refresh: busy=True
+probe list_files via app sign_fn: [{"url": "https://cdn.nostrcheck.me/f0ffaaa140425c6aba155ba7cf7e159bd00dd50a209fea1b839d7dddb73c2db0/c0edc091fee53041d63f34a68f11af425d420ec0ad175c07766742ed12d786aa.webp", "size": 352, "mime": "image/webp", "created_at": 1797730221}]
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:30.281: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+row title   = https://cdn.nostrcheck.me/f0ffaaa140425c6aba155ba7cf7e159bd00dd50a209fea1b839d7dddb73c2db0/c0edc091fee53041d63f34a68f11af425d420ec0ad175c07766742ed12d786aa.webp
+row subtitle= 352 B · 2026-12-19 · image/webp
+PASS  shelf holds exactly one new row after refresh
+PASS  uploaded row present on the rebuilt shelf
+PASS  row title is the hosted file URL
+PASS  row subtitle shows the mime type
+PASS  row subtitle shows the file size
+PASS  row subtitle shows the upload date
+shot 04-shelf-row: captured
+PASS  hosted URL returns HTTP 200 (got 200)
+PASS  hosted URL serves a real image (352 bytes, image/webp)
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:34.189: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+PASS  copy-URL button found on the real row
+clipboard   = https://cdn.nostrcheck.me/f0ffaaa140425c6aba155ba7cf7e159bd00dd50a209fea1b839d7dddb73c2db0/c0edc091fee53041d63f34a68f11af425d420ec0ad175c07766742ed12d786aa.webp
+PASS  clipboard holds the exact hosted URL
+shot 05-copy-toast: captured
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:39.175: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:39.481: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+PASS  delete button found on the real row
+PASS  delete confirmation dialog opens
+dialog heading = Delete this file?
+PASS  dialog asks for confirmation before deleting
+shot 06-delete-confirm: captured
+PASS  clicked the destructive Delete button in the confirm dialog
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:49.414: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+PASS  uploaded row removed after confirmed delete
+PASS  empty-state matches the shelf after delete
+shot 07-after-delete: captured
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:54.407: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+
+(files_evidence.py:2): Adwaita-WARNING **: 20:30:54.717: AdwToastOverlay 0xaaaae87c11d0 exceeds gnostr+main+MainWindow width: requested 431 px, 360 px available
+PASS  uploaded URL absent from the server list after delete
+PASS  server list empty again (0 entries)
+SUMMARY pass=27 fail=0
+driver rc=0
+DONE rc=0 2026-12-19T20:31:06-05:00
