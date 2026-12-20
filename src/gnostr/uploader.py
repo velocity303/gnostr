@@ -288,11 +288,16 @@ def _post_multipart(url, fields, path, mime, extra_headers=None):
         data=body,
         headers={
             "Content-Type": f"multipart/form-data; boundary={boundary}",
-            "User-Agent": "gnostr/1.0",
             **(extra_headers or {}),
         },
     )
-    with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+    # GNOSTR-UA: shared opener — forces the gnostr UA (Cloudflare 1010 403s
+    # the default Python-urllib agent) and owns egress instead of reading
+    # ambient http_proxy (same leak class as the nip96 fix in #196). Lazy
+    # import keeps this module gi-free at module scope.
+    from . import proxy_opener
+
+    with proxy_opener.proxy_opener().open(req, timeout=TIMEOUT_S) as resp:
         return json.loads(resp.read().decode())
 
 
@@ -307,10 +312,11 @@ def _blossom_put(server_url, path, mime, auth_value):
         headers={
             "Content-Type": mime,
             "Authorization": auth_value,
-            "User-Agent": "gnostr/1.0",
         },
     )
-    with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+    from . import proxy_opener  # UA + proxy ownership, see _post_multipart
+
+    with proxy_opener.proxy_opener().open(req, timeout=TIMEOUT_S) as resp:
         return json.loads(resp.read().decode())
 
 

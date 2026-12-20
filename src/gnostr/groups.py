@@ -598,14 +598,18 @@ def fetch_nip11(relay_url, opener=None, timeout=4, attempts=3, force=False,
         doc = None
         try:
             req = urllib.request.Request(
-                url, headers={"Accept": "application/nostr+json",
-                              # Cloudflare-fronted relays 403 the default
-                              # Python-urllib UA (live on buzz 2026-12-15);
-                              # any explicit UA passes.
-                              "User-Agent": "gnostr/1.0 (Nostr client)"}
+                url, headers={"Accept": "application/nostr+json"}
             )
-            ctx = opener or urllib.request.build_opener()
-            with ctx.open(req, timeout=min(timeout, remaining)) as resp:
+            if opener is None:
+                # Direct fallback: the shared opener forces the gnostr UA
+                # (Cloudflare-fronted relays 403 the default Python-urllib
+                # UA, live on buzz 2026-12-15) and obeys the SOCKS5 proxy
+                # setting. Lazy import keeps groups.py gi-free at module
+                # scope (same seam pattern as relay_sentinel).
+                from .proxy_opener import proxy_opener
+
+                opener = proxy_opener()
+            with opener.open(req, timeout=min(timeout, remaining)) as resp:
                 doc = json.loads(resp.read().decode("utf-8"))
         except Exception:
             doc = None

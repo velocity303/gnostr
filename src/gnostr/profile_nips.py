@@ -49,9 +49,9 @@ def verify_nip05(pubkey: str, nip05: str) -> bool:
         return False
     url = f"https://{domain}/.well-known/nostr.json?name={local_part}"
     try:
-        # Explicit UA: many CDNs (Cloudflare included) 403 the default
-        # Python-urllib agent, which would silently break verification.
-        req = urllib.request.Request(url, headers={"User-Agent": "gnostr/1.0"})
+        # UA comes from the shared opener (Cloudflare 403s the default
+        # Python-urllib agent, which would silently break verification).
+        req = urllib.request.Request(url)
         # Shared SOCKS5 opener: with the app's Tor proxy on, a plain
         # urllib.request.urlopen would either leak the lookup direct or
         # CONNECT to the SOCKS port (urllib cannot speak SOCKS — tor
@@ -93,7 +93,7 @@ def lookup_nip05(identifier: str):
         return None
     url = _nip05_url(domain, local_part)
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "gnostr/1.0"})
+        req = urllib.request.Request(url)  # UA forced centrally by the opener
         # No-redirect opener: NIP-05 forbids following redirects here.
         with proxy_opener.proxy_opener(no_redirect=True).open(req, timeout=5) as resp:
             if getattr(resp, "status", 200) != 200:
