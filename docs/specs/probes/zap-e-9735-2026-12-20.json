@@ -1,0 +1,32 @@
+{
+  "wss://relay.damus.io": {
+    "stage1_count": 20,
+    "harvested_e": 16,
+    "stage2_count": 23,
+    "stage2_note": "ok"
+  },
+  "wss://nos.lol": {
+    "stage1_count": 20,
+    "harvested_e": 15,
+    "stage2_count": 27,
+    "stage2_note": "ok"
+  },
+  "wss://relay.primal.net": {
+    "stage1_count": 20,
+    "harvested_e": 14,
+    "stage2_count": 27,
+    "stage2_note": "ok"
+  },
+  "wss://nostr.wine": {
+    "stage1_count": 20,
+    "harvested_e": 14,
+    "stage2_count": 17,
+    "stage2_note": "ok"
+  },
+  "wss://relay.snort.social": {
+    "stage1_count": 20,
+    "harvested_e": 11,
+    "stage2_count": 14,
+    "stage2_note": "ok"
+  }
+}
