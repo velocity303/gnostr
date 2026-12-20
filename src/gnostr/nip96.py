@@ -47,14 +47,12 @@ import urllib.request
 DEFAULT_SERVER = "https://nostrcheck.me"
 UPLOAD_FIELD = "file"  # live-verified on nostrcheck.me (NIP-96 example uses "content")
 _TIMEOUT = 30
-_MAX_REDIRECTS = 5
 _LIST_OVERRIDES = {
     # host -> list endpoint (nostrcheck.me: api_url serves HTML, spec path 401s)
     "nostrcheck.me": "https://nostrcheck.me/api/v2/media",
 }
 _DISCOVER_CACHE = {}  # server -> (monotonic_time, doc)
 _DISCOVER_TTL = 300  # nip96.json is static; re-check every 5 min
-_UA = "gnostr/1.0 (https://github.com/livingonlinux)"
 
 
 class Nip96Error(Exception):
@@ -153,9 +151,7 @@ def auth_header(sign_fn, url, method, body_bytes=None, payload_b64=None, pub="")
 
 def _request(url, method="GET", headers=None, data=None, timeout=_TIMEOUT):
     """Return (status, body_text); never raises on HTTP error codes."""
-    req = urllib.request.Request(
-        url, method=method, headers={"User-Agent": _UA, **(headers or {})}
-    )
+    req = urllib.request.Request(url, method=method, headers=dict(headers or {}))
     try:
         # GNOSTR-NIP96-PROXY: route through the shared proxy_opener like
         # every other gnostr urllib path (LNURL, NIP-05, media). Bare
@@ -192,21 +188,6 @@ def _multipart_body(fields, file_bytes, filename, mime):
     body += file_head + file_bytes + b"\r\n"
     body += f"--{boundary}--\r\n".encode()
     return boundary, body
-
-
-def _get_final(url, redirects=0):
-    req = urllib.request.Request(url, headers={"User-Agent": _UA})
-    try:
-        with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
-            return resp.status, resp.geturl()
-    except urllib.error.HTTPError as exc:
-        if exc.code in (301, 302, 303, 307, 308) and redirects < _MAX_REDIRECTS:
-            loc = exc.headers.get("Location")
-            if loc:
-                return _get_final(urllib.parse.urljoin(url, loc), redirects + 1)
-        return exc.code, url
-    except Exception as exc:
-        raise Nip96Error(f"File server unreachable: {exc}") from exc
 
 
 # -- tag helpers (NIP-94 shape) ----------------------------------------------

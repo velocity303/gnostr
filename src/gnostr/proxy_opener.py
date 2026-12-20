@@ -12,6 +12,12 @@ Proxy disabled (the default) ⇒ a plain opener: direct connections, unchanged
 behaviour. Proxy enabled but python-socks missing ⇒ RuntimeError: the flatpak
 manifest ships the wheel (tor-v1-deps) and a silent direct fallback would
 leak the user IP — hard-fail is the spec rule (§3), never rewrite the URL.
+
+Every opener built here also forces the application User-Agent (USER_AGENT,
+"gnostr/1.0"): Cloudflare rule 1010 403s the default Python-urllib agent
+(live on pay.livingonlinux.tech 2026-12-19), so LNURL/zap fetches to
+Cloudflare-fronted LN servers must never leave as Python-urllib/X.Y. The UA
+is defined ONCE here — call sites must not set their own User-Agent.
 """
 
 import http.client
@@ -92,6 +98,40 @@ class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
+USER_AGENT = "gnostr/1.0"
+
+
+class _UserAgentHandler(urllib.request.BaseHandler):
+    """Force USER_AGENT on every request this opener issues.
+
+    Cloudflare rule 1010 answers HTTP 403 to default library agents
+    (``Python-urllib/X.Y`` -> 403 'error code: 1010' on
+    pay.livingonlinux.tech, live 2026-12-19; any explicit app UA passes),
+    so every gnostr HTTP egress must identify as gnostr or zaps to
+    Cloudflare-fronted LN addresses fail with a bare 403 while curl works.
+
+    Registered as a process_request hook: it runs on every open() (including
+    redirect follow-ups) and OVERWRITES any caller-set User-Agent — callers
+    cannot opt out. This is the single UA definition for the app; the nine
+    per-site ``headers={"User-Agent": ...}`` literals it replaced are
+    pinned away by tests/test_user_agent.py.
+    """
+
+    def http_request(self, req):
+        # Remove a caller-set value from BOTH header dicts (do_open lets
+        # redirected headers win over unredirected ones), then pin ours as
+        # unredirected — the same mechanism urllib uses for its own default.
+        if req.has_header("User-Agent"):
+            try:
+                req.remove_header("User-Agent")
+            except KeyError:
+                pass  # caller set it unredirected; the add below overwrites
+        req.add_unredirected_header("User-Agent", USER_AGENT)
+        return req
+
+    https_request = http_request
+
+
 def proxy_opener(settings=None, no_redirect=False):
     """OpenerDirector honouring the SOCKS5 proxy config.
 
@@ -114,7 +154,7 @@ def proxy_opener(settings=None, no_redirect=False):
     """
     enabled = _read(settings, "proxy-enabled")
     if not enabled:
-        handlers = [urllib.request.ProxyHandler({})]
+        handlers = [urllib.request.ProxyHandler({}), _UserAgentHandler()]
         if no_redirect:
             handlers.append(NoRedirectHandler())
         return urllib.request.build_opener(*handlers)
@@ -128,7 +168,12 @@ def proxy_opener(settings=None, no_redirect=False):
         if opener is None:
             proxy = _make_proxy(host, port, rdns)
             http_h, https_h = _proxied_handlers(proxy)
-            handlers = [http_h, https_h, urllib.request.ProxyHandler({})]
+            handlers = [
+                http_h,
+                https_h,
+                urllib.request.ProxyHandler({}),
+                _UserAgentHandler(),
+            ]
             if no_redirect:
                 handlers.append(NoRedirectHandler())
             opener = urllib.request.build_opener(*handlers)

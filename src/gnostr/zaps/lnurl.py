@@ -140,7 +140,7 @@ def zapable_profile(profile):
 def _http_get_json(url, settings=None, timeout=_HTTP_TIMEOUT_S):
     """GET + JSON parse through the proxy-aware opener (Tor-safe for .onion)."""
     opener = proxy_opener.proxy_opener(settings)
-    req = urllib.request.Request(url, headers={"User-Agent": "gnostr/1.0"})
+    req = urllib.request.Request(url)  # UA forced centrally by the opener
     try:
         with opener.open(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8", "replace")

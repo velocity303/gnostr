@@ -1221,7 +1221,7 @@ class ImageLoader:
         data = None
         try:
             if url.startswith("http"):
-                req = urllib.request.Request(url, headers={"User-Agent": "gnostr/1.0"})
+                req = urllib.request.Request(url)  # UA forced by the opener
                 # Media routes through the shared SOCKS5 opener when the
                 # proxy is on (spec gnostr-tor-onion-support-v1 §3 T7: an
                 # unrouted image fetch leaks the user IP to every image

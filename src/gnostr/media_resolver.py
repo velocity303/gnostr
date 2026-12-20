@@ -213,7 +213,7 @@ def _request_servers(author_pk):
 def _http_get(url, timeout=BLOB_TIMEOUT_S):
     """GET via the shared media proxy opener (VID-PROXY-MEDIA). Returns
     bytes or None; over-cap responses are rejected."""
-    req = urllib.request.Request(url, headers={"User-Agent": "gnostr/1.0"})
+    req = urllib.request.Request(url)  # UA forced centrally by the opener
     opener = proxy_opener.proxy_opener()
     with opener.open(req, timeout=timeout) as resp:
         data = resp.read(MAX_BLOB_BYTES + 1)

@@ -232,7 +232,7 @@ def fetch_invoice(
     """
     url = build_callback_url(callback, signed_event, lnurl_bech32, comment)
     opener = proxy_opener.proxy_opener(settings)
-    req = urllib.request.Request(url, headers={"User-Agent": "gnostr/1.0"})
+    req = urllib.request.Request(url)  # UA forced centrally by the opener
     try:
         with opener.open(req, timeout=timeout) as resp:
             body = resp.read().decode("utf-8", "replace")
