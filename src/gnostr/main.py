@@ -2393,26 +2393,43 @@ class MainWindow(Adw.ApplicationWindow):
             pass
 
     def _rank_why_text(self, ev):
-        """§11 pulse label: '5 zaps - 2 from people you follow', zero:
-        'Fresh - no zaps yet'. Aggregates come from the event dict when it
-        carries them, else the PulseFeedSource page cache."""
+        """§11 transparency labels per active ranking:
+        pulse: '5 zaps - 2 from people you follow', zero: 'Fresh - no zaps yet'.
+        liked: '3 likes', zero: 'Fresh - no reactions yet'.
+        circle: '2 of your follows follow this author'.
+        filtered/chronological: no label (a filter, not a ranking).
+        Aggregates come from the event dict when it carries them, else the
+        ranked source's page cache."""
         from gnostr import shield_settings as cs
 
-        if cs.shield_get("feed-ranking") != "pulse":
+        ranking = cs.shield_get("feed-ranking")
+        if ranking not in ("pulse", "liked", "circle"):
             return None
         meta = ev
-        if "_rank_zap_count" not in meta:
+        if not any(k.startswith("_rank_") for k in meta):
             src = getattr(getattr(self, "feed_model", None), "source", None)
             meta = getattr(src, "rank_meta", {}).get(ev["id"])
         if not meta:
             return None
-        zc = int(meta.get("_rank_zap_count", 0) or 0)
-        zf = int(meta.get("_rank_zap_follow_count", 0) or 0)
-        if zc <= 0:
-            return "Fresh - no zaps yet"
-        if zf > 0:
-            return f"{zc} zaps - {zf} from people you follow"
-        return f"{zc} zaps"
+        if ranking == "pulse":
+            zc = int(meta.get("_rank_zap_count", 0) or 0)
+            if zc <= 0:
+                return "Fresh - no zaps yet"
+            zf = int(meta.get("_rank_zap_follow_count", 0) or 0)
+            if zf > 0:
+                return f"{zc} zaps - {zf} from people you follow"
+            return f"{zc} zaps"
+        if ranking == "liked":
+            rc = int(meta.get("_rank_reactions", 0) or 0)
+            if rc <= 0:
+                return "Fresh - no reactions yet"
+            return f"{rc} likes"
+        # circle: bridge count is >= 1 by construction (a zero-bridge post
+        # cannot appear in the feed); no label rather than a wrong one.
+        bridges = int(meta.get("_rank_bridges", 0) or 0)
+        if bridges <= 0:
+            return None
+        return f"{bridges} of your follows follow this author"
 
     def trust_reveal(self, author_pk):
         """trust-shield-v1 §3.1 'Show post': reveal instantly (content is

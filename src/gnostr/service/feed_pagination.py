@@ -123,6 +123,58 @@ class FilteredFeedSource(FeedSource):
         )
 
 
+class LikedFeedSource(FeedSource):
+    """Most Liked (algofeed-v1 §5.3): kind-1 posts ordered by the stored
+    post_stats.reactions (reposts NOT counted), keyset on
+    (reactions, created_at, id) resolved through the tail's stored row at
+    page time. Same rank_meta cache contract as PulseFeedSource - the
+    why-label reads it at render time."""
+
+    def __init__(self, db):
+        self.rank_meta = {}
+
+        def _fetch(limit, before=None, after=None):
+            rows = db.get_feed_liked(
+                limit=limit,
+                before=before,
+                after=after,
+                hide_muted=_shield_hide_muted(),
+            )
+            for ev in rows:
+                self.rank_meta[ev["id"]] = {
+                    k: v for k, v in ev.items() if k.startswith("_rank_")
+                }
+            return rows
+
+        super().__init__("global", _fetch)
+
+
+class CircleFeedSource(FeedSource):
+    """Trusted Circle (algofeed-v1 §5.4): posts by follows-of-follows the
+    owner does not follow, ranked by bridge count, no decay (agreed rule,
+    §17.3). Keyset on (bridges, created_at, id) resolved at page time.
+    Same rank_meta cache contract as PulseFeedSource."""
+
+    def __init__(self, db, owner_pubkey):
+        self.rank_meta = {}
+
+        def _fetch(limit, before=None, after=None):
+            rows = db.get_feed_circle(
+                owner_pubkey,
+                limit=limit,
+                before=before,
+                after=after,
+                hide_muted=_shield_hide_muted(),
+            )
+            for ev in rows:
+                self.rank_meta[ev["id"]] = {
+                    k: v for k, v in ev.items() if k.startswith("_rank_")
+                }
+            return rows
+
+        super().__init__("global", _fetch)
+
+
 def make_source(kind, db, owner_pubkey, ranking=None):
     """Build the FeedSource for a feed kind.
 
@@ -131,10 +183,11 @@ def make_source(kind, db, owner_pubkey, ranking=None):
 
     ranking (algofeed-v1 §7.2, backward-compatible): only meaningful
     with kind='global' — 'pulse' returns the Community Pulse source,
-    'filtered' the spam-filtered chronological source. None / unknown /
-    not-yet-shipped values ('liked', 'circle' arrive in P2) keep the
-    plain chronological global source, so every existing caller and
-    every mid-roll GSettings value degrades to today's behavior.
+    'liked' the Most Liked source (§5.3), 'circle' the Trusted Circle
+    source (§5.4), 'filtered' the spam-filtered chronological source.
+    None / unknown values keep the plain chronological global source,
+    so every existing caller and every mid-roll GSettings value degrades
+    to today's behavior.
 
     Only the cursor the call actually needs is forwarded, so Database
     stand-ins that implement just one direction keep working.
@@ -168,6 +221,10 @@ def make_source(kind, db, owner_pubkey, ranking=None):
     if kind == "global":
         if ranking == "pulse":
             return PulseFeedSource(db)
+        if ranking == "liked":
+            return LikedFeedSource(db)
+        if ranking == "circle":
+            return CircleFeedSource(db, owner_pubkey)
         if ranking == "filtered":
             return FilteredFeedSource(db)
         return FeedSource("global", lambda limit, before=None, after=None:

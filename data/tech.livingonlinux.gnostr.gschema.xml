@@ -93,10 +93,10 @@
 			<description>Posts tagged 'content-warning' or 'spoiler' show the warning text and a Reveal button instead of the body. Turn off to always show them expanded.</description>
 		</key>
 		<!-- algofeed-v1 §10: Global feed ordering algorithm, local-only.
-		     The schema accepts all four values now (pulse|liked|circle|
-		     filtered); 'liked' and 'circle' ship in Phase 2 and fall back
-		     to chronological until then. Never leaves the device: no
-		     relay ever sees a ranking preference. -->
+		     All four values are live (pulse|liked|circle|filtered);
+		     unknown or unset values degrade to chronological.
+		     Never leaves the device: no relay ever sees a ranking
+		     preference. -->
 		<key name="feed-ranking" type="s">
 			<default>'pulse'</default>
 			<summary>Global feed ordering</summary>

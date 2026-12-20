@@ -1394,8 +1394,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         )
         g.add(row_cw)
 
-        # algofeed-v1 §10: ordering algorithm picker. Phase 1 ships the
-        # two implemented rows; 'liked'/'circle' join in Phase 2 (the
+        # algofeed-v1 §10: ordering algorithm picker (all four rows; the
         # schema already accepts all four values, no migration). The
         # subtitle shows the SELECTED algorithm's one-liner.
         self._RANKING_ROWS = [
@@ -1404,6 +1403,16 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
                 "Community Pulse",
                 "Rises with zaps from the community, doubled from people "
                 "you follow; fades over half a day.",
+            ),
+            (
+                "liked",
+                "Most Liked",
+                "Rises with reactions; fades over half a day.",
+            ),
+            (
+                "circle",
+                "Trusted Circle",
+                "Authors your follows follow; you follow none of them.",
             ),
             (
                 "filtered",
