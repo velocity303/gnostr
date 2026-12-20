@@ -464,7 +464,9 @@ class Database:
     def _save_events_post_stats(self, cur, events, pre_existing=frozenset()):
         """algofeed-v1 §4.1: keep post_stats in step with the events batch,
         inside the SAME transaction as the event INSERT. Kind-1 posts get a
-        zero-aggregate row (INSERT OR IGNORE - batched); kind-6/7 events
+        zero-aggregate row (INSERT OR IGNORE - batched), with parent_id =
+        first e-tag target stamped for replies (§9.4 P2 - the decay sweep's
+        inheritance step reads it); kind-6/7 events
         apply a first-e-tag delta (reposts +1 per kind-6; reactions +1 per
         kind-7 '+', -1 per '-', other emoji no-op). Echoes (ids in
         pre_existing) and in-batch repeats contribute no delta. The delta
@@ -473,15 +475,25 @@ class Database:
         case."""
         now = int(time.time())
         post_rows = []
+        stamp_rows = []
         deltas = {}
         seen_react_ids = set()
         for event in events:
             kind = event.get("kind")
             if kind == 1:
                 try:
-                    post_rows.append(
-                        (event["id"], event["created_at"], now)
-                    )
+                    parent_id = None
+                    for tag in event.get("tags") or []:
+                        if (
+                            isinstance(tag, (list, tuple))
+                            and len(tag) >= 2
+                            and tag[0] == "e"
+                        ):
+                            parent_id = tag[1]
+                            break
+                    post_rows.append((event["id"], event["created_at"], parent_id, now))
+                    if parent_id is not None:
+                        stamp_rows.append((parent_id, event["id"]))
                 except Exception:
                     continue
             elif kind in (6, 7):
@@ -511,8 +523,18 @@ class Database:
         if post_rows:
             cur.executemany(
                 "INSERT OR IGNORE INTO post_stats "
-                "(event_id, created_at, updated_at) VALUES (?, ?, ?)",
+                "(event_id, created_at, parent_id, updated_at) "
+                "VALUES (?, ?, ?, ?)",
                 post_rows,
+            )
+        if stamp_rows:
+            # Self-heal for the P1->P2 upgrade: a reply re-ingested after
+            # P2 gets its parent_id stamped even though the row (and the
+            # event) already existed without it. Never overwrites.
+            cur.executemany(
+                "UPDATE post_stats SET parent_id = ? "
+                "WHERE event_id = ? AND parent_id IS NULL",
+                stamp_rows,
             )
         if deltas:
             cur.executemany(
@@ -665,7 +687,12 @@ class Database:
                                 ELSE log(2.718281828459045, 1.0 + zap_weighted)
                                      * exp(-0.6931471805599453
                                            * (? - created_at) / 43200.0)
-                            END,
+                            END
+                            + 0.25 * COALESCE((SELECT pp.own_score
+                                                FROM post_stats pp
+                                                WHERE pp.event_id =
+                                                      post_stats.parent_id),
+                                               0.0),
                             updated_at = ?
                         WHERE event_id = ?
                     """,
@@ -1655,6 +1682,120 @@ class Database:
             )
             return self._rows_to_events(cursor.fetchall())
 
+    def get_feed_liked(self, limit=50, before=None, after=None, hide_muted=True):
+        """Most Liked page (spec §5.3): kind-1 posts ordered by
+        post_stats.reactions DESC, created_at DESC, id DESC via
+        idx_post_stats_react, keyset on (reactions, created_at, id)
+        resolved from the tail's stored row at page time (missing row
+        -> 0; drift between pages accepted, §7.3). Reposts are NOT
+        counted (documented in §5.3). Returned event dicts carry
+        `_rank_reactions` for the why-label (§11). Mute hard-exclusion
+        (§9.1) when hide_muted."""
+        if not self.conn:
+            return []
+        with self.lock:
+            cursor = self.conn.cursor()
+            if before is not None or after is not None:
+                cursor_tuple = before if before is not None else after
+                if cursor_tuple is None:
+                    return []
+                created_at, event_id = cursor_tuple
+                row = cursor.execute(
+                    "SELECT reactions FROM post_stats WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone()
+                cr = int(row[0]) if row else 0
+                bound = (cr, created_at, event_id)
+                op = "<" if before is not None else ">"
+            else:
+                bound = self._RANK_TOP
+                op = "<"
+            mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            cursor.execute(
+                f"""
+                SELECT e.*, ps.reactions
+                FROM post_stats ps JOIN events e ON e.id = ps.event_id
+                WHERE e.kind = 1
+                  {mute_sql}
+                  AND (ps.reactions, ps.created_at, ps.event_id) {op} (?, ?, ?)
+                ORDER BY ps.reactions DESC, ps.created_at DESC,
+                         ps.event_id DESC
+                LIMIT ?
+                """,
+                bound + (limit,),
+            )
+            rows = cursor.fetchall()
+        events = self._rows_to_events(rows)
+        for ev, row in zip(events, rows):
+            ev["_rank_reactions"] = int(row[-1] or 0)
+        return events
+
+    def get_feed_circle(
+        self, owner_pubkey, limit=50, before=None, after=None, hide_muted=True
+    ):
+        """Trusted Circle page (spec §5.4): posts by authors the owner does
+        NOT follow but whose followers include at least one of the owner's
+        follows (follows-of-follows), ranked by bridge count DESC with the
+        recency tie-break — no decay (agreed rule, §17.3). The §5.4 query
+        verbatim, extended with e.* for hydration and the
+        (bridges, created_at, id) keyset: the tail's bridge count is
+        resolved at page time with the same expression (a tail that no
+        longer qualifies yields 0 -> empty page; drift accepted, §7.3).
+        Returned event dicts carry `_rank_bridges` for the why-label (§11).
+        Mute hard-exclusion (§9.1) when hide_muted."""
+        if not self.conn or not owner_pubkey:
+            return []
+        with self.lock:
+            cursor = self.conn.cursor()
+            mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            having_sql = ""
+            args: list = [owner_pubkey, owner_pubkey]
+            if before is not None or after is not None:
+                cursor_tuple = before if before is not None else after
+                if cursor_tuple is None:
+                    return []
+                created_at, event_id = cursor_tuple
+                tail = cursor.execute(
+                    """
+                    SELECT COUNT(DISTINCT mid.owner_pubkey)
+                    FROM events e
+                    JOIN following mid ON mid.followed_pubkey = e.pubkey
+                    WHERE e.id = ?
+                      AND mid.owner_pubkey IN (SELECT followed_pubkey
+                          FROM following WHERE owner_pubkey = ?)
+                      AND e.pubkey NOT IN (SELECT followed_pubkey
+                          FROM following WHERE owner_pubkey = ?)
+                    """,
+                    (event_id, owner_pubkey, owner_pubkey),
+                ).fetchone()[0]
+                op = "<" if before is not None else ">"
+                having_sql = f"HAVING (bridges, e.created_at, e.id) {op} (?, ?, ?) "
+                args.extend([int(tail or 0), created_at, event_id])
+            args.append(limit)
+            cursor.execute(
+                f"""
+                SELECT e.*, COUNT(DISTINCT mid.owner_pubkey) AS bridges
+                FROM events e
+                JOIN following mid ON mid.followed_pubkey = e.pubkey
+                WHERE e.kind = 1
+                  AND mid.owner_pubkey IN (SELECT followed_pubkey
+                      FROM following WHERE owner_pubkey = ?)
+                  AND e.pubkey NOT IN (SELECT followed_pubkey
+                      FROM following WHERE owner_pubkey = ?)
+                  {mute_sql}
+                GROUP BY e.id
+                {having_sql}
+                ORDER BY bridges DESC, e.created_at DESC, e.id DESC
+                LIMIT ?
+                """,
+                args,
+            )
+            rows = cursor.fetchall()
+        events = self._rows_to_events(rows)
+        for ev, row in zip(events, rows):
+            ev["_rank_bridges"] = int(row[-1] or 0)
+        return events
+
     def rank_backfill_pending(self):
         """§12 first-creation detection: post_stats empty while kind-1
         events exist means the table was just introduced - a one-time
@@ -1719,6 +1860,25 @@ class Database:
                 {"me": owner_pubkey or ""},
             )
             self.conn.commit()
+            try:
+                # §9.4 P2: stamp parent_id (first e-tag target) on the
+                # historical rows so reply inheritance covers pre-existing
+                # replies too (live ingest stamps new ones at §4.1). JSON1
+                # is core in the bundled SQLite; a runtime without it just
+                # skips this pass.
+                self.conn.execute("""
+                    UPDATE post_stats SET parent_id = (
+                        SELECT json_extract(j.value, '$[1]')
+                        FROM events e, json_each(e.tags) j
+                        WHERE e.id = post_stats.event_id
+                          AND json_extract(j.value, '$[0]') = 'e'
+                        ORDER BY j.key LIMIT 1
+                    )
+                    WHERE parent_id IS NULL
+                    """)
+                self.conn.commit()
+            except Exception as e:
+                print(f"⚠️ DB rank_backfill parent_id stamp skipped: {e}")
         touched = 0
         last_id = ""
         while True:
@@ -1775,17 +1935,23 @@ class Database:
         return touched
 
     def rank_sweep(self, owner_pubkey, now=None):
-        """§6.2 decay sweep: two UPDATEs in one transaction, pure SQL
-        (SQLite math functions - verified in the bundled 3.53.1). (a)
-        self-heals owner-relative zap_weighted from the zaps table, (b)
-        recomputes own_score/score as a pure function of aggregates +
-        clock. Runs on the client rank_sweep_worker, never the main
+        """§6.2 decay sweep: pure SQL (SQLite math functions - verified in
+        the bundled 3.53.1). (a) self-heals owner-relative zap_weighted
+        from the zaps table, (b1) recomputes own_score as a pure function
+        of aggregates + clock, then (b2 = §9.4 P2 form,
+        rank_apply_reply_inheritance) folds in the reply inheritance.
+        (b1)/(b2) are separate statements on purpose: SQLite SET reads the
+        PRE-update value within one statement (P1 deviation note), and the
+        inheritance subquery must see every row's FINAL own_score - one
+        combined statement would make the result depend on row scan order.
+        Runs on the client rank_sweep_worker, never the main
         thread. Falls back to a chunked Python pass (§6.2 note) only if
         the runtime lacks SQLITE_ENABLE_MATH_FUNCTIONS."""
         if not self.conn:
             return
         now = int(now or time.time())
         me = owner_pubkey or ""
+        fallback = False
         with self.lock:
             try:
                 cur = self.conn.cursor()
@@ -1811,18 +1977,11 @@ class Database:
                                * exp(-0.6931471805599453
                                      * (:now - created_at) / 43200.0)
                       END,
-                      score = CASE
-                          WHEN :now - created_at > 604800 THEN 0.0
-                          ELSE log(2.718281828459045, 1.0 + zap_weighted)
-                               * exp(-0.6931471805599453
-                                     * (:now - created_at) / 43200.0)
-                      END,
                       updated_at = :now
                     """,
                     {"now": now},
                 )
                 self.conn.commit()
-                return
             except Exception as e:
                 try:
                     self.conn.rollback()
@@ -1831,51 +1990,91 @@ class Database:
                 if "no such function" not in str(e).lower():
                     print(f"⚠️ DB rank_sweep Error: {e}")
                     return
-        # Fallback (spec §6.2): math functions missing - chunked Python
-        # pass, same formulas, 500-row chunks, 0.05 s between chunks.
-        import math
+                fallback = True
+        if fallback:
+            # Fallback (spec §6.2): math functions missing - chunked Python
+            # pass, same formulas, 500-row chunks, 0.05 s between chunks.
+            # Sets zap_weighted + own_score only; the inheritance step below
+            # is plain SQL and needs no math functions either way.
+            import math
 
-        with self.lock:
-            targets = self.conn.execute(
-                "SELECT event_id FROM post_stats"
-            ).fetchall()
-        for i in range(0, len(targets), 500):
-            chunk_ids = [r[0] for r in targets[i : i + 500]]
             with self.lock:
-                cur = self.conn.cursor()
-                for eid in chunk_ids:
-                    row = cur.execute(
-                        "SELECT created_at FROM post_stats "
-                        "WHERE event_id = ?",
-                        (eid,),
-                    ).fetchone()
-                    if row is None:
-                        continue
-                    weighted = cur.execute(
-                        "SELECT COALESCE(SUM(MIN(z.msat / 1000.0, 250.0) * "
-                        "CASE WHEN f.followed_pubkey IS NOT NULL "
-                        "THEN 2.0 ELSE 1.0 END), 0) "
-                        "FROM zaps z LEFT JOIN following f "
-                        "ON f.followed_pubkey = z.sender "
-                        "AND f.owner_pubkey = ? "
-                        "WHERE z.target_event = ?",
-                        (me, eid),
-                    ).fetchone()[0]
-                    age = now - row[0]
-                    own = (
-                        0.0
-                        if age > 604800
-                        else math.log(1.0 + weighted)
-                        * math.exp(-0.6931471805599453 * age / 43200.0)
-                    )
-                    cur.execute(
-                        "UPDATE post_stats SET own_score = ?, score = ?, "
-                        "zap_weighted = ?, updated_at = ? "
-                        "WHERE event_id = ?",
-                        (own, own, weighted, now, eid),
-                    )
+                targets = self.conn.execute(
+                    "SELECT event_id FROM post_stats"
+                ).fetchall()
+            for i in range(0, len(targets), 500):
+                chunk_ids = [r[0] for r in targets[i : i + 500]]
+                with self.lock:
+                    cur = self.conn.cursor()
+                    for eid in chunk_ids:
+                        row = cur.execute(
+                            "SELECT created_at FROM post_stats "
+                            "WHERE event_id = ?",
+                            (eid,),
+                        ).fetchone()
+                        if row is None:
+                            continue
+                        weighted = cur.execute(
+                            "SELECT COALESCE(SUM(MIN(z.msat / 1000.0, 250.0) * "
+                            "CASE WHEN f.followed_pubkey IS NOT NULL "
+                            "THEN 2.0 ELSE 1.0 END), 0) "
+                            "FROM zaps z LEFT JOIN following f "
+                            "ON f.followed_pubkey = z.sender "
+                            "AND f.owner_pubkey = ? "
+                            "WHERE z.target_event = ?",
+                            (me, eid),
+                        ).fetchone()[0]
+                        age = now - row[0]
+                        own = (
+                            0.0
+                            if age > 604800
+                            else math.log(1.0 + weighted)
+                            * math.exp(-0.6931471805599453 * age / 43200.0)
+                        )
+                        cur.execute(
+                            "UPDATE post_stats SET own_score = ?, "
+                            "zap_weighted = ?, updated_at = ? "
+                            "WHERE event_id = ?",
+                            (own, weighted, now, eid),
+                        )
+                    self.conn.commit()
+                time.sleep(0.05)
+        self.rank_apply_reply_inheritance(now)
+
+    def rank_apply_reply_inheritance(self, now=None):
+        """§9.4 (P2): sweep step (b) P2 form - score = own_score +
+        REPLY_ALPHA (0.25) * parent's own_score, depth 1 only (the parent's
+        OWN score, never the parent's score, so a grandchild inherits from
+        the parent's own_score and the chain is cycle-free by construction,
+        no recursion). parent_id was stamped at ingest (§4.1) or by the §12
+        backfill; a missing parent row contributes 0. Needs no math
+        functions, so the SQL path and the Python fallback path share it.
+        Split from the own_score recompute because SQLite SET reads the
+        pre-update value within one statement - as separate statements the
+        result is independent of row scan order (P1 deviation note family).
+        """
+        if not self.conn:
+            return
+        now = int(now or time.time())
+        with self.lock:
+            try:
+                self.conn.execute(
+                    """
+                    UPDATE post_stats SET
+                      score = own_score + 0.25 * COALESCE((
+                          SELECT pp.own_score FROM post_stats pp
+                          WHERE pp.event_id = post_stats.parent_id), 0.0),
+                      updated_at = ?
+                    """,
+                    (now,),
+                )
                 self.conn.commit()
-            time.sleep(0.05)
+            except Exception as e:
+                try:
+                    self.conn.rollback()
+                except Exception:
+                    pass
+                print(f"⚠️ DB rank_apply_reply_inheritance Error: {e}")
 
     def get_article_comments(self, article_id, address=None, limit=100):
         """Persisted kind-1111 comments bound to one article, newest
