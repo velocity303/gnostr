@@ -78,9 +78,10 @@ the toggle itself plus later features such as circles, muting, the event
 inspector, and NIP-05 lookup). That is the live "technical mode ==
 pre-change copy" proof, kept regenerating on every CI run instead of being
 buried in git history. It only works at f2832b17: at any post-pass anchor the
-technical strings have moved into `vocab.py` and the proof goes vacuous (0 of
-101 keys match at 69f6d33). The protocol tokens (EOSE/CLOSED) appear only in
-diagnostics, never as labels, and stay that way in both modes.
+technical strings have moved into `vocab.py` and the proof goes vacuous (at
+69f6d33 only incidental collisions match — the bare token `npub` and the label
+`Cancel` — no real pre-pass copy does). The protocol tokens (EOSE/CLOSED)
+appear only in diagnostics, never as labels, and stay that way in both modes.
 
 Friendly-token scan (working tree, so its counts move as the glossary
 grows): 125 friendly forms checked, **0 violations** (no
