@@ -1,23 +1,23 @@
 # LN Wallet UX v1 (`ln-wallet-ux-v1`)
 
-- **Status:** v1 for implementation (camera section explicitly pending phone verification — see §6.4)
-- **Author:** researcher (miku), 2026-12-21
+- **Status:** v1 rev 2 — codification candidate. Incorporates LNW-REVIEW R1–R12 (PR #211 review) and the QR de-gate decision (James 2026-12-20). Camera section explicitly pending phone verification — see §6.4.
+- **Author:** researcher (miku), 2026-12-21; rev 2 same day.
 - **Implementation card:** `t_7ba0c4b5` (GNOSTR-WALLET) — its body is authoritative on scope and carries the HARD RULE (§5.4).
 - **Builds on:** `zaps-payments-v1.md` (§1.4 wallet page seed, §2.5 quota UX, §3.2 NWC-in-libsecret, §3.3 ledger), GNOSTR-BOLT11 (`t_6b5e6159`, decode guard + confirm sheet, merged), `btc-backend-v1.md` (LND via `nostr-wallet-connect-lnd` bridge is the first live endpoint).
-- **Repos reality check:** the NWC client already ships on main — `src/gnostr/wallet/{nwc,backend,budget,nip04,nwc_uri}.py` and `zaps/ui.py:wallet_backend_for()`. **This spec is a UX/onboarding layer on top of that client. It adds no protocol code.**
+- **Repos reality check:** the NWC client already ships on main — `src/gnostr/wallet/{nwc,backend,budget,nip04,nwc_uri}.py` and `zaps/ui.py:wallet_backend_for()`. **This spec is a UX/onboarding layer on top of that client. It adds no protocol code and no new wallet call sites.**
 
 ```json
 {
   "spec_id": "ln-wallet-ux-v1",
   "domain": "nostr",
-  "claim": "A sidebar Wallet page + Settings connection management, layered on the existing NWC client and reusing the GNOSTR-BOLT11 confirm sheet as the single payment gate, gives gnostr full basic-LN UX with zero new protocol surface.",
+  "claim": "A sidebar Wallet page + Settings connection management, layered on the existing NWC client and delegating every payment to the shipped, CI-pinned start_pay_invoice/_do_pay path as the single payment gate, gives gnostr full basic-LN UX with zero new protocol surface and zero new .pay_invoice() call sites.",
   "citations": ["NIP-47 (get_balance/pay_invoice)", "NIP-01", "zaps-payments-v1 §2.5/§3.2/§3.3", "GNOSTR-BOLT11 decode guard"],
   "code_contract": {
-    "api_or_abi": "see §1-§6 element-by-element; new code: src/gnostr/ui/wallet_page.py, src/gnostr/ui/qr.py",
-    "test_vectors": ["§10 V1-V6"],
+    "api_or_abi": "see §1-§6 element-by-element; new code: src/gnostr/ui/wallet_page.py, src/gnostr/ui/qr.py; payment entry point (reused, not new): ui/invoice_card.py::start_pay_invoice",
+    "test_vectors": ["§9 V1-V6"],
     "standardness_vs_consensus": "NIP-47 is final; wallet capability varies (list_transactions) — v1 uses only get_balance/pay_invoice/get_info, which every NIP-47 bridge implements."
   },
-  "open_questions": ["§12 — multi-connection v2, QR decode library (pending LNW-QR-SPIKE), camera pipeline (pending phone verification)"]
+  "open_questions": ["§12 — multi-connection v2, QR decode library pick (advisory spike; contract §6.1 stable), camera pipeline (pending phone verification)"]
 }
 ```
 
@@ -28,7 +28,7 @@
 **Scope (v1):**
 1. Sidebar **Wallet** page with three states: not-configured (onboarding), connecting, connected (balance/status/pay panel).
 2. NWC connection management in Settings → Wallet: add (existing Save) + **remove** (new), libsecret storage, never logged.
-3. Manual invoice pay flow: paste **or** QR-from-image → decode preview → explicit per-payment CONFIRM → pay → balance before/after.
+3. Manual invoice pay flow: paste **or** QR-from-image → decode preview → explicit per-payment CONFIRM → pay → balance before/after. The pay half of this flow is the shipped `start_pay_invoice` path, reused verbatim (§5.2).
 4. QR decode contract + baseline image paths (clipboard image, file picker); camera is an additive enhancement, gated off until phone-verified (§6).
 
 **Non-goals (v1) — do not build:**
@@ -36,6 +36,7 @@
 - **Any auto-pay of any kind** (no "remember and pay", no background retry that pays without a fresh confirm).
 - No changes to the zap-without-confirm posture (zaps keep their own `ZapConfirmDialog`; this spec does not touch `zaps/ui.py` payment logic).
 - Multi-connection wallet list (§12 Q1), remote transaction history via `list_transactions` (§12 Q4), LNURL (§6.3).
+- A new payment flow function. The shipped `start_pay_invoice`/`_do_pay` path is the flow (§5.2, review R1).
 - The external NIP-57 test target named in the implementation card must NOT appear in the repo, spec docs, test fixtures, or committed files — it is an external test target only.
 
 ---
@@ -47,11 +48,12 @@
 `src/gnostr/ui/sidebar.py`, `Sidebar.__init__` `items` list: append one tuple after `("goals", ...)`:
 
 ```python
-("wallet", "Wallet", "money-symbolic"),
+("wallet", "Wallet", "money"),
 ```
 
+- **Icon stem, not full name (review R9):** the build loop renders `f"{icon}-symbolic"` (sidebar.py:66), so the tuple stores the bare stem `money` → icon `money-symbolic`. Do NOT copy the Goals tuple verbatim: it stores `money-symbolic`, which renders `money-symbolic-symbolic` (missing-icon fallback; its icon claim is unverified and is not precedent).
 - **Always visible** (like `files`, unlike the opt-in `articles`/`goals` rows): the not-configured state is a first-class onboarding page (§4), so an empty-section objection does not apply.
-- Icon `money-symbolic` is already proven in the phone's icon theme (Goals row uses it). Duplicate icon with Goals is acceptable; Goals is hidden by default.
+- Duplicate icon with Goals is acceptable; Goals is hidden by default.
 
 ### §1.2 Page routing
 
@@ -91,7 +93,7 @@ Everything below extends the existing `RelayPreferencesWindow._build_wallet_grou
 ### §2.1 Storage contract (unchanged, restated as invariant)
 
 - URI: libsecret only — `NWCUriManager.save_uri/load_uri/delete_uri` (`key_manager.py:171`, schema `tech.livingonlinux.gnostr.NwcUri`, attribute `application=gnostr-nwc`). Never GSettings, never config JSON, never logs (§8).
-- Label + budget: GSettings via `wallet/budget.py:wallet_get/wallet_set` (keys `nwc-connection-label`, monthly budget key as used by `monthly_budget_sats`).
+- Label + budget: GSettings via `wallet/budget.py:wallet_get/wallet_set` — keys `nwc-connection-label` and `monthly-zap-budget-sats` (gschema.xml:113; the key `monthly_budget_sats()` reads).
 - Validation on save: `wallet/nwc_uri.py:parse_nwc_uri(uri)` → `dict(wallet_pubkey, relay, secret, lud16|None)`, raises `NWCUriError`; existing toast `"Invalid NWC URI: {e}"` stays (the exception messages never contain the secret — verified: they name the missing/duplicate param only).
 
 ### §2.2 Single active connection (decision D-1)
@@ -120,7 +122,7 @@ Shown when `NWCUriManager.load_uri()` returned a URI (checked off-thread on firs
 
 | Element | Widget | Content |
 |---|---|---|
-| `balance_label` | `Gtk.Label`, css `["title-1"]` | `f"{sats:,} sats"` — sats = `get_balance()` result `msat // 1000` (floor; NIP-47 `get_balance` returns msat). While loading: `"…"`. On `WalletError`: `"unavailable"` + tooltip = `_pay_error_copy`-style message |
+| `balance_label` | `Gtk.Label`, css `["title-1"]` | `f"{sats:,} sats"` — sats = `get_balance()["balance_msat"] // 1000` (floor; `get_balance()` returns the dict `{"balance_msat": int}` — backend.py:94; NIP-47 `get_balance` returns msat). While loading: `"…"`. On `WalletError`: `"unavailable"` + tooltip = `_pay_error_copy`-style message |
 | `balance_sub_label` | `Gtk.Label`, css `["dim-label"]` | `f"via {relay_host} · wallet {pubkey[:8]}…{pubkey[-4:]}"` — `relay_host`/`pubkey` from `parse_nwc_uri` (never re-parse the URI on the main thread; parse inside the off-main worker). Append `f" · {lud16}"` when lud16 present |
 | `status_dot` | `Gtk.Label("●")` | same three-state markup as dialogs.py `_refresh_wallet_status` (ok `#2ec27e` / error `#e01b24` / unknown `#9a9996`), driven by `backend.add_status_listener` (add on state build, remove on `destroy`) |
 
@@ -149,7 +151,7 @@ The meter covers **all** gnostr payments (zaps and manual invoice pays share one
 
 ### §3.4 Refresh affordances
 
-Balance + meter refresh: (a) on page entry, (b) `refresh_btn`, (c) after every successful payment, (d) on status-listener transition to connected. All off-main via `run_off_main`; a refresh already in flight is coalesced (one in-flight worker max).
+Balance + meter refresh: (a) on page entry, (b) `refresh_btn`, (c) after every successful payment (via `on_done` of §5.2), (d) on status-listener transition to connected. All off-main via `run_off_main`; a refresh already in flight is coalesced (one in-flight worker max).
 
 ### §3.5 Connecting / error states
 
@@ -158,70 +160,53 @@ Balance + meter refresh: (a) on page entry, (b) `refresh_btn`, (c) after every s
 
 ---
 
-## §4 Wallet page — not-configured (onboarding) state
-
-Shown when no URI in libsecret. Copy written for non-experts (the card's requirement); exact strings are normative:
-
-```
-Title (title-1):  Connect a Lightning wallet
-Body (dim-label): gnostr pays through a "Nostr Wallet Connect" (NWC)
-                  connection — a string your wallet gives you that lets
-                  gnostr request payments on your behalf. You approve
-                  every payment individually; gnostr can never pay on
-                  its own.
-```
-
-Then `Adw.PreferencesGroup` title "Get a connection string" with one `Adw.ActionRow` per wallet type (title + subtitle; subtitles are the copy that must work for non-experts):
-
-| title | subtitle |
-|---|---|
-| Alby Hub | "In Alby Hub, open the NWC extension and copy the connection string." |
-| LNbits | "In LNbits, open the Nostr Wallet Connect extension and copy the connection string." |
-| LND (via LNDhub) | "On an LND server running the LNDhub NWC bridge, copy the connection string from your account page." |
-| Core Lightning | "On Core Lightning with the nwc plugin, run `lightning-cli getnwcinfo` and copy the connection string." |
-
-Footer: `Gtk.Button(label="Open Wallet settings")`, css `["suggested-action"]` → opens `RelayPreferencesWindow` with `wallet_page` visible (same open path as the `_quota_toast` "Budget settings" button, zaps/ui.py:191). Below the button a `Gtk.LinkButton(uri="https://nostrwalletconnect.io", label="What is NWC?")`.
-
-The page re-checks configuration after the Settings window closes (`close-request` → `WalletPage.refresh()`), so adding a URI flips the page live.
-
----
-
 ## §5 Invoice pay flow
 
 ### §5.1 Entry points
 
 Two, converging on one gate:
-1. **Wallet page** (§3.3): `invoice_row` text or a QR-decoded string (§6) fills the flow below.
-2. **In-post invoices**: existing `InvoiceCard` path (`ui/invoice_card.py`) — unchanged by this spec, named here so the single-gate claim in §5.4 is complete.
+1. **Wallet page** (§3.3): `invoice_row` text or a QR-decoded string (§6) → §5.2 preflight → `start_pay_invoice`.
+2. **In-post invoices**: existing `InvoiceCard` path (`ui/invoice_card.py`) — already calls `start_pay_invoice`; unchanged by this spec, named here so the single-gate claim in §5.4 is complete.
 
-### §5.2 Flow (function `pay_invoice_flow(mw, invoice_str)` in `wallet_page.py`)
+### §5.2 Flow — delegate to the shipped `start_pay_invoice` (review R1)
 
+**No new payment flow.** The wallet page adds only a thin preflight, then calls the shipped entry point:
+
+```python
+# ui/invoice_card.py:394 (shipped; reuse verbatim)
+start_pay_invoice(main_window, invoice_str, decoded, on_confirmed=None, on_done=None)
+```
+
+Wallet-page preflight (in `wallet_page.py`, before calling it):
+
+0. **Normalize:** strip surrounding whitespace and a leading `lightning:` prefix (case-insensitive) — wallets commonly render `lightning:lnbc…` URIs and the guard below must see the bare bolt11 (review R10).
 1. `BOLT11_RE` guard (`zaps/bolt11.py`). No match → toast `"That doesn't look like a Lightning invoice"`; stop.
-2. `decode_invoice(invoice_str)` → `decoded` dict (amount_msat, pubkey, payment_hash, timestamp, expiry, description). On `ValueError` → toast `"Could not read that invoice"`; stop.
-3. `is_expired(decoded)` → toast `"That invoice has expired"`; stop. **No dialog opens for expired invoices.**
-4. Budget pre-check: `amount = decoded["amount_msat"] // 1000` (for zero-amount invoices use the amount the user types in the dialog — the pre-check runs again inside the confirmed path with the final amount; see step 6). `check_budget(db, amount, monthly_budget_sats())` → `QuotaExceededError` → reuse `_quota_toast(mw)` (zaps/ui.py:191) verbatim; stop.
-5. Open `InvoiceConfirmDialog(mw, invoice_str, decoded, on_answer)` — **reuse verbatim** (ui/invoice_card.py:222). It presents amount, recipient, expiry, memo, and the amount entry for zero-amount invoices, and emits exactly one answer; it never touches the wallet itself.
-6. `on_answer(True)` only:
-   a. `balance_before = get_balance()` best-effort (None on error — never block payment on a display read).
-   b. Re-run `check_budget` with the final confirmed amount (covers zero-amount invoices typed in the dialog).
-   c. `run_off_main(pay, done)` where `pay()` calls `backend.pay_invoice(invoice_str)` (the same call `_do_pay` makes).
-   d. Success: `record_payment(db, invoice_str, sats, amount_msat)` (same ledger as zaps — D-4), then `balance_after = get_balance()` best-effort and toast: `f"Paid {sats:,} sats"` with description `f"Balance: {balance_after:,} sats"` when the read succeeded, else no description. Then §3.4 refresh.
-   e. Failure: toast via `_pay_error_copy(exc)` (ui/invoice_card.py:95) — reuse, do not fork copy.
-7. `on_answer(False)` / dialog dismissed: **nothing happens** — no wallet call, no ledger write, no balance read.
+2. `decode_invoice(invoice_str)` → `decoded` dict with keys `{network, amount_msat, amount_sat, timestamp, payment_hash, description, expiry_s}` (review R7 — there is **no** `pubkey` key; `expiry_s` defaults to 3600 when the `x` field is absent). On `ValueError` → toast `"Could not read that invoice"`; stop.
+3. `is_expired(decoded)` → toast `"That invoice has expired"`; stop. **No dialog opens for expired invoices.** (`start_pay_invoice` re-checks expiry at sheet-present and again at the pay hop — this pre-check only saves the user a doomed dialog.)
+4. `start_pay_invoice(mw, invoice_str, decoded, on_confirmed=self._pay_started, on_done=self._pay_finished)`.
 
-Balance-before is surfaced by the panel value visible at review time (the dialog is modal over the page); balance-after rides the success toast (6d). That satisfies the card's "balance shown before/after" without a bespoke diff widget.
+Everything downstream is **shipped behavior, not new code** (cited so code-cat does not re-implement it):
 
-### §5.3 One ledger, one budget (decision D-4)
+- Lazy backend via `wallet_backend_for` (§1.4 cache); no backend → toast `"No wallet connected — add a NWC connection in Settings → Wallet"`.
+- `InvoiceConfirmDialog` (ui/invoice_card.py:222) presents **amount, expiry, memo, and the amount entry for zero-amount invoices — it shows no recipient field** (review R8). It emits exactly one answer; it never touches the wallet.
+- `on_answer(True)` → expiry re-check at the pay hop → `_do_pay(mw, backend, invoice_str, dialog.confirmed_amount_msat)` (invoice_card.py:448). `confirmed_amount_msat` is the invoice amount, or typed-sats × 1000 for zero-amount invoices (invoice_card.py:239, 328), and `_do_pay` passes it as `backend.pay_invoice(invoice_str, amount_msat)` (invoice_card.py:491; NIP-47 `amount_msat` param nwc.py:530-532) — this is what makes zero-amount invoices payable (review R2).
+- `_do_pay` runs the soft budget gate **before** the request (`check_budget` → `_quota_toast`; a doomed request is never fired — zaps-payments-v1 §2.5).
+- `NWCBackend.pay_invoice` (nwc.py:493) applies its own guards: persisted paid-set no-op, per-invoice in-flight lock, lookup-before-pay, client soft budget.
+- **Ledger:** `NWCBackend._record_paid` (nwc.py:541) writes the zap ledger from inside `pay_invoice` (nwc.py:513, 534). The UI **must not** call `budget.record_payment` for a manual pay — a second write would double-count the budget meter (review R3).
+- Result toast (shipped copy, do not fork): `result["already_paid"]` → `"Invoice was already paid (double-pay guard)"`; success → `"Invoice paid ✓"` (+ fee tail); failure → `_pay_error_copy(exc)` (invoice_card.py:95, 502-509).
+- Wallet-page hooks: `on_confirmed` → disable the pay affordance while the payment is in flight; `on_done` → re-enable + §3.4 refresh. Balance-before is the panel value visible at review time (the dialog is modal over the page); balance-after rides the §3.4 refresh. That satisfies the card's "balance shown before/after" without a bespoke diff widget and without a second balance read racing the payment.
 
-Manual pays write through `budget.record_payment` into the same append-only ledger as zaps, so §3.2's meter and `check_budget` cover every sat gnostr spends. No separate "manual payment budget" exists in v1.
+### §5.3 One ledger, one budget (decision D-4, corrected per review R3)
+
+Manual pays land in the same append-only ledger as zaps **automatically**, because `NWCBackend._record_paid` records every successful `pay_invoice` inside the backend (nwc.py:513/534/541). §3.2's meter and `check_budget` therefore cover every sat gnostr spends. There is no UI-side `record_payment` call in v1 — adding one would double-count (budget.py is append-only with no dedup). No separate "manual payment budget" exists in v1.
 
 ### §5.4 HARD RULE (verbatim from the card; normative)
 
 > NEVER initiate any payment without the user's explicit confirmation for that specific payment. No auto-pay, no zap-without-confirm changes. Unit test proves the confirm gate.
 
 Protocol-level enforcement points:
-- The **only** code path from user input to `backend.pay_invoice()` in the wallet page is `on_answer(True)` (§5.2 step 6). There is no timer, no retry-that-pays, no batch pay.
-- Payment retry after `WalletTimeoutError` re-opens a **fresh** `InvoiceConfirmDialog` — a timeout may mean the wallet already paid; the retry dialog body must say so: reuse the existing timeout copy from `_pay_error_copy`.
+- The **only** code path from the wallet page to `backend.pay_invoice()` is `review_btn` → §5.2 preflight → `start_pay_invoice` → `on_answer(True)` → `_do_pay` — the shipped single call site (invoice_card.py:491), pinned by the existing tier-1 source-pin test (`tests/test_bolt11_card`). The wallet page introduces **zero** new `.pay_invoice(` call sites (T2). There is no timer, no retry-that-pays, no batch pay.
+- Payment retry after `WalletTimeoutError` re-opens a **fresh** `InvoiceConfirmDialog` — a timeout may mean the wallet already paid. The double-pay protection is the shipped lookup-before-pay guard inside `NWCBackend.pay_invoice` (nwc.py:506-517: `lookup_invoice` first; a settled invoice returns `already_paid=True` as a no-op — plus the persisted paid set and the in-flight lock), so a re-confirmed retry cannot double-charge; the toast then reads `"Invoice was already paid (double-pay guard)"`.
 - Test requirement: §9 T1 + T2.
 
 ---
@@ -229,6 +214,8 @@ Protocol-level enforcement points:
 ## §6 QR
 
 **OPTIMISTIC PATH (James 2026-12-20, normative):** QR is additive, never a blocker. The fallback ladder (clipboard image → file picker → manual paste) is the BASELINE pay flow; camera QR is an enhancement layered on top with whatever the spike proves.
+
+**QR DE-GATE (James 2026-12-20, normative):** LNW-QR-SPIKE (`t_96719fe0`) is **advisory** for this spec, not a gate. The fallback ladder is the codified v1 baseline as written here; camera stays gated off (§6.4) pending Librem 5 phone verification by James. The §6.1 decode contract is stable regardless of library pick; when the spike lands, its recommendation is recorded against §6.1 in a follow-up doc PR — this spec does not wait for it.
 
 ### §6.1 Decode contract (decision D-5)
 
@@ -242,7 +229,7 @@ def decode_qr_bytes(data: bytes) -> str | None:
 def decode_qr_file(path: str) -> str | None: ...
 ```
 
-The **library choice is pending LNW-QR-SPIKE** (`t_96719fe0`, still running at spec time). Candidates as ranked at spec time — LNW-FINAL records the final pick against this contract; the contract itself does not change:
+The **library pick is pending LNW-QR-SPIKE (advisory — see de-gate note above)**. Candidates as ranked at spec time:
 - `pyzbar` — light, but needs the system `zbar` shared library (Flatpak dependency question — spike must answer).
 - `opencv` (`cv2.QRCodeDetector`) — no system dep, but the wheel is ~60 MB — **flagged per Ponytail cost rule**; acceptable only if pyzbar packaging fails.
 - `qreader` — rejected at spec time: pulls PyTorch (hundreds of MB) for a decode job OpenCV does natively.
@@ -255,13 +242,13 @@ The **library choice is pending LNW-QR-SPIKE** (`t_96719fe0`, still running at s
 | `qr_clip_btn` "Paste QR from clipboard" | Read clipboard image (`Gdk.Clipboard.read_texture_async` → PNG bytes via `Gdk.Pixbuf`; if the clipboard holds text instead, treat the text as a bolt11 candidate directly). No image / no QR → toast `"No QR code found in the clipboard"`. |
 | `qr_file_btn` "Scan from image file…" | `Gtk.FileDialog` open, filter `image/*`. Decode failure → toast `"No QR code found in that image"`. |
 
-Decoded string handling (both buttons and camera): run it through §5.2 from step 1 (so a QR carrying non-invoice text gets the same `"That doesn't look like a Lightning invoice"` toast — LNURL and `nostr:` URIs are explicitly out of scope). On success, also populate `invoice_row` with the decoded string so the user sees exactly what will be paid.
+Decoded string handling (both buttons and camera): run it through §5.2 from step 0 (prefix strip + `BOLT11_RE` guard — so a QR carrying non-invoice text gets the same `"That doesn't look like a Lightning invoice"` toast; LNURL and `nostr:` URIs are explicitly out of scope). On success, also populate `invoice_row` with the normalized string so the user sees exactly what will be paid.
 
 Manual paste (`invoice_row`) remains available unconditionally — the ladder's floor.
 
 ### §6.3 What QR is NOT
 
-No LNURL-pay flow, no NIP-19 profile QRs, no contact URIs. A QR that decodes to anything other than a bolt11 gets the plain toast above. Full stop in v1.
+No LNURL-pay flow, no NIP-19 profile QRs, no contact URIs. A QR that decodes to anything other than a bolt11 gets the plain toast above. Full stop in v1. (gnostr already ships an LNURL-pay client for zap targets — `zaps/lnurl.py` — but that path is unrelated to QR input and is not touched by this spec.)
 
 ### §6.4 Camera (enhancement — PENDING PHONE VERIFICATION)
 
@@ -270,7 +257,7 @@ The camera access path on the Librem 5 / phosh (pipeline, permissions, flatpak d
 Normative gate:
 - New GSettings key `wallet-camera-qr` (boolean, **default false**).
 - `qr_cam_btn` is `set_visible(False)` unless the key is true. In v1 as merged, the button is invisible everywhere.
-- LNW-FINAL (or a follow-up card after the spike + a Librem 5 verification run) flips the default and specs the live-preview widget **then**, against this same decode contract (§6.1) and this same pay flow (§5.2 — camera frames feed a decoded string into step 1; the confirm gate is identical).
+- A follow-up card after the spike + a Librem 5 verification run flips the default and specs the live-preview widget **then**, against this same decode contract (§6.1) and this same pay flow (§5.2 — camera frames feed a decoded string into step 0; the confirm gate is identical).
 - No camera code, no GStreamer import, no camera permission request may land in v1.
 
 ---
@@ -284,9 +271,12 @@ Reuse, never fork:
 | `QuotaExceededError` (soft cap) | `_quota_toast(mw)` verbatim — "monthly zap budget reached" + "Budget settings" button (zaps-payments-v1 §2.5: terminal UX, no silent retry) |
 | `InsufficientBalanceError` | toast from `_pay_error_copy` |
 | `WalletTimeoutError` | toast from `_pay_error_copy`; retry re-confirms (§5.4) |
+| `PaymentFailedError` (NIP-47 `PAYMENT_FAILED` / `PAYMENT_EXPIRED` → `ERROR_CODE_MAP`, backend.py:59-66) | toast from `_pay_error_copy` (`"Payment failed: {message}"`); never auto-retry a spend |
 | `WalletCapabilityError` | toast from `_pay_error_copy` (means the bridge doesn't implement the NIP-47 method — v1 uses only methods every bridge has) |
 | Keyring unavailable | toasts already specified at each call site (Save §2.1, Remove §2.3) |
 | Connection lost | §3.5 banner + dot |
+
+Note: `NWCBackend.pay_invoice` runs `lookup_invoice` before paying (nwc.py:506-510); a failing lookup degrades gracefully (the pay proceeds — the wallet's own double-pay guard remains). No UI handling needed.
 
 ---
 
@@ -304,11 +294,11 @@ Reuse, never fork:
 
 All in `tests/`, headless (no display needed; GTK widgets construct without a realized window per existing test patterns).
 
-- **T1 — HARD RULE confirm gate (mandatory).** Stub `NWCBackend` counting `pay_invoice` calls. Drive `pay_invoice_flow`: assert 0 calls after step 5 (dialog open); simulate `on_answer(False)` → still 0; re-run, `on_answer(True)` → exactly 1. Mirror the `InvoiceCard.pay_confirms` counter pattern (ui/invoice_card.py:116).
-- **T2 — static call-site guard.** Extend the existing bolt11 test pattern: the set of `.pay_invoice(` call sites under `src/gnostr` is exactly `{ui/invoice_card.py, ui/wallet_page.py}`. Any new call site fails the test.
+- **T1 — HARD RULE confirm gate (mandatory).** Stub `NWCBackend` counting `pay_invoice` calls. Drive the wallet page `review_btn` (valid bolt11 fixture): assert 0 calls while `InvoiceConfirmDialog` is open; simulate `on_answer(False)` → still 0; re-run, `on_answer(True)` → exactly 1. Mirror the `InvoiceCard.pay_confirms` counter pattern (ui/invoice_card.py:116). Because the flow is the shipped `start_pay_invoice` (R1), T1 may drive that function directly — same assertions.
+- **T2 — static call-site guard.** The set of `.pay_invoice(` call sites under `src/gnostr` is exactly `{ui/invoice_card.py, zaps/send.py}` (the two shipped sites: invoice_card.py:491, zaps/send.py:149). Additionally assert `ui/wallet_page.py` contains **zero** `.pay_invoice(` calls — the wallet page pays only through `start_pay_invoice` (R1/R4). Any new call site fails the test.
 - **T3 — URI parse:** V1 below.
 - **T4 — balance + meter math:** V2, V3.
-- **T5 — expired invoice:** §5.2 step 3 — no dialog constructed (spy), toast path taken.
+- **T5 — expired invoice:** §5.2 step 3 pre-check — no dialog constructed (spy), toast path taken.
 - **T6 — QR round-trip (headless):** generate PNG with `segno` (already a dependency — QR *display* ships today via `InvoiceQRDialog`), write to tmp file, `decode_qr_file` returns the exact payload; garbage bytes → `None`, no raise. Skips with a clear reason only if the spike's decode lib is unavailable in the CI image.
 - **T7 — Remove flow:** stub keyring; confirm → `delete_uri` called, label cleared, `_zap_backend` None + `close()` called, page state → onboarding.
 - **T8 — cache invalidation on Save:** after `on_save_wallet_settings` with a changed URI, `mw._zap_backend is None`.
@@ -327,7 +317,7 @@ reject: missing secret → NWCUriError("missing secret param")
 reject: relay=wss://relay.damus.io&relay=wss://other → NWCUriError("duplicate relay param")
 ```
 
-**V2 — msat→sats:** `get_balance()` msat `123456789` → display `123,456 sats` (floor division, thousands separator).
+**V2 — msat→sats:** `get_balance()` returns `{"balance_msat": 123456789}` → display `123,456 sats` (dict access `["balance_msat"]`, floor division, thousands separator).
 
 **V3 — budget meter:** spent `25000`, budget `100000` → `fraction == 0.25`, label `"Spent 25,000 of 100,000 sats"`.
 
@@ -335,18 +325,18 @@ reject: relay=wss://relay.damus.io&relay=wss://other → NWCUriError("duplicate 
 
 **V5 — QR round-trip:** `segno.make(V5_PAYLOAD).png()` written to a tmp file → `decode_qr_file` returns `V5_PAYLOAD` byte-exact, where `V5_PAYLOAD = "lnbcrt10n1p3sjq0zpp5dummy000000000000000000000000000000000000000000000000000000000000000000000000000000000"` (fake, regtest prefix).
 
-**V6 — zero-amount invoice:** `decode_invoice` amount_msat `0` → dialog shows amount entry; budget pre-check re-runs with typed amount (T1 variant).
+**V6 — zero-amount invoice:** `decode_invoice` amount_msat `0` → dialog shows amount entry; the typed amount reaches the wallet as `amount_msat` (user types `25 000` sats → `backend.pay_invoice(invoice, 25_000_000)` — T1 variant asserts the passthrough via `confirmed_amount_msat`).
 
 ---
 
 ## §10 Acceptance criteria
 
 1. Spec merged to `main` as `docs/specs/ln-wallet-ux-v1.md` (this document).
-2. Implementation (card `t_7ba0c4b5`) lands with: sidebar Wallet row; three page states; Settings add/remove; pay flow through `InvoiceConfirmDialog`; baseline QR ladder; camera button invisible by default.
+2. Implementation (card `t_7ba0c4b5`) lands with: sidebar Wallet row; three page states; Settings add/remove; pay flow through `start_pay_invoice`/`InvoiceConfirmDialog`; baseline QR ladder; camera button invisible by default.
 3. T1–T8 green in CI (T6 may skip only per its stated condition).
 4. Zero new payment paths outside the confirm gate (T2).
-5. QR decision recorded: decode contract fixed here; library pick recorded by LNW-FINAL against §6.1; camera marked pending phone verification (§6.4) — this is the recorded decision with rationale, per the OPTIMISTIC PATH note.
-6. satoshi review (LNW-REVIEW) incorporated via LNW-FINAL.
+5. QR decision recorded: fallback ladder is the codified baseline (de-gated per James 2026-12-20); decode contract fixed in §6.1; library pick recorded when the advisory spike lands; camera marked pending phone verification (§6.4) — this is the recorded decision with rationale, per the OPTIMISTIC PATH note.
+6. satoshi review (LNW-REVIEW R1–R12) incorporated — per-item dispositions in the PR #211 body.
 
 ## §11 GSettings additions
 
@@ -354,12 +344,19 @@ reject: relay=wss://relay.damus.io&relay=wss://other → NWCUriError("duplicate 
 |---|---|---|---|
 | `wallet-camera-qr` | bool | `false` | §6.4 camera gate |
 
-(`nwc-connection-label` and the monthly budget key already exist.)
+(`nwc-connection-label` and `monthly-zap-budget-sats` — gschema.xml:113 — already exist.)
 
 ## §12 Open questions (code-cat may push back only on these)
 
 1. **Multi-connection wallets (v2):** list UI, per-connection active pick, `wallet_backend_for` keyed by connection id. Deferred deliberately (§2.2).
-2. **QR decode library:** pending LNW-QR-SPIKE; contract §6.1 is stable regardless of pick. If the spike lands after this spec merges, LNW-FINAL records the choice here.
+2. **QR decode library:** pending LNW-QR-SPIKE, which is **advisory** (§6 de-gate note): the spike is not a merge gate for this spec. Contract §6.1 is stable regardless of pick; record the choice here in a follow-up doc PR when the spike lands.
 3. **Camera pipeline:** pending Librem 5 phone verification (§6.4). Spec the preview widget only after a verified capture path exists.
 4. **Remote history via `list_transactions`:** capability varies across bridges; v1 shows the local ledger only (Received group in Settings already covers incoming zaps).
-5. **Budget key naming:** if `monthly_budget_sats`'s GSettings key differs from `zap-budget-sats`, §11/§3.2 follow the code, not this doc (naming note only; behavior unchanged).
+5. ~~Budget key naming~~ **CLOSED (review R12):** the GSettings key is `monthly-zap-budget-sats` (gschema.xml:113), read by `monthly_budget_sats()`. §2.1/§3.2 updated accordingly.
+
+---
+
+## Revision history
+
+- **rev 2 (2026-12-21):** incorporates LNW-REVIEW R1–R12 (PR #211 review against main @ 0f65cef): §5.2 rewritten to delegate to the shipped `start_pay_invoice`/`_do_pay` path (R1, R2, R6); UI-side ledger write deleted (R3); T2 call-site set corrected to `{ui/invoice_card.py, zaps/send.py}` + wallet_page zero-call-site assertion (R4); `get_balance()` dict shape (R5); decode field list corrected (R7); dialog-field claim corrected (R8); sidebar icon stem fixed to `money` (R9); `lightning:` prefix strip added (R10); `PaymentFailedError` row added (R11); budget key closed (R12). QR de-gate decision recorded (§6, §6.4, §12 Q2).
+- **rev 1 (2026-12-21):** initial spec as PR #211.
