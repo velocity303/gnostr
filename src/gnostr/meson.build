@@ -58,6 +58,8 @@ install_data(
     'appdata.py',
     'packs.py',
     'failure_copy.py',
+    # t_9776bfb7: toast title clamp (gi-free)
+    'toast_text.py',
     'bip39_wordlist_english.txt',
   ],
   install_dir: pkgdatadir / pkg_name

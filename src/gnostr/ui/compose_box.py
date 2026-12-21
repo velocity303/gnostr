@@ -615,9 +615,9 @@ class RichComposeBox(Gtk.Box):
     def _notify(self, detail, message):
         """Best-effort toast via the nearest Adw.ToastOverlay host."""
         win = self.get_root()
-        overlay = getattr(win, "toast_overlay", None) if win else None
-        if overlay is not None:
+        add_toast = getattr(win, "add_toast", None) if win else None
+        if add_toast is not None:
             try:
-                overlay.add_toast(Adw.Toast(title=message, timeout=4))
+                add_toast(Adw.Toast(title=message, timeout=4))
             except Exception:
                 pass

@@ -18,7 +18,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 
-from gi.repository import Adw, Gtk  # noqa: E402
+from gi.repository import Adw, Gtk, Pango  # noqa: E402
 
 from gnostr import failure_copy as fc  # noqa: E402
 
@@ -52,16 +52,36 @@ class FailureCard(Gtk.Box):
         self.set_margin_top(8)
         self.set_margin_bottom(0)
 
+        # G13 wrap contract (same as the details drawer below and the
+        # sidebar relay log): wrap=True alone still reports the longest
+        # word as MIN width, so a long unbreakable token in any of these
+        # labels would stretch AdwToastOverlay past the 540 px FLX1
+        # viewport (t_9776bfb7: "requested 650 px, 540 px available").
+        # WORD_CHAR lets a lone long word break mid-token;
+        # max_width_chars(1) collapses the natural width so the card
+        # fills the row instead of stretching it.
+        #
+        # CRITICAL: the enum must be Pango.WrapMode, NOT Gtk.WrapMode —
+        # Gtk.WrapMode is the GTK3 legacy enum and passing it to
+        # GtkLabel.set_wrap_mode silently disables the contract (label
+        # min width becomes the full natural width; measured on GTK
+        # 4.20.4: 756 px vs 17 px). t_9776bfb7 root cause.
         self._headline = Gtk.Label(xalign=0)
         self._headline.add_css_class("heading")
         self._headline.set_wrap(True)
+        self._headline.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self._headline.set_max_width_chars(1)
 
         self._body = Gtk.Label(xalign=0)
         self._body.set_wrap(True)
+        self._body.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self._body.set_max_width_chars(1)
 
         self._state = Gtk.Label(xalign=0)
         self._state.add_css_class("dim-label")
         self._state.set_wrap(True)
+        self._state.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self._state.set_max_width_chars(1)
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._retry_btn = Gtk.Button(label=fc.ACTION_RETRY)
@@ -88,7 +108,7 @@ class FailureCard(Gtk.Box):
         self._details_label.add_css_class("monospace")
         self._details_label.set_selectable(True)
         self._details_label.set_wrap(True)
-        self._details_label.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        self._details_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         self._details_label.set_max_width_chars(1)
         self._details_label.set_hexpand(True)
         details_box.append(self._details_label)

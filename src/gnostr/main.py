@@ -1043,6 +1043,21 @@ class MainWindow(Adw.ApplicationWindow):
         win.present()
 
     def add_toast(self, toast):
+        # t_9776bfb7: clamp long titles before the toast reaches the
+        # overlay. A long title (or a long unbreakable token inside it)
+        # inflates AdwToastOverlay's width request past the 540 px FLX1
+        # viewport ("requested 650 px, 540 px available", 2026-12-12).
+        # Pure helper in toast_text.py (gi-free, unit-tested).
+        try:
+            from gnostr.toast_text import clamp_toast_title
+
+            title = toast.get_title()
+            if title:
+                clamped = clamp_toast_title(title)
+                if clamped != title:
+                    toast.set_title(clamped)
+        except Exception:
+            pass
         self.toast_overlay.add_toast(toast)
 
     def on_dm_unreachable(self, client, peer_pk, event_id):
