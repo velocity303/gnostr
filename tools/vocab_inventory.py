@@ -368,7 +368,8 @@ def glossary_lineage(base_root, glossary):
             lineage[key] = {
                 "file": None,
                 "technical": tech,
-                "note": "new affordance copy introduced by the vocabulary pass itself",
+                "note": "new affordance copy not present at the lineage "
+                "anchor (added after the vocabulary pass)",
             }
         else:
             lineage[key] = {"file": match, "literal": found}

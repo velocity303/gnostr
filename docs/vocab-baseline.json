@@ -254,17 +254,17 @@
   "dm_nip05_lookup": {
    "file": null,
    "technical": "Looking up {addr}\u2026",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "dm_nip05_notfound": {
    "file": null,
    "technical": "Couldn't resolve {addr} \u2014 no nostr.json match, or the server refused the lookup.",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "dm_nip05_mismatch": {
    "file": null,
    "technical": "Directory maps {addr} but that key does not list it \u2014 NIP-05 round-trip failed.",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "onboarding_wrap_reco": {
    "file": "src/gnostr/ui/onboarding.py",
@@ -325,27 +325,27 @@
   "vocab_apply_toast": {
    "file": null,
    "technical": "Vocabulary setting saved \u2014 applies on next launch",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "advanced_group_title": {
    "file": null,
    "technical": "Advanced",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "show_technical_names_row": {
    "file": null,
    "technical": "Show technical names",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_title": {
    "file": null,
    "technical": "Find your people",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_share_group": {
    "file": null,
    "technical": "Your npub share card",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_handle_row": {
    "file": "src/gnostr/renderer.py",
@@ -354,132 +354,132 @@
   "fyp_copy_id": {
    "file": null,
    "technical": "Copy full ID",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_fallback_row": {
    "file": null,
    "technical": "Plain-text fallback (nostr:npub\u2026)",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_add_group": {
    "file": null,
    "technical": "Add a friend",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_add_placeholder": {
    "file": null,
    "technical": "npub1\u2026 / nprofile1\u2026 / nostr: link",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_add_bad": {
    "file": null,
    "technical": "Not a valid npub / nprofile / hex identifier",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_add_preview": {
    "file": null,
    "technical": "Follow {name}?",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_added": {
    "file": null,
    "technical": "Added {name}",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_already": {
    "file": null,
    "technical": "Already in your contacts",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_packs_group": {
    "file": null,
    "technical": "Interest packs",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_packs_load": {
    "file": null,
    "technical": "Load packs",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_packs_loading": {
    "file": null,
    "technical": "Loading packs\u2026",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_packs_empty": {
    "file": null,
    "technical": "No 39089 packs found on your relays yet",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_packs_failed": {
    "file": null,
    "technical": "Couldn't load packs \u2014 check your relays and try again",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_pack_curated": {
    "file": null,
    "technical": "Curated by {name}",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_pack_naddr_row": {
    "file": null,
    "technical": "Pack address (naddr)",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_pack_members": {
    "file": null,
    "technical": "{n} accounts",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_pack_apply": {
    "file": null,
    "technical": "Follow this pack",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_pack_remove": {
    "file": null,
    "technical": "Remove pack",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_pack_applied_toast": {
    "file": null,
    "technical": "Following {n} new accounts",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_pack_removed_toast": {
    "file": null,
    "technical": "Pack removed",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "fyp_pack_size": {
    "file": null,
    "technical": "This pack follows {n} accounts \u2014 a big feed change",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "mute_btn_label": {
    "file": null,
    "technical": "Mute",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "unmute_btn_label": {
    "file": null,
    "technical": "Unmute",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "muted_toast": {
    "file": null,
    "technical": "Muted {name}",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "unmuted_toast": {
    "file": null,
    "technical": "Unmuted {name}",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "mute_undo_label": {
    "file": null,
    "technical": "Undo",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "cancel_btn_label": {
    "file": "src/gnostr/main.py",
@@ -488,92 +488,92 @@
   "muting_group_title": {
    "file": null,
    "technical": "Muting",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "muting_group_description": {
    "file": null,
    "technical": "People you mute are hidden from your feeds and message list. Their posts never appear, even if a friend shares them.",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "muting_count_subtitle": {
    "file": null,
    "technical": "{n} users muted",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "muted_users_row_title": {
    "file": null,
    "technical": "Muted users",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "muted_manage_button": {
    "file": null,
    "technical": "Manage",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "muted_empty_label": {
    "file": null,
    "technical": "No one is muted yet. Open someone's profile and tap Mute.",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "unmute_all_label": {
    "file": null,
    "technical": "Unmute all",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "unmute_all_confirm_body": {
    "file": null,
    "technical": "This removes all {n} muted users and publishes one updated mute list.",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "unmute_all_done_toast": {
    "file": null,
    "technical": "All users unmuted",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "mute_truncated_warning": {
    "file": null,
    "technical": "List exceeds relay write caps \u2014 least-actionable entries dropped on publish",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "mute_meta_muted_date": {
    "file": null,
    "technical": "Muted {date}",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "mute_meta_unknown_date": {
    "file": null,
    "technical": "date unknown",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "mute_meta_source_profile": {
    "file": null,
    "technical": "from their profile",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "mute_meta_source_manager": {
    "file": null,
    "technical": "from the muted list",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "mute_meta_source_import": {
    "file": null,
    "technical": "imported",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "explain_event_title": {
    "file": null,
    "technical": "Explain this event",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "copy_post_item": {
    "file": null,
    "technical": "Copy post",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "copy_event_json_item": {
    "file": null,
    "technical": "Copy event JSON",
-   "note": "new affordance copy introduced by the vocabulary pass itself"
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   }
  },
  "friendly_token_scan": {
