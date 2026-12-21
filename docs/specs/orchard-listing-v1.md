@@ -92,7 +92,7 @@ Requirements: public HTTPS pull by strangers (clients and the hosted remote `app
 | Key | Purpose | Custody |
 |---|---|---|
 | **Brand Nostr key** (`ORCHARD_NSEC`) | signs listing/release/asset events — the publisher identity clients pin | **James-gated** (brand `livingonlinux.tech` identity). Generate once offline; never in chat/agent sessions; CI secret only. |
-| Release signing key (§6 release-pipeline, GPG/minisign) | signs ostree commits / bundle files for the flatpakref channel | James (unchanged; R3 world) |
+| Release signing key (§6 release-pipeline; **GPG decided 2026-12-21**, fresh dedicated key) | signs ostree commits / bundle files for the flatpakref channel | James (unchanged; R3 world; key generated at home after vacation) |
 | Agent key | CI convenience identity | **must not** sign Orchard events — an agent-published listing means agents hold the brand's publisher key, which §7 of release-pipeline forbids |
 
 Until Orchard 0.8.0 (#44), `orchard-publish` cannot use NIP-46/Amber — the CI secret is a raw nsec. That makes the §7 key-gate rule concrete: **tag push stays human** (release-pipeline §7 already mandates it), so the final tag *is* the James gate for Orchard publication; rc tags are agent-pushable and MUST NOT carry Orchard events (test V7.5). Rotation path: kind-30066 migration via the `migrate` tool; keep the old key archived (it's the only reclaim path).
@@ -132,7 +132,7 @@ tag = "latest"
 author-name = "LivingOnLinux"
 nip05 = "james@livingonlinux.tech"
 ```
-Media host (icon/screenshots URLs) = livingonlinux.tech static host — same open question as release-pipeline §4.2 static hosting.
+Media host (icon/screenshots URLs) = **Cloudflare R2** (release-pipeline §4.2 decided 2026-12-21; custom domain, zero egress).
 
 ## §5 CI contract (normative for R7)
 
