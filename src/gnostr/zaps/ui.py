@@ -255,15 +255,21 @@ class ZapSheet(Adw.Dialog):
         )
         self.set_child(box)
 
+        # Adw.EntryRow must live in a GtkListBox (libadwaita 1.10 warns on map
+        # otherwise — FLX1 log 2026-12-12); boxed-list + selection NONE, the
+        # house pattern (onboarding.py:154).
+        rows = Gtk.ListBox(css_classes=["boxed-list"])
+        rows.set_selection_mode(Gtk.SelectionMode.NONE)
         self.amount_row = Adw.EntryRow(title="Amount (sats)")
         self.amount_row.set_text(str(self.min_sats))
-        box.append(self.amount_row)
+        rows.append(self.amount_row)
 
         self.comment_row = Adw.EntryRow(title="Comment")
         if self.comment_allowed <= 0:
             self.comment_row.set_sensitive(False)
             self.comment_row.set_title("Comment (recipient doesn't accept comments)")
-        box.append(self.comment_row)
+        rows.append(self.comment_row)
+        box.append(rows)
 
         self.hint = Gtk.Label(
             label=f"Between {self.min_sats:,} and {self.max_sats:,} sats",

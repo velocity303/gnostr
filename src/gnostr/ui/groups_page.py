@@ -353,8 +353,15 @@ class GroupDetailPage(Gtk.Box):
         # lie on the screen.
         self._post_ids = set()
         post_row = Gtk.Box(spacing=8, margin_top=6)
+        # Adw.EntryRow must live in a GtkListBox — libadwaita 1.10 warns on
+        # map otherwise ("AdwEntryRow ... placed into GtkBox ..., can only be
+        # placed into GtkListBox", FLX1 log 2026-12-12). House pattern:
+        # Gtk.ListBox(boxed-list) + selection NONE (see onboarding.py:154).
+        post_list = Gtk.ListBox(css_classes=["boxed-list"])
+        post_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self.post_entry = Adw.EntryRow(title="Post to group…")
-        self.post_entry.set_hexpand(True)
+        post_list.append(self.post_entry)
+        post_list.set_hexpand(True)
         self.post_btn = Gtk.Button(label="Post")
         self.post_btn.add_css_class("suggested-action")
         self.post_btn.set_valign(Gtk.Align.CENTER)
@@ -362,7 +369,7 @@ class GroupDetailPage(Gtk.Box):
         # Enter (or the row's apply checkmark) posts too — 'apply' is the
         # Adw.EntryRow signal for both, present since EntryRow's introduction.
         self.post_entry.connect("apply", lambda *_: self._on_post_clicked(None))
-        post_row.append(self.post_entry)
+        post_row.append(post_list)
         post_row.append(self.post_btn)
         post_row.set_visible(False)
         self.post_row = post_row

@@ -79,9 +79,10 @@ def test_groups_page_pinned_line409_anchor():
     """The contract pins the anchor groups_page.py:409 — keep it checkable:
     if the fetch moves off line 409 this test names the drift explicitly."""
     line = _src().splitlines()[
-        408
-    ]  # re-pinned 401->406->401->409: NAV-BACKBUTTON removed 5 lines, then
-    # t_627822be added the resolve-budget comment above the fetch (+8)
+        415
+    ]  # re-pinned 401->406->401->409->416: NAV-BACKBUTTON removed 5 lines, then
+    # t_627822be added the resolve-budget comment above the fetch (+8), then
+    # t_68e8428e wrapped the group composer EntryRow in a Gtk.ListBox (+7)
     assert "groups.fetch_nip11" in line, (
         "pinned anchor drifted: line 409 is no longer the NIP-11 fetch — "
         "re-pin the contract anchor with the lead, do not 'fix' this test"

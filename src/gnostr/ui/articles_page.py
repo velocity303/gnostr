@@ -713,14 +713,20 @@ class ArticleReaderPage(Gtk.Box):
         # this page never touches keys, keeping the reader free of any
         # signer path.
         self.comment_composer = Gtk.Box(spacing=8)
+        # Adw.EntryRow must live in a GtkListBox (libadwaita 1.10 warns on map
+        # otherwise — FLX1 log 2026-12-12); same boxed-list pattern as the
+        # group composer (groups_page) and onboarding.py:154.
+        comment_list = Gtk.ListBox(css_classes=["boxed-list"])
+        comment_list.set_selection_mode(Gtk.SelectionMode.NONE)
         self.comment_entry = Adw.EntryRow(title="Add a comment…")
-        self.comment_entry.set_hexpand(True)
+        comment_list.append(self.comment_entry)
+        comment_list.set_hexpand(True)
         self.comment_entry.connect("apply", self._on_comment_post)
         self.comment_post_btn = Gtk.Button(label="Post")
         self.comment_post_btn.add_css_class("suggested-action")
         self.comment_post_btn.set_valign(Gtk.Align.CENTER)  # groups_page.py:356
         self.comment_post_btn.connect("clicked", self._on_comment_post)
-        self.comment_composer.append(self.comment_entry)
+        self.comment_composer.append(comment_list)
         self.comment_composer.append(self.comment_post_btn)
         self.comment_composer.set_visible(False)  # _sync_composer_visibility decides
         body.append(self.comment_composer)
