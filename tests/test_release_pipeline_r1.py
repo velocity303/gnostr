@@ -1,8 +1,8 @@
 """REL-R1: release job hardening (spec docs/specs/release-pipeline-v1.md §3,
-§8 R1; acceptance V1/V2/V5).
+§8 R1; acceptance V1/V1b/V2/V5).
 
 Tier-1: no real GTK, no network. The workflow gate logic is EXECUTED as a
-shell script against temp trees (V1/V5 are behavioral vectors, not string
+shell script against temp trees (V1/V1b/V5 are behavioral vectors, not string
 greps), and the About-dialog version helper is ast-extracted from dialogs.py
 (house pattern — importing the real gnostr package pulls window.ui's
 compiled GResource, absent outside an installed build).
@@ -98,6 +98,62 @@ def test_version_gate_runs_before_build(tmp_path):
     gate = src.index("Version gate")
     build = src.index("Build flatpak bundle")
     assert gate < build, "the gate must precede the build step"
+
+
+# --------------------------------------------------------------------------
+# V1b — rc promotion (spec §9 V1b, rev 2): the gate compares the tag BASE
+# (trailing -rcN stripped) against __version__, so the §2.1 rc->final
+# promotion — two tags, one commit — passes BOTH legs without re-cutting.
+# --------------------------------------------------------------------------
+
+
+def test_rc_tag_passes_on_base_mirror(tmp_path):
+    # promotion leg 1: v0.5.0-rc1 against a mirror holding the base 0.5.0
+    tree = _tree_with_version(tmp_path, "0.5.0")
+    r = _bash(
+        _run_block("Version gate"), env={"GITHUB_REF_NAME": "v0.5.0-rc1"}, cwd=str(tree)
+    )
+    assert r.returncode == 0, r.stderr
+    assert "version gate OK" in r.stdout
+
+
+def test_final_tag_passes_on_same_tree(tmp_path):
+    # promotion leg 2: the final tag on the SAME commit also passes
+    tree = _tree_with_version(tmp_path, "0.5.0")
+    r = _bash(
+        _run_block("Version gate"), env={"GITHUB_REF_NAME": "v0.5.0"}, cwd=str(tree)
+    )
+    assert r.returncode == 0, r.stderr
+    assert "version gate OK" in r.stdout
+
+
+def test_rc_tag_wrong_base_fails(tmp_path):
+    tree = _tree_with_version(tmp_path, "0.5.0")
+    r = _bash(
+        _run_block("Version gate"), env={"GITHUB_REF_NAME": "v0.5.1-rc1"}, cwd=str(tree)
+    )
+    assert r.returncode == 1
+    assert "::error::version gate" in r.stdout
+
+
+def test_beta_suffix_is_not_sanctioned(tmp_path):
+    # only -rcN is stripped; the prerelease vocabulary stays closed
+    tree = _tree_with_version(tmp_path, "0.5.0")
+    r = _bash(
+        _run_block("Version gate"),
+        env={"GITHUB_REF_NAME": "v0.5.0-beta1"},
+        cwd=str(tree),
+    )
+    assert r.returncode == 1
+
+
+def test_rc_sufficed_mirror_fails(tmp_path):
+    # __version__ never carries an rc suffix (spec §2.2 rev 2)
+    tree = _tree_with_version(tmp_path, "0.5.0-rc1")
+    r = _bash(
+        _run_block("Version gate"), env={"GITHUB_REF_NAME": "v0.5.0"}, cwd=str(tree)
+    )
+    assert r.returncode == 1
 
 
 # --------------------------------------------------------------------------
