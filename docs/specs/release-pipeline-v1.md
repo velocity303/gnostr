@@ -84,6 +84,8 @@ Generated, never hand-written. Release creation uses Gitea's `generate_release_n
 
 ## §4 Distribution targets, ranked
 
+> **2026-12-21 re-rank (James):** **Orchard** (the permissionless Nostr/Flatpak store, github.com/Letdown2491/orchard) is now the **primary** distribution target — see `orchard-listing-v1.md` §9 for the superseding ranking and §4.6 below. §4.3/§4.4 (Zapstore/Obtainium) keep their parked-APK verdicts unchanged.
+
 ### §4.1 (a) Public forge releases — the only channel that exists today
 Gitea releases are LAN-only (§1). Therefore **the GitHub mirror release is the public release surface**, and *a release is not shipped until the mirror carries the tag, the notes, and all assets*. The v0.3.0 asset gap (§1) is the bug this rule kills. Mirror sync stays human-approved (`ALLOW_GITHUB_PUSH`), but becomes a **defined release step** (R2), not an ad-hoc favor.
 
@@ -100,6 +102,9 @@ Verified against zapstore.dev/help/publish (2026-12-21): Zapstore distributes **
 Obtainium is an Android APK installer/tracker (sources: GitHub, GitLab, Forgejo, Codeberg, F-Droid, direct APK links — **no Gitea source type**, verified against `lib/app_sources/`). No APK → no Obtainium. If an APK ever exists: publish it on the **GitHub** mirror release (Obtainium's first-class source) and ship a one-tap `obtainium://add/https://github.com/velocity303/gnostr` link on the LivingOnLinux site (R6, parked).
 
 ### §4.5 (d) Flathub — out of scope v1 (per card). Note only: manifest is already Flathub-shaped; v2 decision.
+
+### §4.6 (a‴) Orchard — **primary** (added 2026-12-21; full spec in `orchard-listing-v1.md`)
+Orchard distributes Flatpaks as OCI artifacts on the publisher's own registry, pinned by digest in Nostr-signed catalog events (kind 32267 listing / 30063 release / 3063 assets, rendezvous relay `wss://relay.orchard.rocks`). gnostr's existing tag-driven flatpak CI already builds the exact tree it consumes; the delta is one OCI push + one brand-key signing step per release. Publisher key is a **new, James-gated Nostr identity** (§7 key-gate applies unchanged). R7 (§8) is the cut line; R3 stays scheduled as the zero-dependency hedge.
 
 ## §5 Librem 5 install story
 
@@ -144,7 +149,9 @@ gnostr mapping (normative for agent-driven releases):
 **R5 — Zapstore (PARKED, APK-gated)** (parent: §4.3): activate only with an APK port: zsp wizard (James runs it, best pubkey); commit `zapstore.yaml`; CI delegate nsec as secret (`SIGN_WITH`), never primary; `versionCode` policy = monotonic from semver; claim renewal calendar (2-yr). *Accept:* `zsp check` green from CI.
 **R6 — Obtainium (PARKED, APK-gated)** (parent: §4.4): APK asset on GitHub mirror release; `obtainium://add/https://github.com/velocity303/gnostr` link on site; optional listing in crowdsourced dir. *Accept:* one-tap add on an Android phone tracks releases.
 
-Suggested order: R1 → R2 → R4 → R3 (R3 needs the host decision). R5/R6 stay parked; do not schedule.
+**R7 — Orchard listing** (parent: §4.6 + `orchard-listing-v1.md`): full checklist in that spec §4/§6; acceptance = its V7.1–V7.6 green (listing on rendezvous relay with both platforms, digest-pinned, phone install+update proven, rc tags emit zero Orchard events).
+
+Suggested order: R1 → R2 → R4 → R3 (R3 needs the host decision) → **R7** (needs registry + brand-key decisions, orchard-listing §4.2/§4.3). R5/R6 stay parked; do not schedule.
 
 ## §9 Test vectors
 
