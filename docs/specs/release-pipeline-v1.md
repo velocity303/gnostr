@@ -1,6 +1,7 @@
 # Release Pipeline v1 (`release-pipeline-v1`)
 
 - **Status:** v1 — spec candidate. No code on this card; §8 checklists are the cut lines for impl cards.
+- **Rev 2 (2026-12-21):** §3.1 gate amended to compare the tag *base* (`-rcN` stripped) against `__version__`; §2.2 clarified (mirror holds the base version only). Fixes the rev-1 contradiction between §2.1 rc promotion ("same commit, never re-cut") and the literal-equality gate, which reddened one leg of every rc→final promotion (REL-R1 review finding, kanban t_a2ee5be4 / t_30576030). No behavior change for plain `vX.Y.Z` tags.
 - **Author:** researcher (miku), 2026-12-21. Source: WATCH-RELEASES kanban card (James 2026-12-20, nostr-watch digest 2026-12-21).
 - **Claim under test:** gnostr's distribution bottleneck is not store listings — it is *release consistency* (version truth, mirror parity, public reachability). The Android-native channels the digest celebrated (Zapstore, Obtainium) do not accept a Flatpak app; the mobile-Linux port of that pattern is a one-tap `.flatpakref` + a human-key-gated release train.
 
@@ -62,6 +63,8 @@
 ### §2.2 Single version truth
 The **tag is authoritative**. `src/gnostr/__init__.py::__version__` is the in-repo mirror of it. The release PR (the commit the tag lands on) MUST bump `__version__` to match. CI enforces (§3.1). This is the shortest fix for the drift in §1 — no codegen, one assert.
 
+**Rev 2 clarification:** the mirror holds the **base version** `X.Y.Z` and never carries a prerelease suffix — an rc tag (§2.1) does not change `__version__`. One release PR bumps it once to `X.Y.Z`; both `vX.Y.Z-rcN` and the final `vX.Y.Z` on that same commit pass the gate (§3.1). An rc-suffixed mirror value (e.g. `__version__ = "0.5.0-rc1"`) is a spec violation and reddens the gate for every tag shape.
+
 ### §2.3 App-visible version
 Release job writes `"x-app-version": "<X.Y.Z>"` into the manifest copy it builds from (build-time only, not committed). About-dialog reads `Gio.Application.get_application_version()`, falling back to `__version__`. One-line app change; impl card R1.
 
@@ -75,7 +78,13 @@ Generated, never hand-written. Release creation uses Gitea's `generate_release_n
 
 ## §3 CI release job — v1 deltas to `release-flatpak.yaml`
 
-1. **Version gate (hard fail):** first step: `[ "${GITHUB_REF_NAME#v}" = "$(python3 -c 'import re;print(re.search(r"__version__ = \"(.*)\"", open("src/gnostr/__init__.py").read()).group(1))')" ] || exit 1`. Closes §1 version drift permanently.
+1. **Version gate (hard fail):** first step. The gate compares the **base** of the tag (any `-rcN` suffix stripped) against `__version__`, so the §2.1 rc→final promotion — two tags, one commit — passes both legs:
+
+   ```sh
+   TAGV="${GITHUB_REF_NAME#v}"; BASE="${TAGV%-rc*}"; [ "$BASE" = "$(python3 -c 'import re;print(re.search(r"__version__ = \"(.*)\"", open("src/gnostr/__init__.py").read()).group(1))')" ] || exit 1
+   ```
+
+   Only the `-rcN` shape is stripped: other prerelease suffixes (`v0.5.0-beta1`) fail the gate, keeping §2.1's prerelease vocabulary closed. Closes §1 version drift permanently. *(Rev 2: rev-1's literal equality `[ "${GITHUB_REF_NAME#v}" = "$__version__" ]` was unsatisfiable across the rc lifecycle — see header amendment note.)*
 2. **Notes + prerelease:** create-release call gains `"generate_release_notes": true` and `"prerelease": $([[ $GITHUB_REF_NAME == *-rc* ]] && echo true || echo false)`.
 3. **Aggregate checksums:** after both arches upload, emit one `SHA256SUMS.txt` (both bundles) as a release asset; keep per-file `.sha256` for back-compat. Verification one-liner ships in the release body: `sha256sum -c SHA256SUMS.txt`.
 4. **x-app-version injection:** sed the manifest copy before `flatpak-builder` (§2.3).
@@ -156,6 +165,7 @@ Suggested order: R1 → R2 → R4 → R3 (R3 needs the host decision) → **R7**
 ## §9 Test vectors
 
 - **V1 (version gate):** commit with `__version__="0.4.0"`, tag `v0.4.0` → job green; tag `v0.4.1` on same commit → job red at step 1.
+- **V1b (rc promotion, rev 2):** one commit with `__version__="0.5.0"`: tag `v0.5.0-rc1` → green **and** tag `v0.5.0` on the **same commit** → green (§2.1 promotion never re-cuts content). Negative legs: `v0.5.1-rc1` → red (wrong base); `v0.5.0-beta1` → red (only `-rcN` sanctioned); `v0.5.0` against `__version__="0.5.0-rc1"` → red (mirror never carries an rc suffix). All legs executed green against the amended §3.1 snippet on 2026-12-21 (bash, `GITHUB_REF_NAME` per leg).
 - **V2 (aggregate sums):** `curl -s <release>/download/SHA256SUMS.txt | sha256sum -c -` (after download) exits 0 for both bundles.
 - **V3 (flatpakref):** `flatpak remote-add --user --from test-ref gnostr.flatpakref && flatpak info tech.livingonlinux.gnostr` shows the release version on `librem5-pm`.
 - **V4 (mirror parity):** for tag T: `set diff <(curl Gitea assets names) <(curl GitHub assets names)` empty; notes non-empty on both.
