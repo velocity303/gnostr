@@ -7,6 +7,8 @@ import traceback
 from collections import OrderedDict
 from gi.repository import GLib
 
+from .feed_classify import is_machine_note
+
 # GNOSTR-FLX2: get_profile LRU bound. A feed window is ~100 widgets with
 # far fewer distinct authors, so 512 covers a full scroll session while
 # keeping eviction off any hot path.
@@ -35,6 +37,25 @@ def _profile_dict(row):
         "birthday": row[9],
         "raw_json": row[10],
     }
+
+
+def _machine_note_sql(hide_machine):
+    """FEED-FILTER: shared Global-feed exclusion for machine-generated
+    notes (kind-1 posts whose whole content is a JSON heartbeat), the
+    sibling of the mute_sql fragments in the ranked queries below.
+    Tri-state: None reads the feed-hide-machine GSettings toggle (default
+    ON, hard fallback ON); True/False force the exclusion. COALESCE keeps
+    pre-migration NULL rows visible. Unqualified column: every query using
+    it aliases events as `e` or has no alias, and no joined table carries
+    machine_note."""
+    if hide_machine is None:
+        try:
+            from .shield_settings import shield_get
+
+            hide_machine = bool(shield_get("feed-hide-machine"))
+        except Exception:
+            hide_machine = True
+    return "AND COALESCE(machine_note, 0) = 0 " if hide_machine else ""
 
 
 class Database:
@@ -87,7 +108,8 @@ class Database:
                     sig TEXT,
                     mute_flag INTEGER,
                     mute_reason TEXT,
-                    mute_ver INTEGER
+                    mute_ver INTEGER,
+                    machine_note INTEGER DEFAULT 0
                 )
             """)
 
@@ -101,6 +123,10 @@ class Database:
                 ("mute_flag", "INTEGER"),
                 ("mute_reason", "TEXT"),
                 ("mute_ver", "INTEGER"),
+                # FEED-FILTER: machine-generated kind-1 notes (JSON
+                # heartbeats) flagged at ingestion; Global queries skip
+                # them behind the feed-hide-machine toggle.
+                ("machine_note", "INTEGER DEFAULT 0"),
             ):
                 if col not in ev_cols:
                     cursor.execute(f"ALTER TABLE events ADD COLUMN {col} {decl}")
@@ -413,6 +439,14 @@ class Database:
                         event.get("_mute_flag"),
                         event.get("_mute_reason"),
                         event.get("_mute_ver"),
+                        # FEED-FILTER: classifier verdict stamped at
+                        # ingestion (same path as post_stats) so every
+                        # Global ranking page can filter on the flag.
+                        (
+                            1
+                            if event["kind"] == 1 and is_machine_note(event["content"])
+                            else 0
+                        ),
                     )
                 )
             except Exception as e:
@@ -446,9 +480,9 @@ class Database:
                     """
                     INSERT OR IGNORE INTO events (
                         id, pubkey, created_at, kind, content, tags, sig,
-                        mute_flag, mute_reason, mute_ver
+                        mute_flag, mute_reason, mute_ver, machine_note
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                     rows,
                 )
@@ -1518,20 +1552,31 @@ class Database:
                 )
             return self._rows_to_events(cursor.fetchall())
 
-    def get_feed_global(self, limit=50, before=None, after=None, pubkey=None):
+    def get_feed_global(
+        self, limit=50, before=None, after=None, pubkey=None, hide_machine=None
+    ):
         """All kind-1 events newest first (optionally one author's only).
 
         Delegates to get_feed_kind(1, ...) — same keyset-pagination
         contract as get_feed_following (see its docstring). `pubkey`
         narrows to a single author (the "me" feed); None means every
         author (global feed).
+
+        FEED-FILTER: machine-generated notes (machine_note=1) are hidden
+        from the GLOBAL view (pubkey=None) behind the feed-hide-machine
+        toggle; `hide_machine=None` reads the toggle, True/False force
+        it. The 'me' feed (pubkey set) shows everything - author intent
+        there is the user's own.
         """
+        machine_sql = "" if pubkey is not None else _machine_note_sql(hide_machine)
         return self.get_feed_kind(
-            1, limit=limit, before=before, after=after, pubkey=pubkey
+            1, limit=limit, before=before, after=after, pubkey=pubkey,
+            machine_sql=machine_sql,
         )
 
-    def get_feed_kind(self, kind, limit=50, before=None, after=None,
-                      pubkey=None):
+    def get_feed_kind(
+        self, kind, limit=50, before=None, after=None, pubkey=None, machine_sql=""
+    ):
         """Events of one kind newest first (NIPW P1 longform: the opt-in
         30023 article section — the main feed's kind-1 subscriptions are
         never broadened, agentic-flood posture).
@@ -1553,7 +1598,7 @@ class Database:
                 cursor.execute(
                     f"""
                     SELECT * FROM events
-                    WHERE kind = ?{author_sql}
+                    WHERE kind = ?{author_sql}{machine_sql}
                       AND (created_at, id) > (?, ?)
                     ORDER BY created_at DESC, id DESC LIMIT ?
                 """,
@@ -1563,7 +1608,7 @@ class Database:
                 cursor.execute(
                     f"""
                     SELECT * FROM events
-                    WHERE kind = ?{author_sql}
+                    WHERE kind = ?{author_sql}{machine_sql}
                     ORDER BY created_at DESC, id DESC LIMIT ?
                 """,
                     (kind,) + author_args + (limit,),
@@ -1573,7 +1618,7 @@ class Database:
                 cursor.execute(
                     f"""
                     SELECT * FROM events
-                    WHERE kind = ?{author_sql}
+                    WHERE kind = ?{author_sql}{machine_sql}
                       AND (created_at, id) < (?, ?)
                     ORDER BY created_at DESC, id DESC LIMIT ?
                 """,
@@ -1591,15 +1636,17 @@ class Database:
     # idx_post_stats_score (row-value range scan, early LIMIT termination).
     _RANK_TOP = (1e18, 9223372036854775807, "~")
 
-    def get_feed_pulse(self, limit=50, before=None, after=None,
-                       hide_muted=True):
+    def get_feed_pulse(
+        self, limit=50, before=None, after=None, hide_muted=True, hide_machine=None
+    ):
         """Community Pulse page (spec §7.1): kind-1 posts ordered by
         post_stats.score DESC, created_at DESC, id DESC with keyset
         pagination on the same triple. `before`/`after` are the tail
         (created_at, id) of the previous page; the tail's score is resolved
         at page time (missing row -> 0; drift between pages accepted, §7.3).
         Returned event dicts carry `_rank_*` fields for the why-label (§11).
-        Mute hard-exclusion (§9.1) when hide_muted."""
+        Mute hard-exclusion (§9.1) when hide_muted. FEED-FILTER: machine
+        notes excluded per the feed-hide-machine toggle (hide_machine=None)."""
         if not self.conn:
             return []
         with self.lock:
@@ -1620,6 +1667,7 @@ class Database:
                 bound = self._RANK_TOP
                 op = "<"
             mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            machine_sql = _machine_note_sql(hide_machine)
             cursor.execute(
                 f"""
                 SELECT e.*, ps.score, ps.zap_count, ps.zap_sats,
@@ -1627,6 +1675,7 @@ class Database:
                 FROM post_stats ps JOIN events e ON e.id = ps.event_id
                 WHERE e.kind = 1
                   {mute_sql}
+                  {machine_sql}
                   AND (ps.score, ps.created_at, ps.event_id) {op} (?, ?, ?)
                 ORDER BY ps.score DESC, ps.created_at DESC,
                          ps.event_id DESC
@@ -1635,27 +1684,36 @@ class Database:
                 bound + (limit,),
             )
             rows = cursor.fetchall()
+        # FEED-FILTER: e.* grew a column (machine_note) - resolve the
+        # trailing six ps.* columns from the cursor shape instead of a
+        # hard-coded offset, so the next events column cannot shift these
+        # reads silently again.
+        base = len(cursor.description) - 6
         events = self._rows_to_events(rows)
         for ev, row in zip(events, rows):
-            ev["_rank_score"] = float(row[10] or 0.0)
-            ev["_rank_zap_count"] = int(row[11] or 0)
-            ev["_rank_zap_sats"] = int(row[12] or 0)
-            ev["_rank_zap_follow_count"] = int(row[13] or 0)
-            ev["_rank_reactions"] = int(row[14] or 0)
-            ev["_rank_reposts"] = int(row[15] or 0)
+            ev["_rank_score"] = float(row[base] or 0.0)
+            ev["_rank_zap_count"] = int(row[base + 1] or 0)
+            ev["_rank_zap_sats"] = int(row[base + 2] or 0)
+            ev["_rank_zap_follow_count"] = int(row[base + 3] or 0)
+            ev["_rank_reactions"] = int(row[base + 4] or 0)
+            ev["_rank_reposts"] = int(row[base + 5] or 0)
         return events
 
-    def get_feed_filtered(self, limit=50, before=None, after=None,
-                          hide_muted=True):
+    def get_feed_filtered(
+        self, limit=50, before=None, after=None, hide_muted=True, hide_machine=None
+    ):
         """Global-filtered page (spec §5.5): chronological like
         get_feed_global minus the spam heuristic - bot-flagged profiles
         (unknown profile is NOT a bot) and authors with zero stored follows
-        AND zero received zaps. Same keyset contract as get_feed_kind."""
+        AND zero received zaps. Same keyset contract as get_feed_kind.
+        FEED-FILTER: machine notes excluded per the feed-hide-machine
+        toggle (hide_machine=None)."""
         if not self.conn:
             return []
         with self.lock:
             cursor = self.conn.cursor()
             mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            machine_sql = _machine_note_sql(hide_machine)
             keyset_sql = ""
             args: tuple = ()
             if after is not None:
@@ -1670,6 +1728,7 @@ class Database:
                 LEFT JOIN profiles p ON p.pubkey = e.pubkey
                 WHERE e.kind = 1
                   {mute_sql}
+                  {machine_sql}
                   AND COALESCE(p.bot, 0) = 0
                   AND ( EXISTS(SELECT 1 FROM following f
                                WHERE f.owner_pubkey = e.pubkey)
@@ -1682,7 +1741,9 @@ class Database:
             )
             return self._rows_to_events(cursor.fetchall())
 
-    def get_feed_liked(self, limit=50, before=None, after=None, hide_muted=True):
+    def get_feed_liked(
+        self, limit=50, before=None, after=None, hide_muted=True, hide_machine=None
+    ):
         """Most Liked page (spec §5.3): kind-1 posts ordered by
         post_stats.reactions DESC, created_at DESC, id DESC via
         idx_post_stats_react, keyset on (reactions, created_at, id)
@@ -1690,7 +1751,8 @@ class Database:
         -> 0; drift between pages accepted, §7.3). Reposts are NOT
         counted (documented in §5.3). Returned event dicts carry
         `_rank_reactions` for the why-label (§11). Mute hard-exclusion
-        (§9.1) when hide_muted."""
+        (§9.1) when hide_muted. FEED-FILTER: machine notes excluded per
+        the feed-hide-machine toggle (hide_machine=None)."""
         if not self.conn:
             return []
         with self.lock:
@@ -1711,12 +1773,14 @@ class Database:
                 bound = self._RANK_TOP
                 op = "<"
             mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            machine_sql = _machine_note_sql(hide_machine)
             cursor.execute(
                 f"""
                 SELECT e.*, ps.reactions
                 FROM post_stats ps JOIN events e ON e.id = ps.event_id
                 WHERE e.kind = 1
                   {mute_sql}
+                  {machine_sql}
                   AND (ps.reactions, ps.created_at, ps.event_id) {op} (?, ?, ?)
                 ORDER BY ps.reactions DESC, ps.created_at DESC,
                          ps.event_id DESC
@@ -1731,7 +1795,13 @@ class Database:
         return events
 
     def get_feed_circle(
-        self, owner_pubkey, limit=50, before=None, after=None, hide_muted=True
+        self,
+        owner_pubkey,
+        limit=50,
+        before=None,
+        after=None,
+        hide_muted=True,
+        hide_machine=None,
     ):
         """Trusted Circle page (spec §5.4): posts by authors the owner does
         NOT follow but whose followers include at least one of the owner's
@@ -1748,6 +1818,7 @@ class Database:
         with self.lock:
             cursor = self.conn.cursor()
             mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            machine_sql = _machine_note_sql(hide_machine)
             having_sql = ""
             args: list = [owner_pubkey, owner_pubkey]
             if before is not None or after is not None:
@@ -1783,6 +1854,7 @@ class Database:
                   AND e.pubkey NOT IN (SELECT followed_pubkey
                       FROM following WHERE owner_pubkey = ?)
                   {mute_sql}
+                  {machine_sql}
                 GROUP BY e.id
                 {having_sql}
                 ORDER BY bridges DESC, e.created_at DESC, e.id DESC

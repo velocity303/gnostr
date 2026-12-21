@@ -9,6 +9,7 @@ install_data(
     'main.py',
     'client.py',
     'database.py',
+    'feed_classify.py',
     'dialogs.py',
     'markup.py',
     'uploader.py',
