@@ -22,8 +22,8 @@
     "standardness_vs_consensus": "flatpakref/ostree is upstream flatpak standard; Zapstore claim (NIP-C1) and NIP-82 channels are Zapstore-specific; Obtainium deep links are Obtainium-specific."
   },
   "open_questions": [
-    "§6.3: GPG vs minisign for bundle signing (needs James's key-custody call)",
-    "§4.2: where to host the public flatpakref/ostree repo (static host choice)",
+    "§6.3: RESOLVED 2026-12-21 (James): GPG with a fresh dedicated release key — offline primary + signing subkey, uid 'LivingOnLinux Release Signing <releases@livingonlinux.tech>', cross-signed by an existing email key, published on keys.openpgp.org, fingerprint pinned in-repo. James generates the key and sets up custody at home after vacation.",
+    "§4.2: RESOLVED 2026-12-21 (James): Cloudflare R2 bucket behind a custom domain (e.g. repo.livingonlinux.tech); zero egress. Bucket setup by James after vacation.",
     "§7: whether tag push itself gets a gated workflow_dispatch or stays a human `git tag && git push`"
   ]
 }
@@ -93,7 +93,7 @@ Gitea releases are LAN-only (§1). Therefore **the GitHub mirror release is the 
 Obtainium's `obtainium://add/<url>` pattern (deep link pre-fills Add App; one tap + confirm) is the UX bar. gnostr's equivalent, no Android required:
 - Publish a **`.flatpakref`** file (points at the arm64 bundle URL, `IsRuntime=false`, app id, runtime refs). Tapping it on Librem 5 / Plasma Mobile opens Discover's install sheet via `x-scheme-handler` — one tap, no terminal.
 - Publish a **`.flatpakrepo`** + ostree HTTP repo (flatpak-builder's `--repo` output, rsynced to a static host) so `flatpak remote-add` once → `flatpak update` forever. This is the continuous-update half of the Obtainium story.
-- Static host for both: open question (§open_questions) — candidates: any static host James controls; Gitea raw-release URLs work for `.flatpakref` (per-release) but not for a stable ostree repo path.
+- Static host for both: **Cloudflare R2** (decided James 2026-12-21) — public bucket behind a custom domain (e.g. repo.livingonlinux.tech), zero egress fees, no file-size limits. Requirements: serve `repo/*` verbatim (no auth/redirects), `Content-Type: text/plain` on `.flatpakref`/`.flatpakrepo`, ostree `repo/config` remote-name must match. Gitea raw-release URLs remain fine for per-release `.flatpakref` but not for a stable ostree repo path.
 
 ### §4.3 (b) Zapstore — **not applicable to a Flatpak-only app; parked with checklist**
 Verified against zapstore.dev/help/publish (2026-12-21): Zapstore distributes **Android APKs** — the catalog relay requires one complete **arm64-v8a APK per release**, a strictly increasing `versionCode`, and an active **claim** (NIP-C1 proof signed by the APK signing keystore naming a Zapstore pubkey). A Flatpak cannot satisfy any of these. Honest statement: **gnostr cannot list on Zapstore without an Android port.** What gnostr adopts from Zapstore anyway is the *process* (§7). The parked checklist (R5) activates only if an APK port ships: `zsp` wizard → claim with James's best pubkey (web-of-trust gate — a fresh key fails admission), `zapstore.yaml` committed, CI publishes via a **delegate** nsec (`SIGN_WITH`), never James's primary; rate limits 3 new apps/day, 10 releases/hour/IP.
@@ -128,7 +128,7 @@ No signing of any kind. Bundles are sha256'd (integrity, not authenticity). Tran
 
 ### §6.3 v1 minimum + v2 target
 - **v1 (do now):** publish `SHA256SUMS.txt` (§3.3) + a `docs/release-verification.md` one-liner. Zero new key ceremony.
-- **v2 (decision needed):** one **release signing key** held by James (not CI), used to GPG-sign the ostree commits in the §4.2 repo; pubkey published on livingonlinux.tech and in-repo. Tool choice GPG vs minisign is an open question — GPG is the flatpak-native path (`--gpg-sign` is built in), minisign is simpler for artifact files. **Key custody call belongs to James; agents never hold it** (§7).
+- **v2 (decided 2026-12-21, James):** **GPG** — chosen over minisign because GPG is the flatpak-native path (`--gpg-sign` is built into ostree/flatpak). One **release signing key** held by James (not CI), used to GPG-sign the ostree commits in the §4.2 repo; pubkey published on livingonlinux.tech and in-repo. **Fresh dedicated key, not a repurposed email key** (separate revocation blast radius): primary uid `LivingOnLinux Release Signing <releases@livingonlinux.tech>`, primary key offline, a signing subkey does release work, cross-signed by one existing email PGP key to bootstrap trust, published on keys.openpgp.org, fingerprint pinned in-repo + in verification docs. **Key generation and custody setup are James's tasks at home after vacation; agents never hold it** (§7).
 
 ## §7 Human key-gate — the Feather pattern, ported
 
@@ -164,7 +164,7 @@ Suggested order: R1 → R2 → R4 → R3 (R3 needs the host decision) → **R7**
 
 ## §10 Open questions
 
-1. Signing tool + custody (GPG vs minisign; §6.3) — James's call.
-2. Public static host for flatpakref/ostree (§4.2).
+1. ~~Signing tool + custody (GPG vs minisign; §6.3)~~ — **RESOLVED 2026-12-21**: fresh dedicated GPG release key (offline primary + signing subkey, cross-signed by an email key); James generates + sets up custody at home after vacation.
+2. ~~Public static host for flatpakref/ostree (§4.2)~~ — **RESOLVED 2026-12-21**: Cloudflare R2 bucket + custom domain; James sets up after vacation.
 3. Final-tag mechanics: human `git tag && git push` vs gated `workflow_dispatch` (§7.3).
 4. Whether rc tags being agent-pushable (§7.4) is acceptable or too hot — default is yes (LAN-visible, prerelease-marked).
