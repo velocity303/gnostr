@@ -59,24 +59,49 @@ anchor moves only via an explicit
 records the regenerated file *is* the recorded re-anchor.
 `test_baseline_is_reproducible_by_rerunning_the_tool` enforces the
 byte-identical reproduction — the file is generated, never hand-edited.
+Regeneration resolves anchors with `git archive`, so CI checkouts need full
+git history; a shallow clone fails loudly rather than silently re-deriving.
 
-The inventory anchor is main tip 69f6d33 (post-pass): the scan there measures
-**5 user-visible literals** carrying a glossary term (relay 1, nsec 1, zap 1,
+The inventory anchor is the recorded stamp 69f6d33 (main tip at the time of
+the pass, post-pass): the scan there measures **5 user-visible literals**
+carrying a glossary term (relay 1, nsec 1, zap 1,
 CLOSED 1, `wss://` 1) — the drop from the pre-pass numbers *is* the pass
 removing technical tokens from user-visible copy. The lineage anchor stays
-pinned at the pre-pass commit f2832b17: measured there (UI layer only, 22 UI
-files of 87 scanned) **57 literals carried a glossary term** — relay 35,
-npub 8, nsec 3, ncryptsec 2, zap 9, `wss://` 3, EOSE 0, CLOSED 1 — and the
-lineage proof matches **47 of 50** glossary keys byte-identically to pre-pass
-literals (3 recorded as new-affordance copy for the vocabulary switch
-itself). That is the live "technical mode == pre-change copy" proof, kept
-regenerating on every CI run instead of being buried in git history. The
-protocol tokens (EOSE/CLOSED) appear only in diagnostics, never as labels,
-and stay that way in both modes.
+pinned at the pre-pass commit f2832b17 permanently: measured there (UI layer
+only, 22 UI files of 87 scanned — the JSON's `all_files_scanned: 88` counts
+the inventory tree, a different checkout) **57 literals carried a glossary
+term** — relay 35, npub 8, nsec 3, ncryptsec 2, zap 9, `wss://` 3, EOSE 0,
+CLOSED 1 — and every non-doc glossary key either matches a pre-pass literal
+byte-identically or is recorded as new affordance copy with `file: null`
+(currently 49 of 101 keys match; the rest is copy introduced after the pass —
+the toggle itself plus later features such as circles, muting, the event
+inspector, and NIP-05 lookup). That is the live "technical mode ==
+pre-change copy" proof, kept regenerating on every CI run instead of being
+buried in git history. It only works at f2832b17: at any post-pass anchor the
+technical strings have moved into `vocab.py` and the proof goes vacuous (0 of
+101 keys match at 69f6d33). The protocol tokens (EOSE/CLOSED) appear only in
+diagnostics, never as labels, and stay that way in both modes.
 
-Friendly-token scan: 73 friendly forms checked, **0 violations** (no
+Friendly-token scan (working tree, so its counts move as the glossary
+grows): 125 friendly forms checked, **0 violations** (no
 rename-target token outside a parenthetical; 10 deliberate parenthetical
 mentions such as "Copy handle (npub)").
+
+**Keeping CI green after a future main merge:**
+
+- **Ordinary merges (nothing in `vocab.py` changed):** nothing to do — the
+  reproducibility test re-scans the recorded anchors, so CI stays green by
+  construction, and a simulated future main merge is itself part of the test
+  suite.
+- **Any PR that adds or changes a `vocab.GLOSSARY` entry:** re-run
+  `python3 tools/vocab_inventory.py` and commit the regenerated JSON with
+  the code change. The byte-identical test covers the whole file, including
+  the working-tree lineage and friendly sections, so a stale JSON fails CI.
+  Neither anchor moves.
+- **After an intentional vocabulary pass** that changes user-visible copy:
+  run `--re-anchor inventory [--at <sha>]` and commit the regenerated file;
+  that commit is the recorded re-anchor. Never re-anchor lineage — the
+  f2832b17 stamp is what keeps the pre-change-copy proof live.
 
 **The brainstorm's headline counts (relay ×48, npub ×21, nsec ×14) do not
 reproduce at the pre-pass anchor under any counting rule tried** — a sweep
