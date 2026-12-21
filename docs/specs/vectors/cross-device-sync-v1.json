@@ -1,0 +1,135 @@
+[
+  {
+    "conversation_key": "a65131cde28eaad748cae74823789762b626ec54411e4e2f7bc125d30b689899",
+    "description": "byte-exact encrypted kind-30078 settings event (fixed key/nonce/ts); ingest->merged and get_namespace round-trip via merged appdata.py",
+    "event": {
+      "content": "AgABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fGtyHSVlo1pxS9RQKUPnTMkQRqK7jNIlq7FT86JRgx6z60rhkJ95hHRFVp7k8Xrj0mFmT9v5oCLYt5SJtyhzMZFvpW3pB14VhoKqUSIp/QJdsFf42qMG/9+YDUYcnuncPjcxYdtm1oO7kWUNFcjCESn1l02grn54yxW35bcsjE+gkbZOPypaFmHJR/EWIz9mKxiHn/M+bxxYM18Y25mLFuHwYKZ+S61fNhQfKROljO+0Ix5zvxF7stcV1Pd9NyY3poTyPcx4wnCDbuk+wlKppNOAyzGxdgsO6MHSGLUm6JPeipQ==",
+      "created_at": 1893456000,
+      "id": "04dad2f87a689e627a6a88dc51467b65094a1dc804333b67e157daf555f40c84",
+      "kind": 30078,
+      "pubkey": "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+      "sig": "58be7d7a1a10d78c83175f9f4a749e470c8b58c3ecebd8d196ab6168225e4764658d7062b78a964e6dc53f498a9232164dedda2677a2155a7a2a8e0e9f01ddb7",
+      "tags": [
+        [
+          "d",
+          "gnostr_settings_v1"
+        ]
+      ]
+    },
+    "id": "V1",
+    "plaintext": {
+      "settings": {
+        "feed-collapse-chars": 500,
+        "feed-hide-content-warnings": false,
+        "feed-hide-muted": true,
+        "feed-ranking": "time",
+        "media-resilience": true,
+        "monthly-zap-budget-sats": 1000
+      },
+      "v": 1
+    }
+  },
+  {
+    "description": "LWW: newest created_at wins; equal ts -> lexicographically smaller id; older re-ingest rejected 'older'",
+    "event_a": {
+      "content": "AgABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fGkOHSVlo1pxS9RQKUPnTMkQRqK7jJYdo61zi/NN3hrDyza5kYMdzWx9N8KFZOpWc8T32250HZsJIi1ZAvX2+CjKHKEH5JY2rT7/kdH3jRnTRAlEFhHFDnaZE4fLJgQgaWwE=",
+      "created_at": 1893456000,
+      "id": "1efe3e6e05a75d624b944f1c0b42faa5ece47da87ae907d31097cb7644d55cdb",
+      "kind": 30078,
+      "pubkey": "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+      "sig": "2a4b31505f99e07b1a0e21718b851f35b8c9bbfe1388a7684e2ebf91219a42cf91826d1c82f5704361ee4592c5443c1895f092915ddfb769ae6d0bc6e574f52c",
+      "tags": [
+        [
+          "d",
+          "gnostr_settings_v1"
+        ]
+      ]
+    },
+    "event_b": {
+      "content": "AgABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fGkOHSVlo1pxS9RQKUPnTMkQRqK7jJYdo61zi/NN3hqX3x6RkYMdzWx9N8KFZOpWc8T32250HZsJIi1ZAvX2+CjKHsvGA91Sfs4n3YxrmEdwmM1G76PolxeTcCqplq4DNdpI=",
+      "created_at": 1893456000,
+      "id": "0414104dbd1214a9f521eecc829d6c1e3bb85d9fde30188ec7e95b82005aa848",
+      "kind": 30078,
+      "pubkey": "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+      "sig": "68fff63f7450c1877a6854b66585019fad3876155a3dfa42adb39860d60d591c5d78acf13615ba98249ff6eaf19c72d1b940f20b71b435d344cf69a234f685d4",
+      "tags": [
+        [
+          "d",
+          "gnostr_settings_v1"
+        ]
+      ]
+    },
+    "event_c": {
+      "content": "AgABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4fGkOHSVlo1pxS9RQKUPnTMkQRqK7jJYdo61zi/NN3hrDyza5kYMdzWx9N8KFZOpWc8T32250HZsJIi1ZAvX2+CjKHKEH5JY2rT7/kdH3jRnTRAlEFhHFDnaZE4fLJgQgaWwE=",
+      "created_at": 1893456001,
+      "id": "d72bd9bcc36d79619fa87881c6b5162c73447e7706379b3f372eed5bfaf0b34b",
+      "kind": 30078,
+      "pubkey": "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa",
+      "sig": "f984359745498685ef764026a979ab63234ac7c4792e0026d83fff68354fbd5ec91bfe97a93feaa1e1479255dcf6f1f402d0caa5e50c338dc0327bbae5b3d427",
+      "tags": [
+        [
+          "d",
+          "gnostr_settings_v1"
+        ]
+      ]
+    },
+    "final_winner_id": "d72bd9bcc36d79619fa87881c6b5162c73447e7706379b3f372eed5bfaf0b34b",
+    "id": "V2",
+    "reingest_older_result": [
+      false,
+      "older"
+    ],
+    "tie_winner_id": "0414104dbd1214a9f521eecc829d6c1e3bb85d9fde30188ec7e95b82005aa848"
+  },
+  {
+    "description": "ingest rejects unsigned / missing-d / foreign-author / wrong-kind",
+    "id": "V3",
+    "results": [
+      [
+        false,
+        "unsigned"
+      ],
+      [
+        false,
+        "missing-d"
+      ],
+      [
+        false,
+        "author"
+      ],
+      [
+        false,
+        "kind"
+      ]
+    ]
+  },
+  {
+    "applied": false,
+    "decoded_v": 2,
+    "description": "payload v:2 decrypts but is NOT applied (forward-compat rule)",
+    "event_id": "058326b3b4d8a744b54b72428225f2ac8e1ce159dbdb5aedea5f7f6f5a94d9f2",
+    "id": "V4"
+  },
+  {
+    "description": "live kind-30078 probe 2026-12-21: 240 events / 4 relays; named-app d-tags present",
+    "distinct_authors": 138,
+    "id": "V5",
+    "named_dtag_counts": {
+      "AmethystSettings": 5,
+      "amber-app-backup": 5,
+      "ditto/metadata": 6,
+      "feedstr:14cc6cb2d169e97b38f39b5a7792da3e": 1,
+      "feedstr:1ad24bbc2771f3df02148d4539982902": 1,
+      "feedstr:3e520a514c3b65106ef8d4132dc6a4ee": 1,
+      "feedstr:41ff84a5fdae52e0ec63b4799a6001cf": 1,
+      "feedstr:4fce40d1e624ab0a3b8a7e6097181937": 1,
+      "feedstr:7f7eed50a33103e11c96ceabd1e4d4cf": 1,
+      "feedstr:9a913ce852ab7e5483424fd6c926192f": 1,
+      "feedstr:b415bd5b88a083bbf9e821166fecf108": 1,
+      "nostrich/seen": 3,
+      "seen_notifications_at": 14
+    },
+    "probe_sha256": "16c1731f269c810202423641061b3135548ebde377db3cd177b71cff1ef30ad0",
+    "total_events": 240
+  }
+]
