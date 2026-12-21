@@ -67,17 +67,22 @@ jobs:
 
       - name: Version gate (release-pipeline-v1 §3.1)
         # First gate that can read the source (checkout must precede it):
-        # fails red before any build work when the tag != __version__ (V1).
-        # The release PR bumps the mirror in the same commit (spec §2.2).
+        # fails red before any build work when the tag BASE != __version__
+        # (V1). Rev 2 (§3.1): BASE = tag with any trailing -rcN stripped, so
+        # the §2.1 rc->final promotion (two tags, one commit) passes both
+        # legs; only -rcN is sanctioned (-beta1 stays red) and __version__
+        # never carries an rc suffix (§2.2). The release PR bumps the mirror
+        # in the same commit (spec §2.2).
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME#v}"
+          BASE="${TAG%-rc*}"
           SRC=$(python3 -c 'import re;print(re.search(r"__version__ = \"(.*)\"", open("src/gnostr/__init__.py").read()).group(1))')
-          if [ "$TAG" != "$SRC" ]; then
-            echo "::error::version gate: tag v$TAG != __version__ $SRC — bump src/gnostr/__init__.py in the release commit (spec §2.2)"
+          if [ "$BASE" != "$SRC" ]; then
+            echo "::error::version gate: tag v$TAG (base $BASE) != __version__ $SRC — bump src/gnostr/__init__.py in the release commit (spec §2.2)"
             exit 1
           fi
-          echo "version gate OK: v$TAG == __version__ $SRC"
+          echo "version gate OK: v$TAG (base $BASE) == __version__ $SRC"
 
       - name: Build flatpak bundle (${{ matrix.label }})
         run: |
