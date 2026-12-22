@@ -90,6 +90,8 @@ class FakeBox:
         self.hexpand = False
         self.vexpand = False
         self.destroyed = False
+        self.child_transform = None
+        self.opacity = 1.0
 
     def get_parent(self):
         return self.parent
@@ -116,6 +118,17 @@ class FakeBox:
 
     def set_vexpand(self, v):
         self.vexpand = v
+
+    def insert_child_after(self, child, sibling):
+        idx = self.children.index(sibling) if sibling in self.children else -1
+        self.children.insert(idx + 1, child)
+        child.parent = self
+
+    def set_translate(self, x, y):
+        self.translate = (x, y)
+
+    def set_opacity(self, o):
+        self.opacity = o
 
     def destroy(self):
         self.destroyed = True
@@ -397,6 +410,23 @@ class FakeWindow:
         self.calls.append("unfullscreen")
 
 
+class FakeRevealer:
+    def __init__(self):
+        self.revealed = False
+
+    def set_child(self, child):
+        self.child = child
+
+    def get_child(self):
+        return getattr(self, "child", None)
+
+    def set_reveal_child(self, v):
+        self.revealed = v
+
+    def get_reveal_child(self):
+        return self.revealed
+
+
 def _make_stage(ns, win=None):
     stage = SimpleNamespace(
         _staged_box=None,
@@ -405,12 +435,28 @@ def _make_stage(ns, win=None):
         _on_exit=None,
         _fullscreen=False,
         visible=False,
+        # VID-S3 chrome state
+        _chrome_visible=False,
+        _chrome_timer=None,
+        _last_interaction=0.0,
+        _staged_video=None,
+        _position_row=None,
+        _state_cb=None,
+        _prev_state_cb=None,
+        _on_toggle_play=None,
+        _detach_win=None,
     )
     stage.set_visible = lambda v: setattr(stage, "visible", v)
     stage.set_can_focus = lambda v: None
     stage.grab_focus = lambda: None
     stage.content_slot = FakeBox("content_slot")
     stage.fullscreen_button = FakeButton("view-fullscreen-symbolic")
+    stage._top_revealer = FakeRevealer()
+    stage._bottom_revealer = FakeRevealer()
+    stage._bottom_holder = FakeBox("bottom_holder")
+    stage.play_button = FakeButton("media-playback-start-symbolic")
+    stage.close_button = FakeButton("window-close-symbolic")
+    stage.detach_button = FakeButton("window-new-symbolic")
     stage.get_root = lambda: win
     for name in (
         "enter",
@@ -425,6 +471,25 @@ def _make_stage(ns, win=None):
         "_set_fullscreen",
         "_on_fullscreen_clicked",
         "_on_key_pressed",
+        # VID-S3 chrome / swipe / detach
+        "frame_tap",
+        "_interact",
+        "_reveal_chrome",
+        "_hide_chrome",
+        "_arm_chrome_timer",
+        "_disarm_chrome_timer",
+        "_chrome_tick",
+        "_on_play_clicked",
+        "_update_play_icon",
+        "_wrap_state_cb",
+        "_unwrap_state_cb",
+        "_on_player_state",
+        "_park_position_row",
+        "_unpark_position_row",
+        "_in_bar_zone",
+        "_on_drag_begin",
+        "_on_drag_update",
+        "_on_drag_end",
     ):
         setattr(stage, name, types.MethodType(ns[name], stage))
     return stage

@@ -347,22 +347,58 @@ class ContentRenderer:
 
         # Clicking the video frame toggles play/pause (or lazily starts playback).
         click_ctrl = Gtk.GestureClick()
+
         # CLAIM the click sequence on press so the enclosing PostWidget's
         # open-thread gesture is DENIED for this same event — clicking the video
         # must play/pause only, never navigate into the post. GTK4 lets a
         # descendant gesture claim a sequence to stop parent gestures firing
         # (cooperative sequence-state check documented in GtkGesture).
-        click_ctrl.connect(
-            "pressed",
-            lambda g, n, x, y: g.set_state(Gtk.EventSequenceState.CLAIMED),
-        )
-        click_ctrl.connect(
-            "released",
-            lambda c, n, x, y: ContentRenderer._start_playback(
+        # VID-S3: while the video is staged the frame tap belongs to the stage
+        # chrome (single-tap reveal) and the stage's swipe-down gesture must be
+        # free to claim the sequence — so no claim here (the PostWidget is not
+        # in the staged tree anyway).
+        def _on_frame_press(g, _n, _x, _y):
+            if VideoPlayer.is_staged_container(video_area):
+                return
+            g.set_state(Gtk.EventSequenceState.CLAIMED)
+
+        def _on_frame_release(c, _n, _x, _y):
+            # VID-S3: a staged frame tap reveals the chrome instead of
+            # toggling playback (play/pause moved to the stage chrome button).
+            if ContentRenderer.stage_frame_tap(window_ref, video_area):
+                return
+            ContentRenderer._start_playback(
                 video_area, url, window_ref, original_url, is_gif, author_pk
-            ),
-        )
+            )
+
+        click_ctrl.connect("pressed", _on_frame_press)
+        click_ctrl.connect("released", _on_frame_release)
         video_area.add_controller(click_ctrl)
+
+        # VID-S1/S3: expand button — hidden until a pipeline exists (revealed
+        # in on_ready). Tapping before playback starts playback and auto-enters
+        # the stage on delivery. Videos carry it on the position row; GIFs get
+        # a minimal expand-only row (VID-S3: GIF expand reuses the stage
+        # without pipeline-specific chrome — no seek/mute applies to a loop).
+        expand_btn = Gtk.Button(icon_name="view-fullscreen-symbolic")
+        expand_btn.set_tooltip_text("Expand")
+        expand_btn.set_visible(False)
+
+        def _on_expand(_btn):
+            v = VideoPlayer._find_video(video_area)
+            if v is not None and getattr(v, "_pipeline", None) is not None:
+                if ContentRenderer._activation_gated(window_ref):
+                    return
+                VideoPlayer.stage_enter(window_ref, video_area)
+            else:
+                video_area._pending_stage_enter = True
+                ContentRenderer._start_playback(
+                    video_area, url, window_ref, original_url,
+                    is_gif, author_pk,
+                )
+
+        expand_btn.connect("clicked", _on_expand)
+        video_area._expand_btn = expand_btn
 
         # Animated GIFs loop; the seek bar + mute button don't apply — skip them.
         if not is_gif:
@@ -402,30 +438,15 @@ class ContentRenderer:
             position_row.append(position_scale)
             position_row.append(position_label)
             position_row.append(mute_btn)
-            # VID-S1: expand button — hidden until a pipeline exists
-            # (revealed in on_ready). Tapping before playback starts
-            # playback and auto-enters the stage on delivery.
-            expand_btn = Gtk.Button(icon_name="view-fullscreen-symbolic")
-            expand_btn.set_tooltip_text("Expand")
-            expand_btn.set_visible(False)
-
-            def _on_expand(_btn):
-                v = VideoPlayer._find_video(video_area)
-                if v is not None and getattr(v, "_pipeline", None) is not None:
-                    if ContentRenderer._activation_gated(window_ref):
-                        return
-                    VideoPlayer.stage_enter(window_ref, video_area)
-                else:
-                    video_area._pending_stage_enter = True
-                    ContentRenderer._start_playback(
-                        video_area, url, window_ref, original_url,
-                        is_gif, author_pk,
-                    )
-
-            expand_btn.connect("clicked", _on_expand)
-            video_area._expand_btn = expand_btn
             position_row.append(expand_btn)
             video_box.append(position_row)
+        else:
+            # VID-S3: GIF expand — minimal right-aligned expand-only row.
+            expand_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            expand_row.set_margin_end(6)
+            expand_row.set_halign(Gtk.Align.END)
+            expand_row.append(expand_btn)
+            video_box.append(expand_row)
 
         controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         controls.set_margin_top(6)
@@ -513,6 +534,25 @@ class ContentRenderer:
         # the window — reading a window attribute here made this gate inert
         # (issue #22 review, bug 2).
         return bool(gate.last_scroll_was_touch)
+
+    @staticmethod
+    def stage_frame_tap(window_ref, video_area):
+        """VID-S3: route a frame tap on a staged card to the stage's
+        reveal-chrome contract.
+
+        Returns True when the tap was consumed (the card's video is the
+        staged one); the release handler then skips the normal playback
+        toggle — play/pause lives on the stage chrome button now, so a
+        staged frame tap can never both reveal chrome and toggle play.
+        """
+        stage = getattr(window_ref, "video_stage", None)
+        if stage is None or not stage.is_staged():
+            return False
+        video = VideoPlayer._find_video(video_area)
+        if video is None or not getattr(video, "_staged", False):
+            return False
+        stage.frame_tap()
+        return True
 
     @staticmethod
     def render(content, window_ref, post_widget_ref=None):
@@ -2631,6 +2671,36 @@ class VideoPlayer:
                     pass
 
     @staticmethod
+    def is_staged_container(video_area):
+        """True if the video inside this card container is currently staged.
+
+        VID-S3: the card's frame-tap handlers consult this before claiming
+        the click sequence — while staged, taps belong to the stage chrome
+        (single-tap reveal) and the stage's swipe-down gesture must be free
+        to claim the sequence.
+        """
+        video = VideoPlayer._find_video(video_area)
+        return bool(video is not None and getattr(video, "_staged", False))
+
+    @staticmethod
+    def stage_toggle_play(window_ref):
+        """VID-S3: the stage chrome's play/pause button toggles the staged
+        player through the exact toggle_play path the card's frame tap used
+        (lazy-start semantics unchanged; chrome button + pin stay intact).
+        """
+        stage = getattr(window_ref, "video_stage", None)
+        if stage is None:
+            return False
+        video = stage.staged_video()
+        if video is None:
+            return False
+        video_area = video.get_parent()
+        if video_area is None:
+            return False
+        VideoPlayer.toggle_play(video_area)
+        return True
+
+    @staticmethod
     def _inspect_pipeline(pipeline, url):
         """Task 10 perf diagnostic (measure-first). Reports the negotiated video
         caps (resolution / framerate) — the key measurement — then the decoder
@@ -3049,27 +3119,54 @@ class VideoPlayer:
 
     @staticmethod
     def _start_position_timer(video_container, video):
-        """Start a GLib timeout to update position/seek bar every 500ms"""
+        """Start a GLib timeout to update position/seek bar every 500ms.
+
+        VID-S3: the row reference is saved on the video (``_position_row``)
+        and re-located lazily — the stage parks the row into its bottom
+        chrome while staged (and restores it on exit), so a child-index
+        scan of the card would miss it mid-stage. The timer follows the
+        widget, wherever it currently lives.
+        """
+
+        def _locate_row():
+            # The position row is video_box's child[1] (child[0] is
+            # video_area) in the card; GIFs have no row at all.
+            video_box = video_container.get_parent()
+            if not video_box:
+                return None
+            children = list(video_box)
+            if len(children) < 3:
+                return None
+            pos_row = children[1]
+            if not isinstance(pos_row, Gtk.Box):
+                return None
+            if not any(isinstance(c, Gtk.Scale) for c in pos_row):
+                return None  # GIF expand-only row: not a seek row
+            return pos_row
+
+        # VID-S3: keep a row the stage already parked (enter can run before
+        # this timer starts); only locate lazily when nothing is saved yet.
+        if getattr(video, "_position_row", None) is None:
+            video._position_row = _locate_row()
 
         def update():
             pipe = video._pipeline
             if not pipe:
                 return True
-            # Find position scale and label
-            video_box = video_container.get_parent()
-            if not video_box:
-                return True
+            # Find position scale and label (VID-S3: follow the saved row
+            # so a staged, parked row keeps ticking).
+            pos_row = getattr(video, "_position_row", None)
+            if pos_row is None:
+                pos_row = _locate_row()
+                video._position_row = pos_row
             position_scale = None
             position_label = None
-            children = list(video_box)
-            if len(children) >= 3:
-                pos_row = children[1]
-                if isinstance(pos_row, Gtk.Box):
-                    for c in pos_row:
-                        if isinstance(c, Gtk.Scale):
-                            position_scale = c
-                        elif isinstance(c, Gtk.Label):
-                            position_label = c
+            if pos_row is not None:
+                for c in pos_row:
+                    if isinstance(c, Gtk.Scale):
+                        position_scale = c
+                    elif isinstance(c, Gtk.Label):
+                        position_label = c
             if not position_scale:
                 return True
 

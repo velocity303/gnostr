@@ -193,7 +193,12 @@ class MainWindow(Adw.ApplicationWindow):
         # enter(); the exit button routes through VideoPlayer.stage_exit.
         self.stage_overlay = Gtk.Overlay()
         self.stage_overlay.set_child(self._root_box)
-        self.video_stage = VideoStage(on_exit=lambda: VideoPlayer.stage_exit(self))
+        self.video_stage = VideoStage(
+            on_exit=lambda: VideoPlayer.stage_exit(self),
+            # VID-S3: play/pause moved to the stage chrome button — it
+            # drives the same toggle_play path the card frame tap used.
+            on_toggle_play=lambda: VideoPlayer.stage_toggle_play(self),
+        )
         self.stage_overlay.add_overlay(self.video_stage)
 
         # IMGZOOM: fullscreen image viewer — same overlay slot as the video
@@ -425,6 +430,14 @@ class MainWindow(Adw.ApplicationWindow):
                     ImageLoader.MAX_WIDTH = 800
         except Exception:
             ImageLoader.MAX_WIDTH = 800
+        # VID-S3 (strategy Option D): detach-to-window is a desktop-only
+        # affordance — Phosh never sees the button. Same form-factor signal
+        # the vocab defaults below use. Guarded because this method is
+        # ast-extracted onto minimal stubs in tests (and stays robust if
+        # metrics are ever probed before the stage is built).
+        stage = getattr(self, "video_stage", None)
+        if stage is not None:
+            stage.set_detach_available(not is_phone)
         # NIPW-UA vocabulary pass: first-run form-factor defaults
         # (desktop ON / mobile OFF), applied exactly once per install.
         vocab.ensure_defaults(is_phone=is_phone)
