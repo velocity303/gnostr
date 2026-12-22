@@ -20,6 +20,7 @@ Usage:  xvfb-run -a python3 tests/test_relay_settings_gtk_real.py
 """
 
 import os
+import re
 import sys
 import tempfile
 
@@ -65,6 +66,20 @@ import types
 
 _pkg = types.ModuleType("gnostr")
 _pkg.__path__ = [os.path.join(ROOT, "src", "gnostr")]
+# REL-R1 (de43d9a) added dialogs.app_version(), which lazily does
+# `from . import __version__` when no application version is set. This
+# stub package never executes the real __init__.py (see module docstring),
+# so pin __version__ onto the stub namespace. The value is scraped from
+# the real src/gnostr/__init__.py instead of hardcoded, so the harness
+# mirrors the real value across version bumps instead of drifting.
+with open(
+    os.path.join(ROOT, "src", "gnostr", "__init__.py"), encoding="utf-8"
+) as _init_f:
+    _vm = re.search(r'^__version__\s*=\s*["\']([^"\']+)["\']', _init_f.read(), re.M)
+if _vm is None:
+    print("FAIL: could not scrape __version__ from src/gnostr/__init__.py")
+    sys.exit(1)
+_pkg.__version__ = _vm.group(1)
 sys.modules["gnostr"] = _pkg
 _ui = types.ModuleType("gnostr.ui")
 _ui.__path__ = [os.path.join(ROOT, "src", "gnostr", "ui")]
@@ -202,19 +217,38 @@ class App(Adw.Application):
         self._failed = False
 
     def do_activate(self):
-        win = Gtk.ApplicationWindow(application=self)
-        win.set_default_size(360, 720)
-        self.main_win = win
-        self.client = FakeClient()
-        self.dlg = dialogs.RelayPreferencesWindow(self.client, win)
-        self.dlg.set_default_size(360, 720)
-        win.present()
-        self.dlg.present()
+        # Arm the watchdog BEFORE anything that can raise: an exception that
+        # escapes do_activate is swallowed by GObject signal dispatch and the
+        # main loop then spins forever (the 2026-12-22 __version__ ImportError
+        # hung this harness until meson's timeout killed it).
         GLib.timeout_add_seconds(45, self._watchdog)
+        try:
+            win = Gtk.ApplicationWindow(application=self)
+            win.set_default_size(360, 720)
+            self.main_win = win
+            self.client = FakeClient()
+            self.dlg = dialogs.RelayPreferencesWindow(self.client, win)
+            self.dlg.set_default_size(360, 720)
+            about = _find_row(self.dlg, "About gnostr")
+            ok(
+                about is not None and about.get_subtitle() == _pkg.__version__,
+                f"About row subtitle renders the package version "
+                f"({_pkg.__version__}) via the lazy import",
+            )
+            win.present()
+            self.dlg.present()
+        except Exception:
+            import traceback
+
+            traceback.print_exc()
+            self._failed = True
+            GLib.timeout_add(100, self._watchdog)
+            return
         GLib.timeout_add(150, self.phase2)
 
     def _watchdog(self):
-        print("TIMEOUT: harness did not finish in 45s")
+        if not self._failed:
+            print("TIMEOUT: harness did not finish in 45s")
         self._failed = True
         self.quit()
         return False
@@ -342,6 +376,19 @@ class App(Adw.Application):
             self.dlg2.get_visible_page() is self.dlg2.media_page,
             "window reopens on the persisted page (AC6)",
         )
+
+
+def _find_row(widget, title):
+    """First Adw.ActionRow in the subtree whose title matches."""
+    if isinstance(widget, Adw.ActionRow) and widget.get_title() == title:
+        return widget
+    child = widget.get_first_child() if isinstance(widget, Gtk.Widget) else None
+    while child:
+        row = _find_row(child, title)
+        if row is not None:
+            return row
+        child = child.get_next_sibling()
+    return None
 
 
 def _scrolled_in(widget, acc=None):
