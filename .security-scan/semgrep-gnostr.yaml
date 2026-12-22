@@ -1,0 +1,453 @@
+# Gnostr Nostr-client security rules (Semgrep CE)
+# Task t_93c7f800 | repo: VelocityNet/gnostr @ main 2e59534
+# Run:  semgrep --config .semgrep/gnostr-nostr-security.yml src/
+# Complements (does NOT replace) scripts/scan-secrets.sh, which already gates
+# raw nsec1/ncryptsec1 strings at commit time. These rules target CODE PATTERNS:
+# key material reaching sinks, transport-policy bypasses, verification bypasses,
+# injection surfaces, and egress-policy bypasses.
+#
+# False-positive policy: suppress ONLY with an inline justification comment:
+#   # nosemgrep: gnostr-<id> -- <reason>
+# Never add blanket paths: excludes without a written reason.
+
+rules:
+  # -- A. Private key exposure -------------------------------------------
+  - id: gnostr-nsec-literal
+    languages: [python]
+    severity: ERROR
+    message: >
+      Private key material (nsec.../ncryptsec...) appears as a source literal.
+      Gnostr stores keys only in libsecret (key_manager.py). Test vectors must
+      live under tests/ (already excluded) and be labelled as public vectors.
+    options:
+      constant_propagation: false
+    pattern-either:
+      - pattern-regex: 'nsec1[02-9ac-hj-np-z]{40,}'
+      - pattern-regex: 'ncryptsec1[0-9a-z]{20,}'
+    paths:
+      exclude:
+        - tests/**
+        - docs/**
+        - scripts/secret-patterns*
+
+  - id: gnostr-key-plaintext-sink
+    mode: taint
+    languages: [python]
+    severity: ERROR
+    message: >
+      Decrypted/loaded private key material flows to a plaintext sink
+      (print/log/file write/env var). Key material must only flow into
+      Secret.password_store_sync (libsecret) or in-memory signing.
+      NIP-01: the secp256k1 private key signs every event; any leak is total
+      account compromise with no revocation path.
+    pattern-sources:
+      - pattern-either:
+          - pattern: $KM.load_key(...)
+          - pattern: Secret.password_lookup_sync(...)
+          - pattern: nip49.decrypt(...)
+    pattern-sanitizers:
+      - pattern-either:
+          - pattern: Secret.password_store_sync(...)
+          # NIP-49 backup export: key material re-encrypted with the user's
+          # passphrase before it may leave the keystore (dialogs.py flow).
+          - pattern: nip49.encrypt(...)
+          - pattern: nip49_encrypt(...)
+    pattern-sinks:
+      - pattern-either:
+          - pattern: print(...)
+          - pattern: $LOG.$L(...)
+          - pattern: $F.write(...)
+          - pattern: os.environ[$K] = ...
+          - pattern: os.environ.update(...)
+    paths:
+      exclude:
+        # key_manager.py is the keystore itself: its load->store plumbing is
+        # the sanctioned path; this rule exists to police everyone else.
+        - src/gnostr/key_manager.py
+        - tests/**
+
+  - id: gnostr-libsecret-bypass
+    languages: [python]
+    severity: WARNING
+    message: >
+      Direct libsecret (Secret.password_*) use outside key_manager.py. All key
+      persistence must route through KeyManager so the single at-rest store and
+      its deletion path stay auditable.
+    pattern-either:
+      - pattern: Secret.password_store_sync(...)
+      - pattern: Secret.password_lookup_sync(...)
+      - pattern: Secret.password_clear_sync(...)
+    paths:
+      exclude:
+        - src/gnostr/key_manager.py
+        - tests/**
+
+  # -- B. Relay URL / transport policy ------------------------------------
+  # Policy (client.py url_allowed / proxy_settings.py):
+  #   wss:// always allowed; ws:// ONLY for .onion relays (Tor hides transport).
+  - id: gnostr-ws-cleartext-dial
+    languages: [python]
+    severity: ERROR
+    message: >
+      Hard-coded ws:// (cleartext) relay dial. ws:// is permitted only for
+      .onion hosts via the url_allowed policy check, never as a literal dial
+      target. Cleartext relay traffic leaks the user's IP, event graph and
+      identity linkage (NIP-01 transport threat model).
+    pattern-either:
+      - patterns:
+          - pattern: websocket.create_connection($URL, ...)
+          - metavariable-regex:
+              metavariable: $URL
+              regex: '^.{1}ws://'
+      - patterns:
+          - pattern: websocket.WebSocketApp($URL, ...)
+          - metavariable-regex:
+              metavariable: $URL
+              regex: '^.{1}ws://'
+      - patterns:
+          - pattern: websockets.connect($URL, ...)
+          - metavariable-regex:
+              metavariable: $URL
+              regex: '^.{1}ws://'
+    paths:
+      exclude:
+        - tests/**
+        - src/gnostr/proxy_settings.py   # the validator itself
+        - src/gnostr/vocab.py            # user-facing failure copy
+        - src/gnostr/failure_copy.py     # user-facing failure copy
+        - src/gnostr/dialogs.py          # input validation + copy
+        - src/gnostr/nwc_uri.py          # wss-only NWC validator
+
+  - id: gnostr-ws-url-unvalidated
+    languages: [python]
+    severity: WARNING
+    message: >
+      WebSocket dial inside a function that never calls url_allowed(),
+      host_is_onion(), or a wss:// scheme check. Every dial site must pass the
+      relay URL policy first (client.py on_message is the reference pattern).
+    patterns:
+      - pattern-either:
+          - pattern: websocket.create_connection($URL, ...)
+          - pattern: websocket.WebSocketApp($URL, ...)
+          - pattern: websockets.connect($URL, ...)
+      - pattern-inside: |
+          def $FN(...):
+            ...
+      - pattern-not-inside: |
+          def $FN(...):
+            ...
+            url_allowed(...)
+            ...
+      - pattern-not-inside: |
+          def $FN(...):
+            ...
+            host_is_onion(...)
+            ...
+      - pattern-not-inside: |
+          def $FN(...):
+            ...
+            $X.startswith("wss://")
+            ...
+    paths:
+      exclude:
+        - tests/**
+        # client.py IS the policy layer (url_allowed enforced at connect());
+        # wallet/nwc.py dials only URLs already validated wss-only by
+        # nwc_uri.parse(). Cross-module invariants are not expressible in
+        # single-function Semgrep CE — documented limitation, see README.
+        - src/gnostr/client.py
+        - src/gnostr/wallet/nwc.py
+
+  - id: gnostr-direct-websocket-import
+    languages: [python]
+    severity: WARNING
+    message: >
+      websocket-client imported outside the sanctioned transport modules.
+      client.py is the single relay transport layer (src/gnostr/AGENTS.md);
+      new dials must go through it or be reviewed (allowlist here = reviewed).
+    pattern-either:
+      - pattern: import websocket
+      - pattern: import websockets
+      - pattern-regex: '^\s*from websocket(s)? import '
+    paths:
+      exclude:
+        - src/gnostr/client.py
+        - src/gnostr/wallet/nwc.py   # NWC dial, wss-only validated in nwc_uri.py
+        - tests/**
+
+  - id: gnostr-tls-verify-disabled
+    languages: [python]
+    severity: ERROR
+    message: >
+      TLS certificate verification disabled. For Nostr this enables trivial
+      relay MITM (event injection/surveillance); for zaps it enables LNURL
+      endpoint takeover. No sanctioned use in Gnostr.
+    pattern-either:
+      - pattern: ssl.CERT_NONE
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: '$F(..., verify=False, ...)'
+      - pattern: '$F(..., sslopt={..., "cert_reqs": ssl.CERT_NONE, ...}, ...)'
+    paths:
+      exclude:
+        - tests/**
+
+  # -- C. Encryption / signing misuse -------------------------------------
+  - id: gnostr-verify-result-discarded
+    languages: [python]
+    severity: ERROR
+    message: >
+      Signature-verification result discarded (bare call). An unverified event
+      presented as authentic breaks the entire Nostr trust model (NIP-01:
+      the Schnorr sig over the event ID is the ONLY authenticity proof).
+      Assign the result or use it in a condition.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: verify_event_sig(...)
+              - pattern-not-inside: $X = verify_event_sig(...)
+              - pattern-not-inside: |
+                  if <... verify_event_sig(...) ...>:
+                    ...
+              - pattern-not-inside: bool(<... verify_event_sig(...) ...>)
+              - pattern-not-inside: return verify_event_sig(...)
+              - pattern-not-inside: return not verify_event_sig(...)
+              - pattern-not-inside: return bool(verify_event_sig(...))
+              - pattern-not-inside: assert verify_event_sig(...)
+              - pattern-not-inside: assert not verify_event_sig(...)
+              - pattern-not-inside: 'return ...'
+          - patterns:
+              - pattern: schnorr_verify(...)
+              - pattern-not-inside: $X = schnorr_verify(...)
+              - pattern-not-inside: 'if schnorr_verify(...):'
+              - pattern-not-inside: 'if not schnorr_verify(...):'
+              - pattern-not-inside: return schnorr_verify(...)
+              - pattern-not-inside: return not schnorr_verify(...)
+              - pattern-not-inside: return bool(schnorr_verify(...))
+              - pattern-not-inside: 'return ...'
+          - patterns:
+              - pattern: verify_9735(...)
+              - pattern-not-inside: $X = verify_9735(...)
+              - pattern-not-inside: 'if verify_9735(...):'
+              - pattern-not-inside: 'if not verify_9735(...):'
+              - pattern-not-inside: return verify_9735(...)
+              - pattern-not-inside: 'return ...'
+
+  - id: gnostr-verify-swallowed
+    languages: [python]
+    severity: ERROR
+    message: >
+      Signature verification inside a try block whose handler passes silently,
+      making a failed/raised verification indistinguishable from success.
+      Propagate or explicitly reject the event.
+    patterns:
+      - pattern: |
+          try:
+            $BODY
+          except...:
+            ...
+            pass
+      - metavariable-pattern:
+          metavariable: $BODY
+          pattern-either:
+            - pattern: verify_event_sig(...)
+            - pattern: schnorr_verify(...)
+            - pattern: verify_9735(...)
+    paths:
+      exclude:
+        - tests/**
+
+  - id: gnostr-bespoke-crypto-outside-frozen
+    languages: [python]
+    severity: ERROR
+    message: >
+      Cryptographic primitive implemented/imported outside the frozen modules
+      (nip49.py, nip06.py, wallet/nip04.py, nip44.py, nostr_utils.py). These
+      are vendored deliberately: the Flatpak runtime ships neither nacl nor
+      XChaCha20 in its cryptography build, and nip49.py is byte-identical to
+      libsodium with official NIP-49 vectors in tests/test_nip49.py. New crypto
+      needs a spec review, not a new implementation.
+    pattern-either:
+      - pattern: hashlib.scrypt(...)
+      - pattern: import nacl
+      - pattern-regex: '^\s*from nacl import'
+      - pattern-regex: '^\s*from cryptography\.hazmat\.primitives\.ciphers import'
+      - pattern-regex: '^\s*def (_chacha20_block|_hchacha20|_poly1305|_expand_key)\b'
+    paths:
+      exclude:
+        - src/gnostr/nip49.py
+        - src/gnostr/nip06.py
+        - src/gnostr/wallet/nip04.py
+        - src/gnostr/nip44.py
+        - src/gnostr/nostr_utils.py
+        - tests/**
+
+  - id: gnostr-insecure-random-key-material
+    languages: [python]
+    severity: ERROR
+    message: >
+      Non-CSPRNG random.* assigned to key/nonce/IV/salt material. Predictable
+      or reused nonces in BIP-340 Schnorr signing leak the private key (the
+      k-value leak class). Use os.urandom()/secrets. Backoff/jitter uses are
+      fine; suppress with a nosemgrep comment if a variable name trips this.
+    patterns:
+      - pattern: $V = random.$F(...)
+      - metavariable-regex:
+          metavariable: $V
+          regex: '(?i).*(nonce|iv|key|salt|secret|mask).*'
+    paths:
+      exclude:
+        - tests/**
+
+  - id: gnostr-nip04-encrypt
+    languages: [python]
+    severity: WARNING
+    message: >
+      NIP-04 encryption call. NIP-04 (AES-CBC, metadata-leaking) is deprecated
+      in favour of NIP-44; Gnostr keeps nip04 as a DECRYPT-ONLY fallback for
+      legacy DMs (service/dm_service.py). Outbound DMs must use NIP-44.
+    pattern-either:
+      - pattern: nip04.encrypt(...)
+      - pattern: $M.encrypt_nip04(...)
+    paths:
+      exclude:
+        - tests/**
+
+  # -- D. NIP parsing / persistence risks ---------------------------------
+  - id: gnostr-event-persist-unverified
+    languages: [python]
+    severity: WARNING
+    message: >
+      Relay-sourced event reaches event persistence without a textually
+      visible verify_event_sig() in the same function. Events must be
+      verified before touching the store/UI (NIP-01: the Schnorr sig is the
+      only authenticity proof). Upstream-verified flows (client.py verify
+      queue, dm_gateway internals) are allowlisted in the README triage
+      table — new call sites need review, not a new exclusion.
+    patterns:
+      - pattern-either:
+          - pattern: $DB.save_event(...)
+          - pattern: $DB.save_events(...)
+      - pattern-not-inside: |
+          def $FN(...):
+            ...
+            <... verify_event_sig(...) ...>
+            ...
+      - pattern-not-inside: |
+          def $FN(...):
+            ...
+            <... batch_verify(...) ...>
+            ...
+    paths:
+      exclude:
+        # database.py:412 is Database.save_event itself delegating to
+        # save_events — the storage layer is not the verification gate.
+        - src/gnostr/database.py
+        - tests/**
+
+  - id: gnostr-sqli-fstring-sql
+    languages: [python]
+    severity: WARNING
+    message: >
+      f-string SQL. Event-sourced strings reaching SQL is an injection path;
+      use placeholders. Known-sanctioned exception: schema-migration ALTER
+      TABLE statements (internal column names only), excluded below.
+    patterns:
+      - pattern-either:
+          - pattern: $CUR.execute($SQL, ...)
+          - pattern: $CUR.executemany($SQL, ...)
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: '^\s*f'
+      - pattern-not-regex: 'ALTER TABLE'
+    paths:
+      exclude:
+        - tests/**
+
+  - id: gnostr-unsafe-deserialization
+    languages: [python]
+    severity: ERROR
+    message: >
+      eval/exec/pickle/yaml.load on application data. Relay payloads are
+      attacker-controlled by definition (anyone can publish an event); any of
+      these on parsed content is remote code execution.
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - pattern: yaml.load(...)
+    paths:
+      exclude:
+        - tests/**
+
+  # -- E. Unsafe network calls / egress policy -----------------------------
+  - id: gnostr-egress-bypasses-proxy-opener
+    languages: [python]
+    severity: WARNING
+    message: >
+      Raw urllib egress outside proxy_opener.py. All external HTTP must use
+      proxy_opener.proxy_opener() so the user's SOCKS/Tor policy is honoured;
+      a direct dial leaks the clearnet IP of a Tor user (relay-keepalive-v1
+      §3 hard-fail rule: a silent direct fallback would leak the user IP).
+    pattern-either:
+      - pattern: urllib.request.urlopen(...)
+      - pattern: urlopen(...)
+    paths:
+      exclude:
+        - src/gnostr/proxy_opener.py
+        - tests/**
+
+  - id: gnostr-subprocess-shell
+    languages: [python]
+    severity: ERROR
+    message: >
+      shell=True in subprocess, or os.system/os.popen. Command injection
+      whenever any argument is event- or URL-derived. Gnostr's sanctioned
+      yt-dlp call uses argv-list form; keep it that way.
+    pattern-either:
+      - pattern: 'subprocess.$F(..., shell=True, ...)'
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+
+  - id: gnostr-subprocess-url-append
+    languages: [python]
+    severity: WARNING
+    message: >
+      URL-derived value appended to a subprocess argv list. yt-dlp parses any
+      argv token starting with "-" as an OPTION (--config-locations, then
+      --exec, leading to RCE), and a substring gate like
+      "youtube.com/" in url does not stop a token that merely CONTAINS that
+      substring. Require urlsplit() scheme+netloc validation and pass "--"
+      before the URL. renderer.py is the known live instance: triage, do not
+      blanket-suppress.
+    patterns:
+      - pattern-either:
+          - pattern: $CMD.append($URL)
+          - pattern: $CMD.extend([$URL, ...])
+          - pattern: '$CMD += [$URL, ...]'
+      - metavariable-regex:
+          metavariable: $URL
+          regex: '(?i).*(url|link|uri|href).*'
+      - pattern-inside: |
+          def $FN(...):
+            ...
+            subprocess.$RUN(...)
+    paths:
+      exclude:
+        - tests/**
+
+  - id: gnostr-subprocess-new-host
+    languages: [python]
+    severity: WARNING
+    message: >
+      subprocess imported outside renderer.py (the single sanctioned yt-dlp
+      host). Every new subprocess host needs security review for argv
+      injection and egress-policy bypass.
+    pattern-either:
+      - pattern: import subprocess
+      - pattern-regex: '^\s*from subprocess import'
+    paths:
+      exclude:
+        - src/gnostr/renderer.py
+        - tests/**
+        - scripts/**

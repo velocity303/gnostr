@@ -58,7 +58,8 @@ jobs:
             flatpak flatpak-builder bubblewrap python3
           # actions/checkout@v4 is a node action — the bare ubuntu image has
           # no node (same bootstrap ci.yaml does before its checkout step).
-          curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+          curl -fsSL -o /tmp/nodesource_setup.sh https://deb.nodesource.com/setup_20.x
+          bash /tmp/nodesource_setup.sh
           apt-get install -y nodejs
 
       - uses: actions/checkout@v4

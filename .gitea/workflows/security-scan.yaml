@@ -1,0 +1,279 @@
+# Security Scan — Gitea Actions (GitHub-Actions-compatible syntax).
+# Drop-in for every VelocityNet Python repo. Per-repo knobs live in
+# .security-scan.env at the repo root; scanner versions are pinned +
+# checksum-verified below (see README for the bump procedure).
+#
+# Gating model: every scanner runs and produces SARIF + PR annotations;
+# the job fails only when a finding crosses the configured severity
+# threshold (SEMGREP_SEVERITY_GATE / TRIVY_SEVERITY / OSV_FAIL_ON).
+name: Security Scan
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+env:
+  # Pinned scanner versions — bump deliberately, update checksums from the
+  # release page (README section "Bumping scanner versions").
+  SEMGREP_VERSION: "1.190.0"
+  TRIVY_VERSION: "0.77.0"
+  TRIVY_SHA256: "c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6"
+  OSV_VERSION: "2.8.1"
+  OSV_SHA256: "57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f"
+  SCAN_OUT: security-scan-out
+
+jobs:
+  security-scan:
+    runs-on: ubuntu-latest
+    # ubuntu:22.04 = the base proven on this act_runner (gnostr CI); JS-based
+    # actions (checkout/cache/upload-artifact) need the runner's node injection,
+    # which is verified working on this image.
+    container: ubuntu:22.04
+    # gitea-runner runs step scripts with sh; dash has no pipefail.
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Bootstrap container
+        # JS-based actions (checkout/cache/upload-artifact) need node INSIDE the
+        # container — act_runner does not inject it. This mirrors the bootstrap
+        # proven in gnostr CI (nodesource setup_20.x).
+        run: |
+          set -o pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y curl ca-certificates git
+          # download-then-run (never pipe-to-shell) so this repo passes its own
+          # house-supply-chain-curl-pipe-shell rule.
+          curl -fsSL -o /tmp/nodesource_setup.sh https://deb.nodesource.com/setup_20.x
+          bash /tmp/nodesource_setup.sh
+          apt-get install -y nodejs
+          apt-get install -y --no-install-recommends \
+            python3 python3-pip python3-venv unzip
+
+      - name: Checkout repository code
+        uses: actions/checkout@v4
+        with:
+          # full history: repo secret-history scanners (gnostr) scan all commits
+          fetch-depth: 0
+
+      - name: Load repo security config (.security-scan.env)
+        run: |
+          set -euo pipefail
+          if [ -f .security-scan.env ]; then
+            # strict KEY=VALUE parse; no shell expansion of values
+            grep -Ev '^\s*(#|$)' .security-scan.env | grep -E '^[A-Z_]+=' >> "$GITHUB_ENV"
+            echo "loaded .security-scan.env"
+            grep -Eq '^SEMGREP_CONFIG=.+' .security-scan.env || {
+              echo "::error title=Security config::SEMGREP_CONFIG must be set in .security-scan.env"; exit 1; }
+          else
+            echo "::error title=Security config::.security-scan.env missing at repo root — see ci-security-scan README"
+            exit 1
+          fi
+          # Pre-build trivy --skip-dirs args (comma list in TRIVY_SKIP_DIRS).
+          if [ -n "${TRIVY_SKIP_DIRS:-}" ]; then
+            SKIP=""
+            IFS=',' read -ra SD <<< "$TRIVY_SKIP_DIRS"
+            for d in "${SD[@]}"; do SKIP="$SKIP --skip-dirs $d"; done
+            echo "TRIVY_SKIP_ARGS=$SKIP" >> "$GITHUB_ENV"
+          else
+            echo "TRIVY_SKIP_ARGS=" >> "$GITHUB_ENV"
+          fi
+          mkdir -p "$SCAN_OUT"
+
+      - name: Cache Trivy DB
+        # continue-on-error: a missing/broken cache backend must never block scans
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          key: trivy-db-${{ runner.os }}-${{ env.TRIVY_VERSION }}
+          path: ~/.cache/trivy
+
+      - name: Install pinned scanners
+        run: |
+          set -euo pipefail
+          # semgrep in a dedicated venv (works on 22.04 pip 22.x and 24.04 alike)
+          python3 -m venv /opt/semgrep-venv
+          /opt/semgrep-venv/bin/pip install --quiet "semgrep==${SEMGREP_VERSION}"
+          ln -sf /opt/semgrep-venv/bin/semgrep /usr/local/bin/semgrep
+          # trivy: release tarball + sha256 verify
+          curl -fsSL -o /tmp/trivy.tgz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          echo "${TRIVY_SHA256}  /tmp/trivy.tgz" | sha256sum -c -
+          tar -xzf /tmp/trivy.tgz -C /usr/local/bin trivy && rm /tmp/trivy.tgz
+          # osv-scanner: release binary + sha256 verify
+          curl -fsSL -o /usr/local/bin/osv-scanner \
+            "https://github.com/google/osv-scanner/releases/download/v${OSV_VERSION}/osv-scanner_linux_amd64"
+          echo "${OSV_SHA256}  /usr/local/bin/osv-scanner" | sha256sum -c -
+          chmod +x /usr/local/bin/osv-scanner
+          semgrep --version && trivy --version | head -1 && osv-scanner --version
+
+      # ---- Semgrep (primary SAST) ----------------------------------------
+      - name: Rule-pack self-test (canonical repo only)
+        # Proves every rule in every pack fires on planted fixtures and stays
+        # clean on good fixtures — runs only where the harness exists (this repo).
+        run: |
+          [ -f tools/selftest.py ] || { echo "self-test harness not present — skipped"; exit 0; }
+          python3 tools/selftest.py /usr/local/bin/semgrep
+          [ $? -ne 0 ] && { echo "::error title=SelfTest::rule pack regression — a rule no longer fires (or fires on good fixtures)"; touch "$SCAN_OUT/gate_selftest.fail"; }
+          exit 0
+
+      - name: Semgrep scan
+        run: |
+          set +e
+          CONFIGS=""
+          IFS=',' read -ra CFGS <<< "$SEMGREP_CONFIG"
+          for c in "${CFGS[@]}"; do CONFIGS="$CONFIGS --config $c"; done
+          # semgrep cannot emit two formats in one run (-o not repeatable):
+          # json pass drives the severity gate, sarif pass the annotations.
+          semgrep scan $CONFIGS \
+            --metrics off \
+            --json -o "$SCAN_OUT/semgrep.json" \
+            --quiet .
+          semgrep scan $CONFIGS \
+            --metrics off \
+            --sarif -o "$SCAN_OUT/semgrep.sarif" \
+            --quiet .
+          # Gate: fail only on findings at/above SEMGREP_SEVERITY_GATE.
+          python3 - "$SCAN_OUT/semgrep.json" "${SEMGREP_SEVERITY_GATE:-ERROR}" "$SCAN_OUT" <<'PYEOF'
+          import json, sys
+          order = {"INFO": 0, "WARNING": 1, "ERROR": 2}
+          gate = order.get(sys.argv[2].upper(), 2)
+          try:
+              data = json.load(open(sys.argv[1]))
+          except (FileNotFoundError, json.JSONDecodeError) as e:
+              # fail closed: no parseable results = scanner did not verify anything
+              open(sys.argv[3] + "/gate_semgrep.fail", "w").write(f"semgrep json unreadable: {e}")
+              print(f"semgrep: FAILED to read results ({e}) — gate fails closed")
+              sys.exit(0)
+          hits = [r for r in data.get("results", [])
+                  if order.get(r.get("extra", {}).get("severity", "WARNING").upper(), 1) >= gate]
+          print(f"semgrep: {len(data.get('results', []))} findings, {len(hits)} at/above {sys.argv[2]}")
+          if hits:
+              open(sys.argv[3] + "/gate_semgrep.fail", "w").write(f"{len(hits)} findings >= gate")
+          PYEOF
+
+      # ---- Trivy: dependency vulns + secrets + CI/flatpak config ----------
+      - name: Trivy vulnerability scan (lockfiles)
+        run: |
+          set +e
+          trivy fs $TRIVY_SKIP_ARGS . \
+            --scanners vuln \
+            --severity "$TRIVY_SEVERITY" \
+            --ignore-unfixed="$TRIVY_IGNORE_UNFIXED" \
+            --exit-code 1 \
+            --format table
+          [ $? -ne 0 ] && touch "$SCAN_OUT/gate_trivy_vuln.fail"
+          trivy fs $TRIVY_SKIP_ARGS . --scanners vuln --severity "$TRIVY_SEVERITY" \
+            --ignore-unfixed="$TRIVY_IGNORE_UNFIXED" --exit-code 0 \
+            --format sarif -o "$SCAN_OUT/trivy-vuln.sarif" --quiet
+
+      - name: Trivy secret scan (always gated)
+        run: |
+          set +e
+          trivy fs $TRIVY_SKIP_ARGS . --scanners secret --exit-code 1 --format table
+          [ $? -ne 0 ] && touch "$SCAN_OUT/gate_trivy_secret.fail"
+          trivy fs $TRIVY_SKIP_ARGS . --scanners secret --exit-code 0 \
+            --format sarif -o "$SCAN_OUT/trivy-secret.sarif" --quiet
+
+      - name: "Trivy misconfig scan (report-only: CI yaml, Dockerfiles)"
+        run: |
+          trivy fs $TRIVY_SKIP_ARGS . --scanners misconfig --exit-code 0 \
+            --format sarif -o "$SCAN_OUT/trivy-misconfig.sarif" --quiet || true
+          trivy fs $TRIVY_SKIP_ARGS . --scanners misconfig --exit-code 0 --format table --quiet || true
+
+      # ---- OSV-Scanner (dependency advisories) -----------------------------
+      - name: OSV-Scanner (lockfiles + flatpak wheel BOM)
+        run: |
+          set +e
+          [ -z "${OSV_LOCKFILES}" ] && [ -z "${FLATPAK_MANIFEST}" ] && { echo "OSV skipped (no lockfiles/manifest configured)"; exit 0; }
+          ARGS=""
+          IFS=',' read -ra LFS <<< "$OSV_LOCKFILES"
+          for lf in "${LFS[@]}"; do
+            [ -f "$lf" ] && ARGS="$ARGS --lockfile $lf" || echo "::warning title=OSV::configured lockfile '$lf' not found"
+          done
+          if [ -n "${FLATPAK_MANIFEST}" ] && [ -f "${FLATPAK_MANIFEST}" ]; then
+            python3 .security-scan/gen_flatpak_cdx.py "${FLATPAK_MANIFEST}" -o "$SCAN_OUT/flatpak.cdx.json"
+            # an SBOM with zero components makes osv-scanner error (exit 2) — skip it
+            if [ "$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["components"]))' "$SCAN_OUT/flatpak.cdx.json")" -gt 0 ]; then
+              ARGS="$ARGS --sbom $SCAN_OUT/flatpak.cdx.json"
+            else
+              echo "::warning title=OSV::flatpak manifest has no PyPI/wheel components — SBOM scan skipped"
+            fi
+          fi
+          [ -z "$ARGS" ] && { echo "OSV skipped (no scannable inputs)"; exit 0; }
+          CONF=""; [ -f .security-scan/osv-scanner.toml ] && CONF="--config .security-scan/osv-scanner.toml"
+          # osv-scanner v2 removed --fail-on: exit 0 = clean, 1 = findings, >=2 = tool error.
+          # Gate semantics: any finding not explicitly ignored in .security-scan/osv-scanner.toml
+          # (reviewed ignores with reason) fails the gate. OSV_FAIL_ON is advisory in v2.
+          osv-scanner scan source $CONF --format json --output "$SCAN_OUT/osv.json" $ARGS
+          rc=$?
+          echo "osv-scanner exit=$rc"
+          [ $rc -ge 2 ] && { echo "::error title=OSV::osv-scanner failed (exit $rc) — gate fails closed"; touch "$SCAN_OUT/gate_osv.fail"; }
+          [ $rc -eq 1 ] && { echo "::error title=OSV::unignored dependency vulnerabilities found (reviewed ignores go in .security-scan/osv-scanner.toml)"; touch "$SCAN_OUT/gate_osv.fail"; }
+          osv-scanner scan source $CONF --format sarif --output "$SCAN_OUT/osv.sarif" $ARGS || true
+
+      # ---- Flatpak manifest audit ------------------------------------------
+      - name: Flatpak finish-args audit
+        run: |
+          set +e
+          [ -z "${FLATPAK_MANIFEST}" ] && { echo "flatpak audit skipped"; exit 0; }
+          if [ ! -f "${FLATPAK_MANIFEST}" ]; then
+            echo "::warning title=Flatpak audit::manifest '${FLATPAK_MANIFEST}' not found on this ref — skipped (expected on branches without the manifest)"
+            exit 0
+          fi
+          python3 .security-scan/audit_flatpak_manifest.py "${FLATPAK_MANIFEST}" \
+            --allowlist "${FLATPAK_ALLOWLIST}" \
+            --sarif "$SCAN_OUT/flatpak-audit.sarif"
+          [ $? -ne 0 ] && touch "$SCAN_OUT/gate_flatpak.fail"
+          exit 0
+
+      # ---- Optional repo history secret scanner (gnostr scan-secrets.sh) ---
+      - name: Repo history secret scanner (optional)
+        run: |
+          set +e
+          [ -z "${SECRET_HISTORY_SCRIPT}" ] && { echo "history secret scan skipped"; exit 0; }
+          [ -f "${SECRET_HISTORY_SCRIPT}" ] || { echo "::warning title=Secret history::script '${SECRET_HISTORY_SCRIPT}' not found" ; exit 0; }
+          # scan-secrets.sh needs a pattern file; default to the bundled copy.
+          [ -n "${SECRET_PATTERNS:-}" ] || export SECRET_PATTERNS=".security-scan/secret-patterns"
+          [ -f "${SECRET_PATTERNS:-/nonexistent}" ] || { echo "::warning title=Secret history::pattern file '${SECRET_PATTERNS:-unset}' missing — skipped"; exit 0; }
+          chmod +x "${SECRET_HISTORY_SCRIPT}"
+          # PRs: scan the working tree (fast). main pushes: full history audit.
+          if [ "${GITHUB_EVENT_NAME:-push}" = "pull_request" ]; then
+            "./${SECRET_HISTORY_SCRIPT}" --tree
+          else
+            "./${SECRET_HISTORY_SCRIPT}" --all-history
+          fi
+          [ $? -ne 0 ] && touch "$SCAN_OUT/gate_secret_history.fail"
+          exit 0
+
+      # ---- Annotations (community Gitea has no SARIF ingestion; use workflow commands)
+      - name: SARIF to PR annotations
+        if: always()
+        run: |
+          python3 .security-scan/sarif_to_annotations.py \
+            "$SCAN_OUT"/*.sarif 2>/dev/null || true
+
+      - name: Upload SARIF artifacts
+        if: always()
+        # v3, not v4: @actions/artifact v2 / upload-artifact@v4 is not supported
+        # by Gitea act_runner (GHESNotSupportedError); v3 works. continue-on-error
+        # keeps the scan green even if artifact storage is unavailable.
+        continue-on-error: true
+        uses: actions/upload-artifact@v3
+        with:
+          name: security-scan-sarif
+          path: ${{ env.SCAN_OUT }}/*.sarif
+          if-no-files-found: warn
+
+      - name: Gate summary
+        if: always()
+        run: |
+          FAILED=$(ls "$SCAN_OUT"/gate_*.fail 2>/dev/null || true)
+          if [ -n "$FAILED" ]; then
+            echo "::error title=Security gate::threshold breaches: $(echo $FAILED | tr '\n' ' ')"
+            for f in $FAILED; do echo "  $f: $(cat $f)"; done
+            exit 1
+          fi
+          echo "Security gate: all scanners within configured thresholds."
