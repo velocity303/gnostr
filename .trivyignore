@@ -1,0 +1,17 @@
+# Trivy suppression file (copy to repo root as .trivyignore or use --ignore-unfixed)
+# Every entry MUST carry a reason + owner + revisit date. Prefer fixing (bump the pin).
+#
+# Format: one CVE/secret-rule ID per line, or .trivyignore.yaml for richer metadata:
+# ---
+# vulnerabilities:
+#   - id: CVE-2024-XXXXX
+#     paths:
+#       - "uv.lock"
+#     statement: "upstream fix requires major bump; tracked in <issue link>"
+#     expired_at: "2026-03-01"
+# secrets:
+#   - id: generic-api-key
+#     paths:
+#       - "tests/**"
+#     statement: "fake fixture key in test suite"
+# ---

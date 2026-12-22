@@ -1970,6 +1970,7 @@ class ExportKeyDialog(Adw.Window):
             from gnostr.nip49 import nip49_encrypt
 
             try:
+                # nosemgrep: gnostr-key-plaintext-sink -- NIP-49 backup export; encrypted before write (t_93c7f800)
                 nsec_hex = KeyManager.load_key()
                 return nip49_encrypt(nsec_hex, p1) if nsec_hex else None
             except Exception:

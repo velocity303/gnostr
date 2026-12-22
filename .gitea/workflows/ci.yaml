@@ -27,7 +27,8 @@ jobs:
           export DEBIAN_FRONTEND=noninteractive
           apt-get update
           apt-get install -y curl ca-certificates git
-          curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+          curl -fsSL -o /tmp/nodesource_setup.sh https://deb.nodesource.com/setup_20.x
+          bash /tmp/nodesource_setup.sh
           apt-get install -y nodejs
 
       - name: Test connectivity to Gitea

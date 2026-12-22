@@ -20,7 +20,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 # by meson at build time) — compile + register for the from-source bench.
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _RES = os.path.join(TMP, "gnostr.gresource")
-if os.system(
+if os.system(  # nosemgrep: gnostr-subprocess-shell, house-python-subprocess-shell-true -- dev bench script; fixed argv, no untrusted input
     f"glib-compile-resources {os.path.join(_ROOT, 'src/gnostr/gnostr.gresource.xml')}"
     f" --sourcedir={os.path.join(_ROOT, 'src/gnostr')} --target={_RES}"
 ) != 0:

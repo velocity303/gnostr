@@ -50,7 +50,7 @@ async def run():
     out = {}
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ctx.verify_mode = ssl.CERT_NONE  # nosemgrep: gnostr-tls-verify-disabled, house-tls-verification-disabled -- dev probe against self-signed lab endpoint only
     for url in RELAYS:
         try:
             async with websockets.connect(url, ssl=ctx, max_size=2**22) as ws:
