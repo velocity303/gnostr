@@ -99,7 +99,7 @@ jobs:
             appstream \
             librsvg2-bin \
             gettext \
-            libglib2.0-dev-bin
+            libglib2.0-dev
           python3 -m pip install meson ninja
 
       - name: Lint codebase
