@@ -86,6 +86,22 @@ jobs:
         run: |
           python3 -m pip install pytest black flake8
 
+      - name: Install icon/desktop validation tools
+        run: |
+          # GNOSTR-ICON pass (fit-7/ff-17 parity): meson data-validation
+          # (desktop-file-validate / appstreamcli / glib-compile-schemas),
+          # build-time PNG export (rsvg-convert), i18n merge (gettext), and
+          # meson+ninja on the host (SDK meson only covers the flatpak build).
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y \
+            desktop-file-utils \
+            appstream \
+            librsvg2-bin \
+            gettext \
+            libglib2.0-dev-bin
+          python3 -m pip install meson ninja
+
       - name: Lint codebase
         run: |
           python3 -m black --check src/ tests/ || true
@@ -121,7 +137,70 @@ jobs:
             -H "Content-Type: application/json" \
             -d @issue_payload.json
           
+      - name: Meson staged install + data validation
+        if: success()
+        shell: bash
+        run: |
+          set -o pipefail
+          # Hard gates (GNOSTR-ICON pass): desktop entry, appdata, and
+          # gschema must validate; the staged install must materialize the
+          # full hicolor icon tree (SVG + 128/512 PNG exports) and the
+          # desktop entry. Desktop packaging path = this staged tree.
+          # --prefix=/usr so the staged tree is staged/usr/share/... (the
+          # assertion paths below); the default prefix would stage into
+          # staged/usr/local/share and the assertions would miss everything.
+          python3 -m mesonbuild.mesonmain setup --prefix=/usr build
+          python3 -m mesonbuild.mesonmain test -C build --print-errorlogs \
+            'Validate desktop file' 'Validate appstream file' 'Validate schema file'
+          DESTDIR="$PWD/staged" ninja -C build install
+          APP=tech.livingonlinux.gnostr
+          for f in \
+            "share/icons/hicolor/scalable/apps/$APP.svg" \
+            "share/icons/hicolor/symbolic/apps/$APP-symbolic.svg" \
+            "share/icons/hicolor/symbolic/apps/gnostr-goal-symbolic.svg" \
+            "share/icons/hicolor/symbolic/apps/gnostr-zap-symbolic.svg" \
+            "share/icons/hicolor/128x128/apps/$APP.png" \
+            "share/icons/hicolor/512x512/apps/$APP.png" \
+            "share/applications/$APP.desktop" \
+            "share/metainfo/$APP.metainfo.xml"; do
+            test -f "staged/usr/$f" || { echo "MISSING staged artifact: $f"; exit 1; }
+          done
+          desktop-file-validate "staged/usr/share/applications/$APP.desktop"
+
+      - name: Icon swap proof (zero code changes)
+        if: success()
+        run: |
+          # Proves the pipeline property: replacing the brand SVGs with any
+          # valid placeholder regenerates PNG exports, validates the data
+          # files, and re-runs the icon contract tests — with NO code edits.
+          chmod +x scripts/icon_swap_proof.sh
+          ./scripts/icon_swap_proof.sh
+
       - name: Build Flatpak
         if: success()
         run: |
           flatpak-builder --disable-rofiles-fuse --force-clean --repo=repo build_dir tech.livingonlinux.gnostr.json
+
+      - name: Flatpak icon/desktop assertions (mobile packaging path)
+        if: success()
+        shell: bash
+        run: |
+          set -o pipefail
+          # Mobile/Librem5 packaging path = the flatpak (what the phone runs).
+          # build_dir/files is the exported app tree exactly as the phone
+          # receives it after flatpak-builder's icon-cache export.
+          APP=tech.livingonlinux.gnostr
+          for f in \
+            "share/applications/$APP.desktop" \
+            "share/icons/hicolor/scalable/apps/$APP.svg" \
+            "share/icons/hicolor/symbolic/apps/$APP-symbolic.svg" \
+            "share/icons/hicolor/symbolic/apps/gnostr-goal-symbolic.svg" \
+            "share/icons/hicolor/symbolic/apps/gnostr-zap-symbolic.svg" \
+            "share/icons/hicolor/128x128/apps/$APP.png" \
+            "share/icons/hicolor/512x512/apps/$APP.png" \
+            "share/metainfo/$APP.metainfo.xml"; do
+            test -f "build_dir/files/$f" || { echo "MISSING flatpak artifact: $f"; exit 1; }
+          done
+          desktop-file-validate "build_dir/files/share/applications/$APP.desktop"
+          appstreamcli validate --no-net --explain \
+            "build_dir/files/share/metainfo/$APP.metainfo.xml"

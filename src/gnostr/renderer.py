@@ -1620,7 +1620,10 @@ class VideoPlayer:
                         video._is_playing = True
 
             else:
-                icon = Gtk.Image.new_from_icon_name("video-symbolic")
+                # video-x-generic-symbolic: video-symbolic is absent from
+                # the GNOME runtime (GNOSTR-ICON pass 2026-12,
+                # tests/runtime-icons-51.txt) and rendered a broken glyph.
+                icon = Gtk.Image.new_from_icon_name("video-x-generic-symbolic")
                 container.append(icon)
                 delivered.append(icon)
 

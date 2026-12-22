@@ -49,8 +49,10 @@ from ..markup import SUPPORTED_FEATURES, apply_marker, insert_at  # noqa: E402
 from .icons import resolve_icon  # noqa: E402
 
 # Candidate lists probed against the ACTIVE theme (house pattern, see
-# ui/icons.py). format-text-code-symbolic is absent from the GNOME runtime
-# (verified in the flatpak), utilities-terminal-symbolic is present.
+# ui/icons.py). GNOSTR-ICON pass 2026-12: chains are verified-first — every
+# name here is either in the org.gnome.Platform 50/51 snapshot
+# (tests/test_icons.py); format-text-code-symbolic and media-video-symbolic
+# were absent from the runtime and have been removed from the chains.
 _ICON_CANDIDATES = {
     "bold": ("format-text-bold-symbolic", "format-text-bold", "list-add-symbolic"),
     "italic": (
@@ -58,14 +60,10 @@ _ICON_CANDIDATES = {
         "format-text-italic",
         "list-add-symbolic",
     ),
-    "code": (
-        "format-text-code-symbolic",
-        "utilities-terminal-symbolic",
-        "list-add-symbolic",
-    ),
+    "code": ("utilities-terminal-symbolic", "list-add-symbolic"),
     "link": ("insert-link-symbolic", "insert-link", "list-add-symbolic"),
     "media": ("insert-image-symbolic", "image-x-generic-symbolic", "list-add-symbolic"),
-    "video": ("video-x-generic-symbolic", "media-video-symbolic", "list-add-symbolic"),
+    "video": ("video-x-generic-symbolic", "list-add-symbolic"),
 }
 
 

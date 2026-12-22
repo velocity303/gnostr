@@ -202,11 +202,12 @@ class PostWidget(Adw.Bin):
             return lbl, btn
 
         # Reply: mail-reply-sender-symbolic is the classic curved reply arrow
-        # (present in Adwaita); chat-bubble-symbolic is absent so it falls
-        # back — but never blank.
+        # (present in Adwaita). chat-bubble-symbolic is absent from the
+        # GNOME runtime (GNOSTR-ICON pass 2026-12, tests/test_icons.py) —
+        # the chain is verified-first so it never renders blank.
         self.lbl_replies, self.btn_reply = mk_met(
-            "chat-bubble-symbolic",
-            ("mail-reply-sender-symbolic", "chat-message-new-symbolic"),
+            "mail-reply-sender-symbolic",
+            ("chat-message-new-symbolic",),
             "0",
         )
         self.lbl_reposts, self.btn_repost = mk_met(
@@ -214,7 +215,12 @@ class PostWidget(Adw.Bin):
             ("view-refresh-symbolic",),
             "0",
         )
-        self.lbl_likes, self.btn_like = mk_met("star-symbolic", (), "0")
+        # Unliked = non-starred (outline star). star-symbolic does not exist
+        # in the GNOME runtime, so unliked used to fall through to
+        # starred-symbolic — making liked and unliked states identical.
+        self.lbl_likes, self.btn_like = mk_met(
+            "non-starred-symbolic", ("starred-symbolic",), "0"
+        )
 
         # EMOJI-TALLY (audit t_f330cafe item 3): compact per-emoji tally chip
         # ('👀 2  ❤ 1') for emoji reactions, which in the wild OUTNUMBER
@@ -256,7 +262,7 @@ class PostWidget(Adw.Bin):
             if my_pk and pubkey != my_pk and zapable_profile(author):
                 self.lbl_zap, self.btn_zap = mk_met(
                     "thunderbolt-symbolic",
-                    ("battery-level-symbolic", "emblem-money-symbolic"),
+                    ("battery-full-symbolic", "gnostr-zap-symbolic"),
                     "",
                 )
         except Exception:
@@ -563,7 +569,11 @@ class PostWidget(Adw.Bin):
         elif theme.has_icon(name):
             result = name
         else:
-            generic = ("emblem-favorite-symbolic", "starred-symbolic", "star-symbolic")
+            generic = (
+                "starred-symbolic",
+                "non-starred-symbolic",
+                "image-missing-symbolic",
+            )
             result = name
             for alt in (*fallbacks, *generic):
                 if theme.has_icon(alt):
@@ -575,7 +585,7 @@ class PostWidget(Adw.Bin):
     def _update_like_icon(self):
         self._liked = bool(getattr(self, "_liked", False))
         icon = self._resolve_icon_name(
-            "starred-symbolic" if self._liked else "star-symbolic"
+            "starred-symbolic" if self._liked else "non-starred-symbolic"
         )
         self.btn_like.icon_img.set_from_icon_name(icon)
         # Clear accent class toggles (no-op if class not present).
@@ -774,7 +784,7 @@ class PostWidget(Adw.Bin):
             img = Gtk.Image.new_from_icon_name(
                 self._resolve_icon_name(
                     "thunderbolt-symbolic",
-                    ("battery-level-symbolic", "emblem-money-symbolic"),
+                    ("battery-full-symbolic", "gnostr-zap-symbolic"),
                 )
             )
             b.append(img)
