@@ -20,7 +20,10 @@ def _read(rel):
 
 def test_sidebar_has_my_files_row():
     src = _read("ui/sidebar.py")
-    assert '("files", "My Files", "folder-symbolic")' in src
+    # Bare base "folder": the sidebar loop appends "-symbolic" itself, so the
+    # original "folder-symbolic" literal built "folder-symbolic-symbolic"
+    # (fixed by the GNOSTR-ICON pass; see test_icons.py contract tests).
+    assert '("files", "My Files", "folder")' in src
     # always visible: unlike articles/goals there is no set_visible(False)
     # gate on the files row
     assert 'self.rows["files"].set_visible(False)' not in src

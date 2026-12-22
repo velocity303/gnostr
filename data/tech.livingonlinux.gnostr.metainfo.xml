@@ -26,7 +26,10 @@
 
   <url type="homepage">https://github.com/velocity303/gnostr</url>
   <url type="bugtracker">https://github.com/velocity303/gnostr/issues</url>
-  <url type="vcs-browser">https://github.com/velocity303/gnostr</url>
+  <!-- no `vcs-browser` url: appstream 0.15 (CI container) rejects that type
+       with url-invalid-type; homepage already points at the repo. The 1.x
+       spec allows it, the 0.15 validator does not — the pipeline gate is
+       the stricter one. -->
 
   <screenshots>
     <screenshot type="default">

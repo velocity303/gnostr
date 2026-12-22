@@ -1,6 +1,8 @@
 build-bundle
 build-dir
 build-export
+build/
+staged/
 repo
 .flatpak-builder
 *.flatpak

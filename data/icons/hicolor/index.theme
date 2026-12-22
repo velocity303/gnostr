@@ -1,0 +1,26 @@
+# Source-tree icon theme index for the pre-install test harness ONLY —
+# meson installs the SVGs themselves into the system hicolor theme, so this
+# file is deliberately not installed (it would overwrite the distro index).
+# Gtk.IconTheme.add_search_path(data/icons) / the staged-tree probe make
+# app-local icons resolve in tests before `meson install` ever runs.
+# Directories entries carry Size/MinSize/MaxSize/Type or GTK skips the dir
+# ("has no size field") — the trap found in the FireFinance icon pass.
+[Icon Theme]
+Name=Gnostr
+Comment=Gnostr source-tree icons for test runs
+Example=tech.livingonlinux.gnostr
+Directories=scalable/apps,symbolic/apps
+
+[scalable/apps]
+Context=Applications
+Size=16
+MinSize=16
+MaxSize=512
+Type=Scalable
+
+[symbolic/apps]
+Context=Applications
+Size=16
+MinSize=8
+MaxSize=512
+Type=Scalable
