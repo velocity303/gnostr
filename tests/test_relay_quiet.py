@@ -392,3 +392,31 @@ def test_refusal_signal_carries_bucket_and_badge(solo):
     _publish_and_reject(solo, "a" * 64, "payment required: 1000 sats")
     sig = _refusals(solo)
     assert sig == [("relay-refusal", RELAY_A, "payment", BADGE_PAYMENT)]
+
+
+# ---------------------------------------------------------------------------
+# FEED-BACKOFF: the rate_limit bucket also carries the backoff hint. The
+# toast window above stays EXACTLY as pinned (one per relay per 10 min);
+# rate_limit_backoff_s is a pure read used by client to arm the park deadline.
+# ---------------------------------------------------------------------------
+
+
+def test_rate_limit_backoff_parses_hint_clamps_and_defaults():
+    assert (
+        relay_quiet.rate_limit_backoff_s("rate-limited: quota exceeded; retry in 7s")
+        == 7
+    )
+    assert (
+        relay_quiet.rate_limit_backoff_s("rate-limited: quota exceeded; retry in 0s")
+        == 1
+    )
+    assert relay_quiet.rate_limit_backoff_s("rate-limited: retry in 999s") == 30
+    assert relay_quiet.rate_limit_backoff_s("rate-limited: slow down") == 5  # no hint
+    assert relay_quiet.rate_limit_backoff_s("too many requests") == 5  # bucket row 4
+
+
+def test_rate_limit_backoff_none_for_non_rate_limit_and_empty():
+    assert relay_quiet.rate_limit_backoff_s("blocked: spam") is None
+    assert relay_quiet.rate_limit_backoff_s("duplicate: already have") is None
+    assert relay_quiet.rate_limit_backoff_s("") is None
+    assert relay_quiet.rate_limit_backoff_s(None) is None
