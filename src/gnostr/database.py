@@ -2352,6 +2352,13 @@ class Database:
                     ev["mute_flag"] = row[7]
                     ev["mute_reason"] = row[8]
                     ev["mute_ver"] = row[9]
+                # FEED-FILTER: the machine-note flag (position 10, after
+                # the mute trio) rides along so the LIVE prepend gate
+                # (FeedSource.accepts) sees the same verdict the page
+                # queries applied. NULL (pre-migration rows) stays absent:
+                # legacy rows read human, matching COALESCE(machine_note,0)=0.
+                if len(row) > 10 and row[10] is not None:
+                    ev["machine_note"] = row[10]
                 events.append(ev)
             except Exception:
                 pass
