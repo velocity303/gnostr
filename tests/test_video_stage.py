@@ -323,6 +323,9 @@ def _make_stage(ns):
         visible=False,
     )
     stage.set_visible = lambda v: setattr(stage, "visible", v)
+    # VID-S2: enter() pulls focus into the stage (Escape/back chrome).
+    stage.set_can_focus = lambda v: None
+    stage.grab_focus = lambda: None
     stage.content_slot = FakeBox("content_slot")
     for name in (
         "enter",

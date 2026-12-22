@@ -15,7 +15,7 @@ from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
 from .key_manager import KeyManager, load_key_async
-from .renderer import ContentRenderer, ImageLoader, VideoPlayer
+from .renderer import ContentRenderer, ImageLoader, VideoPlayer, _vlog
 from .service.feed_model import follow_set_is_empty
 from .ui import nav as nav_util
 from .ui.feed_view import FeedView
@@ -195,6 +195,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.video_stage = VideoStage(on_exit=lambda: VideoPlayer.stage_exit(self))
         self.stage_overlay.add_overlay(self.video_stage)
         self.toast_overlay.set_child(self.stage_overlay)
+        # VID-S2: idle-inhibit bookkeeping — MainWindow owns the single IDLE
+        # inhibit while the stage shows a playing video (screen must not
+        # blank mid-playback). Renderer calls _sync_video_idle_inhibit on
+        # stage enter/exit and staged play/pause transitions.
+        self._video_inhibit_held = False
+        self._video_inhibit_token = None
 
         # 2. Main Stack (inside the root box, below the banner)
         # vexpand is REQUIRED: Gtk.Box gives slack space only to vexpand
@@ -351,6 +357,44 @@ class MainWindow(Adw.ApplicationWindow):
         # flag guards "exactly one freshness REQ per startup".
         self._freshness_hold = 0.0
         self._freshness_pulled = False
+
+    def _sync_video_idle_inhibit(self):
+        """VID-S2: hold a Gtk.Application IDLE inhibit while the VideoStage
+        is showing a live, playing video, and release it whenever the stage
+        is hidden, the video is paused, or its pipeline is gone.
+
+        Idempotent — safe to call from every staged play/pause transition
+        (renderer routes them here via video._video_state_cb). Phosh uses
+        the same Application-level inhibit, so phone screen-blank policy is
+        covered without any platform-specific branch.
+        """
+        app = self.get_application()
+        if app is None:
+            return
+        stage = getattr(self, "video_stage", None)
+        playing = False
+        if stage is not None and stage.is_staged():
+            video = stage.staged_video()
+            if (
+                video is not None
+                and getattr(video, "_pipeline", None) is not None
+                and getattr(video, "_is_playing", False)
+            ):
+                playing = True
+        if playing and not self._video_inhibit_held:
+            # inhibit() returns an opaque token; uninhibit() takes THAT
+            # token (GTK4 signature: uninhibit(token), not
+            # uninhibit(window, flags)) — keep it for the release path.
+            self._video_inhibit_token = app.inhibit(
+                self, Gtk.ApplicationInhibitFlags.IDLE, "video playing"
+            )
+            self._video_inhibit_held = True
+            _vlog("🎬 [VID-S2] idle inhibit HELD (video playing)")
+        elif not playing and self._video_inhibit_held:
+            app.uninhibit(self._video_inhibit_token)
+            self._video_inhibit_token = None
+            self._video_inhibit_held = False
+            _vlog("🎬 [VID-S2] idle inhibit RELEASED")
 
     def detect_display_metrics(self):
         is_phone = False
