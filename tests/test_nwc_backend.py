@@ -275,6 +275,22 @@ def test_backend_nip44_roundtrip(vectors):
     assert be.get_balance() == {"balance_msat": 21_000_000_000}
 
 
+def test_get_balance_normalizes_wire_key(vectors):
+    # Real NIP-47 wallets (LNbits/Alby/Coinos) answer get_balance with
+    # "balance" (msat), not the internal "balance_msat" DTO key.
+    wallet = FakeWallet(vectors)
+    be = _backend(vectors, wallet)
+    be.call = lambda method, params=None: {"balance": 5_000}
+    assert be.get_balance() == {"balance": 5_000, "balance_msat": 5_000}
+
+
+def test_get_balance_prefers_explicit_msat_key(vectors):
+    wallet = FakeWallet(vectors)
+    be = _backend(vectors, wallet)
+    be.call = lambda method, params=None: {"balance": 9, "balance_msat": 7}
+    assert be.get_balance()["balance_msat"] == 7
+
+
 def test_backend_pay_invoice(vectors):
     wallet = FakeWallet(vectors)
     be = _backend(vectors, wallet)
