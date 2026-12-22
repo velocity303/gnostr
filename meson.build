@@ -54,6 +54,9 @@ if pytest_prog.found()
   test('test_startup_keyring_async', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_startup_keyring_async.py'], env: test_env, timeout: 120)
   test('test_video_probe', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_probe.py'], env: test_env, timeout: 120)
   test('test_video_stage', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_stage.py'], env: test_env, timeout: 120)
+  # VID-S2 Tier-1: fullscreen toggle / idle inhibit / Escape+back interlock
+  # wiring, headless (mocked gi, ast-extracted handlers, real renderer logic).
+  test('test_video_fullscreen', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_fullscreen.py'], env: test_env, timeout: 120)
   test('test_media_resolver', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_media_resolver.py'], env: test_env, timeout: 120)
   test('test_video_nv12_tier', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_nv12_tier.py'], env: test_env, timeout: 120)
   test('test_dmabuf_renderer_env', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_dmabuf_renderer_env.py'], env: test_env, timeout: 120)
@@ -282,6 +285,15 @@ if xvfb_run.found() and gtk_python.found()
   test('test_videorate_framerateless_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_videorate_framerateless_gtk_real.py'],
     timeout: 120)
+  # Real-GTK/Gst VID-S2 Tier-2 harness: reparent-safety across the VideoStage
+  # enter/exit with a real videotestsrc -> gtk4paintablesink pipeline (PLAYING
+  # + position advance across reparent, sweep/evict pinning, position timer on
+  # stage, Escape/Alt+Left interlock, fullscreen calls). Self-skips (77) without
+  # a display or videotestsrc/gtk4paintablesink. The authoritative //51-runtime
+  # run is the dedicated flatpak step in .gitea/workflows/ci.yaml.
+  test('test_video_fullscreen_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_video_fullscreen_gtk_real.py'],
+    timeout: 180)
   # Real-GTK NAV-BACKBUTTON harness: ui/nav.make_nav_page guarantees one
   # automatic back per pushed page (wrap / embedded toolbar / bare toolbar)
   # and pop_to_root lands the sidebar feed switch back on the feed root.

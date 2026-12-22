@@ -125,3 +125,18 @@ jobs:
         if: success()
         run: |
           flatpak-builder --disable-rofiles-fuse --force-clean --repo=repo build_dir tech.livingonlinux.gnostr.json
+
+      - name: VID-S2 Tier-2 real-GTK/Gst harness (//51 runtime)
+        if: success()
+        run: |
+          # Tier-2 gate for the video stage/fullscreen work: real GTK4 +
+          # GStreamer inside the shipping org.gnome.Platform//51 runtime,
+          # run against the freshly built app dir (its /app has the python
+          # deps + the gstreamer extension with videotestsrc/gtk4paintablesink).
+          # A self-skip (exit 77) is a HARD failure here on purpose: the gate
+          # must never silently hollow out if the runtime loses a plugin.
+          set -e
+          xvfb-run -a flatpak-builder --run \
+            --filesystem="$PWD" \
+            build_dir tech.livingonlinux.gnostr.json \
+            python3 tests/test_video_fullscreen_gtk_real.py

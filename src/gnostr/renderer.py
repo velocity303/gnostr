@@ -1290,6 +1290,7 @@ def _pause_for_viewport(video):
         pipeline.set_state(Gst.State.PAUSED)
         video._is_playing = False
         video._offscreen_paused = True
+        _video_state_changed(video)
 
 
 def _resume_if_viewport_paused(video):
@@ -1300,6 +1301,20 @@ def _resume_if_viewport_paused(video):
         pipeline.set_state(Gst.State.PLAYING)
         video._is_playing = True
         video._offscreen_paused = False
+        _video_state_changed(video)
+
+
+def _video_state_changed(video):
+    """VID-S2: tell the window its staged player's playing state may have
+    changed, so MainWindow._sync_video_idle_inhibit can hold/release the
+    IDLE inhibit. The callback is attached by VideoPlayer.stage_enter and
+    cleared by stage_exit — unstaged players pay one getattr and move on."""
+    cb = getattr(video, "_video_state_cb", None)
+    if cb is not None:
+        try:
+            cb()
+        except Exception:
+            pass
 
 
 # --------------------------------------------------------------- VID-FLX1-NV12
@@ -1618,6 +1633,7 @@ class VideoPlayer:
                     else:
                         video._pipeline.set_state(Gst.State.PLAYING)
                         video._is_playing = True
+                        _video_state_changed(video)  # VID-S2: staged autoplay
 
             else:
                 icon = Gtk.Image.new_from_icon_name("video-symbolic")
@@ -2277,51 +2293,63 @@ class VideoPlayer:
                 VideoPlayer._cache.move_to_end(cache_key or url)
                 # Tear down oldest players so decoders don't accumulate on mobile.
                 # The evicted widget is scrolled out of view; it will re-create if revisited.
-                # VID-S1: staged (expanded) players are pinned — the victim scan
-                # skips them; if everything left is staged nothing is evicted.
-                while len(VideoPlayer._cache) > VideoPlayer._CACHE_MAX:
-                    old_url = VideoPlayer._pick_eviction_victim()
-                    if old_url is None:
-                        break  # every remaining player is expanded — never evict
-                    old_video = VideoPlayer._cache.pop(old_url)
-                    _vlog(
-                        f"🎬[PERF] evicting player: {old_url[:60]} "
-                        f"(cache={len(VideoPlayer._cache)}/{VideoPlayer._CACHE_MAX})\n"
-                    )
-                    try:
-                        p = getattr(old_video, "_pipeline", None)
-                        if p:
-                            # VID-PROBE: evicting mid-playback is a playback
-                            # stop — close the CPU window before teardown so
-                            # its 🎬[PERF] line still gets logged.
-                            video_probe.stop_sampler(p, old_url)
-                            # Task 10: per-pipeline QOS summary before teardown.
-                            # qos_events = dropped-frame reports; qos_dropped = sum of
-                            # buffers dropped-late; qos_prop_min = worst 1.0→0 quality
-                            # ratio (1.0 = perfect, lower = worse stutter).
-                            _ev = getattr(p, "_qos_events", 0)
-                            _dp = getattr(p, "_qos_dropped", 0)
-                            _pm = getattr(p, "_qos_prop_min", 1.0)
-                            _caps = getattr(p, "_measured_caps", "n/a")
-                            _vlog(
-                                f"🎬[PERF-QOS] {old_url[:55]} events={_ev} "
-                                f"dropped_late={_dp} worst_prop={_pm:.2f} "
-                                f"caps={_caps[:40]}"
-                            )
-                            p.set_state(Gst.State.NULL)  # release decoder + buffers
-                        # Mark the widget dead so a later cache-hit/start rebuilds
-                        # fresh instead of toggling a NULL'd pipeline (blank video
-                        # after navigating away and back). The cache entry is popped
-                        # below, but the widget may still be in a feed.
-                        old_video._pipeline = None
-                        # VID-DECODE-UX: drop any unsupported-format overlay with
-                        # the torn-down pipeline so a rebuild starts clean.
-                        VideoPlayer._clear_overlay(old_video)
-                    except Exception:
-                        pass
+                # VID-S2: the loop body lives in _evict_overflow_locked (extracted
+                # verbatim) so tier-2 harnesses can exercise the real eviction
+                # path with real pipelines.
+                VideoPlayer._evict_overflow_locked()
 
         callback(video)
         return False  # one-shot GLib.idle_add source
+
+    @staticmethod
+    def _evict_overflow_locked():
+        """VID-S2: the LRU cache-overflow eviction loop, extracted verbatim
+        from _deliver (same behavior, same VID-S1 pin semantics — staged
+        players are skipped; if everything left is staged nothing is
+        evicted). Extraction lets tier-2 harnesses drive the REAL eviction
+        path with real pipelines. Caller MUST hold VideoPlayer._lock — this
+        must not re-acquire the non-reentrant lock.
+        """
+        while len(VideoPlayer._cache) > VideoPlayer._CACHE_MAX:
+            old_url = VideoPlayer._pick_eviction_victim()
+            if old_url is None:
+                break  # every remaining player is expanded — never evict
+            old_video = VideoPlayer._cache.pop(old_url)
+            _vlog(
+                f"🎬[PERF] evicting player: {old_url[:60]} "
+                f"(cache={len(VideoPlayer._cache)}/{VideoPlayer._CACHE_MAX})\n"
+            )
+            try:
+                p = getattr(old_video, "_pipeline", None)
+                if p:
+                    # VID-PROBE: evicting mid-playback is a playback
+                    # stop — close the CPU window before teardown so
+                    # its 🎬[PERF] line still gets logged.
+                    video_probe.stop_sampler(p, old_url)
+                    # Task 10: per-pipeline QOS summary before teardown.
+                    # qos_events = dropped-frame reports; qos_dropped = sum of
+                    # buffers dropped-late; qos_prop_min = worst 1.0→0 quality
+                    # ratio (1.0 = perfect, lower = worse stutter).
+                    _ev = getattr(p, "_qos_events", 0)
+                    _dp = getattr(p, "_qos_dropped", 0)
+                    _pm = getattr(p, "_qos_prop_min", 1.0)
+                    _caps = getattr(p, "_measured_caps", "n/a")
+                    _vlog(
+                        f"🎬[PERF-QOS] {old_url[:55]} events={_ev} "
+                        f"dropped_late={_dp} worst_prop={_pm:.2f} "
+                        f"caps={_caps[:40]}"
+                    )
+                    p.set_state(Gst.State.NULL)  # release decoder + buffers
+                # Mark the widget dead so a later cache-hit/start rebuilds
+                # fresh instead of toggling a NULL'd pipeline (blank video
+                # after navigating away and back). The cache entry is popped
+                # below, but the widget may still be in a feed.
+                old_video._pipeline = None
+                # VID-DECODE-UX: drop any unsupported-format overlay with
+                # the torn-down pipeline so a rebuild starts clean.
+                VideoPlayer._clear_overlay(old_video)
+            except Exception:
+                pass
 
     @staticmethod
     def drain_for_test(timeout=10.0):
@@ -2420,6 +2448,11 @@ class VideoPlayer:
         Pins the player (_staged) and LRU-touches it so the expanded
         pipeline cannot be evicted or swept while the user watches it.
         Reparent only — the pipeline is never touched.
+
+        VID-S2: attaches the window's idle-inhibit sync as the player's
+        state callback (play/pause transitions route through it) and syncs
+        once immediately — expanding an already-playing video must start
+        holding the IDLE inhibit right away.
         """
         stage = getattr(window_ref, "video_stage", None)
         if stage is None or stage.is_staged():
@@ -2428,26 +2461,49 @@ class VideoPlayer:
         if video_box is None:
             return False
         video = VideoPlayer._find_video(video_area)
+        sync = getattr(window_ref, "_sync_video_idle_inhibit", None)
         if video is not None and getattr(video, "_pipeline", None) is not None:
             video._staged = True
+            if sync is not None:
+                video._video_state_cb = sync
             key = VideoPlayer._cache_key_for(video)
             if key is not None:
                 with VideoPlayer._lock:
                     VideoPlayer._cache.move_to_end(key)
-        return stage.enter(video_box)
+        entered = stage.enter(video_box)
+        if sync is not None:
+            try:
+                sync()
+            except Exception:
+                pass
+        return entered
 
     @staticmethod
     def stage_exit(window_ref):
-        """Return the staged card to its card and unpin the player."""
+        """Return the staged card to its card and unpin the player.
+
+        VID-S2: the state callback is cleared in the same finally that
+        clears _staged, and the window re-syncs its idle inhibit — exiting
+        a staged-fullscreen video must release the inhibit and let the
+        screen blank normally again. (VideoStage.exit un-fullscreens.)
+        """
         stage = getattr(window_ref, "video_stage", None)
         if stage is None or not stage.is_staged():
             return False
         video = stage.staged_video()
+        sync = getattr(window_ref, "_sync_video_idle_inhibit", None)
         try:
             return stage.exit()
         finally:
             if video is not None:
                 video._staged = False
+                if getattr(video, "_video_state_cb", None) is not None:
+                    video._video_state_cb = None
+            if sync is not None:
+                try:
+                    sync()
+                except Exception:
+                    pass
 
     @staticmethod
     def _inspect_pipeline(pipeline, url):
@@ -2693,6 +2749,7 @@ class VideoPlayer:
                 pipeline.set_state(Gst.State.PLAYING)
                 VideoPlayer._set_buffering_ui(video, False)
                 _vlog(f"🎬[PERF-BUF] resume pct={pct} {media_url[:50]}")
+                _video_state_changed(video)
             else:
                 VideoPlayer._set_buffering_ui(video, False)
         else:
@@ -2708,6 +2765,7 @@ class VideoPlayer:
                 video._is_playing = False
                 pipeline.set_state(Gst.State.PAUSED)
                 _vlog(f"🎬[PERF-BUF] drain pause pct={pct} {media_url[:50]}")
+                _video_state_changed(video)
             VideoPlayer._set_buffering_ui(video, True, pct if pct >= 0 else None)
 
     @staticmethod
@@ -2721,6 +2779,7 @@ class VideoPlayer:
         video._is_playing = True
         pipeline.set_state(Gst.State.PLAYING)
         VideoPlayer._clear_buffering_ui(video)
+        _video_state_changed(video)
         try:
             _ttf = (time.monotonic() - pipeline._t0) * 1000
             _vlog(
@@ -2830,6 +2889,7 @@ class VideoPlayer:
         else:
             ret = pipeline.set_state(Gst.State.PAUSED)
             _vlog(f"🎬 [Video] set_state(PAUSED) returned: {ret}")
+        _video_state_changed(video)  # VID-S2: staged toggle re-syncs inhibit
 
     @staticmethod
     def toggle_mute(video_container, mute_button):
