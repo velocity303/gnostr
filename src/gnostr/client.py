@@ -1868,6 +1868,14 @@ class NostrClient(GObject.Object):
         # _ingest_event). Bounded so a hostile relay cannot grow memory
         # without limit; drops past the bound are counted, never admitted.
         self._verify_queue = queue.Queue(maxsize=4096)
+        # GNOSTR-AGT: pending-verifications counter. Queue depth alone
+        # cannot answer "is verification done?": get() removes the batch
+        # before _verify_batch lands the events. Incremented at enqueue,
+        # decremented after the batch's _handle_event calls, so a poller
+        # (cli.AgentSession snapshot) can drain deterministically on
+        # queue-empty AND zero-pending. Plain int: one worker mutates,
+        # GIL makes reads atomic.
+        self._verify_pending = 0
         self._verify_worker = None
         self._verify_worker_lock = threading.Lock()
         # GNOSTR-FLX3 A: bounded lazy re-evaluation of stored mute verdicts
@@ -4516,8 +4524,10 @@ class NostrClient(GObject.Object):
             self._handle_event(ev, relay_url=relay_url)
             return
         try:
+            self._verify_pending += 1  # GNOSTR-AGT: before put — no gap
             self._verify_queue.put_nowait((ev, relay_url))
         except queue.Full:
+            self._verify_pending -= 1
             self._count_dropped_event(ev, relay_url)
             return
         if self._verify_worker is None:
@@ -4540,6 +4550,8 @@ class NostrClient(GObject.Object):
                 self._verify_batch(batch)
             except Exception:
                 pass  # one bad batch must not kill the pipeline
+            finally:
+                self._verify_pending -= len(batch)  # GNOSTR-AGT drain
 
     def _verify_batch(self, batch):
         from .verify import batch_verify, verify_event
@@ -4777,6 +4789,21 @@ class NostrClient(GObject.Object):
             if _lf_article is not None:
                 _lf_article(eid, relay_url)
 
+        # GNOSTR-AGT: the longform fetch capture ALSO runs before dedup,
+        # for the same reason as the attribution hook above — a re-fetched
+        # event the client already saw this session (its own draft wrap
+        # after publish, a comment refreshed after ingest) must still reach
+        # an open fetch state machine, otherwise a drafts/comments re-fetch
+        # settles empty (cli list-drafts #2, GUI drafts refresh after
+        # publish). Literal kinds + getattr: house tests ast-bind
+        # _handle_event onto fakes that lack the longform module/attrs —
+        # keep this hot-path hook invisible to them. _longform_note dedups
+        # per-fetch by event_id, so a multi-relay duplicate stays one row.
+        if kind in (1111, 31234, 30024, 9041):  # longform comment/draft/goal kinds
+            _lf_note = getattr(self, "_longform_note", None)
+            if _lf_note is not None:
+                _lf_note(ev, relay_url)
+
         # Dedup FIRST so re-subscribed events (e.g. thread refresh) are never
         # re-counted into metrics or re-saved/re-emitted.
         if eid in self.seen_events:
@@ -4924,17 +4951,10 @@ class NostrClient(GObject.Object):
         # never hit the kind-1 event-received path, so this is their only route.
         GLib.idle_add(self.emit, "quote-event-received", json.dumps(ev))
 
-        # NIPW P1 longform: feed an in-flight comment/draft fetch (pure
-        # client-side matching, no REQ, cheap dict-walk only while a fetch
-        # is open). Events stay in their native kind — 1111/31234 never
-        # enter the kind-1 feed models, they fan into the longform fetches.
-        # Literal kinds + getattr: house tests ast-bind _handle_event onto
-        # fakes that lack the longform module/attrs — keep this hot-path
-        # hook invisible to them.
-        if kind in (1111, 31234, 30024, 9041):  # longform comment/draft/goal kinds
-            _lf_note = getattr(self, "_longform_note", None)
-            if _lf_note is not None:
-                _lf_note(ev, relay_url)
+        # (GNOSTR-AGT: the longform comment/draft/goal capture hook moved
+        # earlier in this method — BEFORE the seen_events dedup — so a
+        # re-fetched event already seen this session still feeds an open
+        # longform fetch; see the hook under the 30023 attribution block.)
 
         if kind == 0:
             self.db.save_profile(pubkey, ev["content"], ev["created_at"])
@@ -6282,7 +6302,38 @@ class NostrClient(GObject.Object):
         st["phase_seen"].add(relay_url)
         st.setdefault("seen_relays", set()).add(relay_url)
         if len(st["phase_seen"]) >= st["relay_count"]:
-            self._settle_longform_fetch(sub_id)
+            # getattr: house fakes AST-bind this host method without
+            # _longform_settle_drained (their GLib mock runs no timeouts) —
+            # they keep the pre-AGT synchronous settle. Real clients defer
+            # until the verify pipeline drains.
+            _drain = getattr(self, "_longform_settle_drained", None)
+            if _drain is None:
+                self._settle_longform_fetch(sub_id)
+            else:
+                _drain(sub_id)
+
+    def _longform_settle_drained(self, sub_id, _grace=40):
+        """GNOSTR-AGT: a snapshot relay answers REQ with EVENT...EVENT,EOSE
+        on one socket. The EVENT frames ride the verify worker
+        (GNOSTR-VERIFY) while the EOSE lands synchronously in the pump —
+        settling on EOSE alone fires the fetch callback EMPTY and the late
+        events are dropped as post-settle (the fake-relay drafts test made
+        this deterministic; on real relays it is a ms-scale race). Defer
+        the settle until the verify pipeline drains: _verify_pending == 0
+        means every landed event already reached _longform_note (the
+        counter decrements only after _handle_event returns). Bounded to
+        ~2 s so a wedged worker cannot hang the fetch; the longform
+        timeout stays the hard backstop. Returns False: one-shot timer."""
+        st = (getattr(self, "_longform_fetches", None) or {}).get(sub_id)
+        if st is None or st.get("settled"):
+            return False
+        if getattr(self, "_verify_pending", 0) > 0 and _grace > 0:
+            GLib.timeout_add(
+                50, lambda: self._longform_settle_drained(sub_id, _grace - 1)
+            )
+            return False
+        self._settle_longform_fetch(sub_id)
+        return False
 
     def _settle_longform_fetch(self, sub_id):
         st = (getattr(self, "_longform_fetches", None) or {}).get(sub_id)
