@@ -146,7 +146,13 @@ FEATURES = {
 PERSONA_FEATURES = {
     "family": ["find-people", "messages", "follow-list", "circles"],
     "groups": ["find-people", "circles", "follow-list", "messages"],
-    "private": ["find-people", "messages", "backup-key", "auto-delete", "private-route"],
+    "private": [
+        "find-people",
+        "messages",
+        "backup-key",
+        "auto-delete",
+        "private-route",
+    ],
     "skipped": ["find-people", "messages", "backup-key"],
 }
 
