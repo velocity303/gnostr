@@ -10,9 +10,3 @@ hardware (no network-exposed signing oracle). Risk acceptance pending the
 coincurve/secp256k1 migration decision (open item from t_93c7f800).
 Review by 2026-03."""
 
-[[IgnoredVulns]]
-id = "PYSEC-2026-2467"
-reason = """ecdsa DER-length DoS, affects 0.19.1 only — the flatpak manifest pin.
-Fixed upstream in 0.19.2 (uv.lock already has 0.19.2; the manifest pin bump is
-a separate change needing flatpak CI verification — follow-up card).
-Review by 2026-02."""
