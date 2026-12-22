@@ -31,7 +31,9 @@ flatpak-builder --force-clean --repo=repo build_dir tech.livingonlinux.gnostr.js
 flatpak build-bundle repo gnostr.flatpak tech.livingonlinux.gnostr
 ```
 
-Prebuilt flatpaks are available within the repo for Arm and x86.
+Prebuilt flatpaks are available within the repo for Arm and x86. Each release
+ships a `SHA256SUMS.txt` — verify a download with one command:
+[docs/release-verification.md](docs/release-verification.md).
 
 ### Hardware-Accelerated Video (VA-API / V4L2)
 
