@@ -466,6 +466,10 @@ class MainWindow(Adw.ApplicationWindow):
         elif r_id == "files":
             if self.pub_key:
                 self.show_my_files()
+        elif r_id == "wallet":
+            # LN-WALLET: not pub_key-gated — the onboarding page must
+            # render for logged-out users too (ln-wallet-ux-v1 §1.2).
+            self.show_wallet()
         self.split_view.set_show_content(True)
 
     def _push_page(self, title, view):
@@ -567,6 +571,19 @@ class MainWindow(Adw.ApplicationWindow):
 
         view = GroupsPage(self)
         self._push_page("Communities", view)
+
+    def show_wallet(self):
+        """Open the Wallet page (LN-WALLET, ln-wallet-ux-v1): NWC balance,
+        budget meter, paste/scan-invoice pay with per-payment confirm.
+        Same push pattern as the files page; the page itself switches
+        onboarding / connecting / connected states."""
+        try:
+            from gnostr.ui.wallet_page import WalletPage
+        except ImportError:
+            from .ui.wallet_page import WalletPage
+
+        view = WalletPage(self)
+        self._push_page("Wallet", view)
 
     def show_my_files(self):
         """Open the My Files shelf (GNOSTR-FILES: NIP-96 upload/list/delete).

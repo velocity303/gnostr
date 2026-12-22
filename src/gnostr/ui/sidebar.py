@@ -60,6 +60,10 @@ class Sidebar(Gtk.Box):
             # NIPW1123-P3 zap-goals: opt-in Goals section (NIP-75 kind
             # 9041) — same posture as Articles (own live sub on open).
             ("goals", "Goals", "money-symbolic"),
+            # LN-WALLET (ln-wallet-ux-v1 §1.1): always visible — the
+            # not-configured state is a first-class onboarding page. Icon
+            # is the bare stem: the build loop appends "-symbolic".
+            ("wallet", "Wallet", "money"),
         ]
 
         for r_id, title, icon in items:
