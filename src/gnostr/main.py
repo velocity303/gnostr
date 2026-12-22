@@ -22,6 +22,7 @@ from .ui.feed_view import FeedView
 from .ui.post_widget import CWStubWidget, PostWidget, TrustStubWidget
 from .ui.sidebar import Sidebar
 from .ui.video_stage import VideoStage
+from .ui.image_stage import ImageViewStage
 from .util import collapse as collapse_util
 
 # Ensure package imports work when run as __main__
@@ -194,6 +195,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.stage_overlay.set_child(self._root_box)
         self.video_stage = VideoStage(on_exit=lambda: VideoPlayer.stage_exit(self))
         self.stage_overlay.add_overlay(self.video_stage)
+
+        # IMGZOOM: fullscreen image viewer — same overlay slot as the video
+        # stage (added after it so it paints on top), hidden until a tap on
+        # an inline image opens it.
+        self.image_stage = ImageViewStage()
+        self.stage_overlay.add_overlay(self.image_stage)
         self.toast_overlay.set_child(self.stage_overlay)
         # VID-S2: idle-inhibit bookkeeping — MainWindow owns the single IDLE
         # inhibit while the stage shows a playing video (screen must not
@@ -2630,6 +2637,9 @@ class GnostrApp(Adw.Application):
             # VID-S1: VideoStage backdrop — near-opaque black so the expanded
             # video reads as the only content (letterbox bars included).
             ".video-stage-backdrop { background-color: rgba(0, 0, 0, 0.96); }"
+            # IMGZOOM: image viewer backdrop — same near-opaque black as the
+            # video stage so images read as the only content.
+            ".image-stage-backdrop { background-color: rgba(0, 0, 0, 0.96); }"
             # DRAFTS-ACCENT: libadwaita flattens headerbar buttons
             # (button.flat), so a bare .suggested-action there renders
             # white-on-transparent (measured on Librem 5). Re-assert the

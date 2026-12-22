@@ -534,6 +534,15 @@ class ContentRenderer:
         try:
             clean_content = html.unescape(content)
             parts = ContentRenderer.LINK_REGEX.split(clean_content)
+            # IMGZOOM: the fullscreen viewer pages between all images of the
+            # post, so the gallery list is known before the first image box
+            # is built (pre-pass over the same split parts, deduped).
+            image_urls = []
+            for _part in parts:
+                if _part and ContentRenderer.LINK_REGEX.match(_part):
+                    _clean = _part.rstrip(".!,?;']}")
+                    if ContentRenderer.is_image_url(_clean) and _clean not in image_urls:
+                        image_urls.append(_clean)
             # Accumulate (pubkey_or_None, pango_markup) fragments for one inline text
             # label. Profile mentions become small inline @name links; other text is
             # escaped plain text that flows together with them.
@@ -648,7 +657,12 @@ class ContentRenderer:
                     flush_text()
                     if ContentRenderer.is_image_url(clean_part):
                         ContentRenderer._add_image(
-                            box, clean_part, window_ref, author_pk
+                            box,
+                            clean_part,
+                            window_ref,
+                            author_pk,
+                            gallery=image_urls,
+                            index=image_urls.index(clean_part),
                         )
                     elif ContentRenderer.is_video_url(clean_part):
                         ContentRenderer._add_video(
@@ -769,7 +783,54 @@ class ContentRenderer:
         box.append(lbl)
 
     @staticmethod
-    def _add_image(box, url, window_ref, author_pk=None):
+    def _image_press(_gesture, _n_press, x, y, window_ref):
+        # IMGZOOM: deliberately does NOT claim on press (unlike the video
+        # frame). Images are large and common: claiming would deny the
+        # sequence to GtkScrolledWindow's touch-scroll gesture, so swipes
+        # starting on an image would stop scrolling the feed (issue #22
+        # class regression). The release handler claims instead — a real
+        # tap still denies the card's open-thread gesture, while a swipe
+        # lets the scroll gesture win and this click gets cancelled.
+        gate = getattr(window_ref, "scroll_gate", None)
+        if gate is not None:
+            gate.note_press(x, y)
+
+    @staticmethod
+    def _image_release(ctrl, _n_press, x, y, window_ref, urls, index, author_pk):
+        if ContentRenderer._open_image_viewer(
+            window_ref, urls, index, author_pk, x, y
+        ):
+            # Claim the sequence only when the viewer actually opened, so
+            # the enclosing PostWidget's open-thread click is DENIED for
+            # this tap (GTK4 cooperative sequence-state check). Guarded
+            # releases (swipe/cooldown) leave the card gesture untouched.
+            ctrl.set_state(Gtk.EventSequenceState.CLAIMED)
+
+    @staticmethod
+    def _open_image_viewer(window_ref, urls, index, author_pk=None, x=None, y=None):
+        """IMGZOOM: open the fullscreen image viewer for one post's gallery.
+
+        Guards mirror video activation (issues #18/#22): a release that
+        travelled far is a swipe, not a tap; a release during a touch-scroll
+        glide is swallowed (desktop wheel scrolls must not block clicks).
+        The stage lives on the window (main.py wiring); no stage (tests,
+        dialogs) or an already-open viewer is a no-op. Returns True only
+        when the viewer opened (the caller claims the gesture on True).
+        """
+        gate = getattr(window_ref, "scroll_gate", None) if window_ref else None
+        if gate is not None:
+            if x is not None and gate.swipe_since_press(x, y):
+                return False
+            if gate.in_cooldown() and gate.last_scroll_was_touch:
+                return False
+        stage = getattr(window_ref, "image_stage", None) if window_ref else None
+        if stage is None or stage.is_open():
+            return False
+        stage.enter(urls, index, author_pk)
+        return True
+
+    @staticmethod
+    def _add_image(box, url, window_ref, author_pk=None, gallery=None, index=0):
         img_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         img_box.set_halign(Gtk.Align.FILL)
         img_box.set_hexpand(True)
@@ -786,6 +847,22 @@ class ContentRenderer:
         ImageLoader.load_image_into_widget(
             url, img_box, spinner, window_ref, author_pk=author_pk
         )
+
+        # IMGZOOM: tap opens the fullscreen viewer (same claim pattern as
+        # the video frame). Swipe/cooldown guards live in _open_image_viewer
+        # so Tier-1 tests can exercise them without GTK.
+        urls = gallery if gallery else [url]
+        click_ctrl = Gtk.GestureClick()
+        click_ctrl.connect("pressed", ContentRenderer._image_press, window_ref)
+        click_ctrl.connect(
+            "released",
+            ContentRenderer._image_release,
+            window_ref,
+            urls,
+            index,
+            author_pk,
+        )
+        img_box.add_controller(click_ctrl)
 
     @staticmethod
     def _add_nostr_card(box, url, window, post_widget_ref=None):
@@ -1115,6 +1192,18 @@ def _youtube_download(url):
         return None
 
 
+# IMGZOOM: fullscreen viewer texture cap (mirrors GNOSTR_VIDEO_CAP for video
+# frames): the viewer shows full-res up to this cap so phones never hold a
+# 4000px texture; 0x0 disables the cap. Parsed at call time so tests can
+# monkeypatch the env without a module reload.
+def _parse_image_view_cap():
+    try:
+        w, h = os.environ.get("GNOSTR_IMAGE_VIEW_CAP", "").lower().split("x", 1)
+        return max(0, int(w)), max(0, int(h))
+    except Exception:
+        return 2048, 2048
+
+
 class ImageLoader:
     _executor = concurrent.futures.ThreadPoolExecutor(max_workers=6)
     _cache = OrderedDict()  # bounded LRU: evicts oldest beyond _CACHE_MAX
@@ -1129,6 +1218,28 @@ class ImageLoader:
     @staticmethod
     def load_avatars(url, callback):
         ImageLoader._request_image(url, callback, size=(64, 64))
+
+    @staticmethod
+    def load_full_image(url, callback, author_pk=None):
+        """IMGZOOM: request the viewer-size texture (GNOSTR_IMAGE_VIEW_CAP
+        cap) — a separate cache entry from the inline cap so opening the
+        fullscreen viewer never serves the capped inline texture."""
+        ImageLoader._request_image(url, callback, author_pk=author_pk, full=True)
+
+    @staticmethod
+    def _cache_key(url, full=False):
+        # IMGZOOM: the cap-class part of the key — inline (capped) and viewer
+        # (view-cap) textures for one URL must not shadow each other.
+        return (url, "full" if full else "cap")
+
+    @staticmethod
+    def _full_target_size(pix):
+        w, h = pix.get_width(), pix.get_height()
+        cap_w, cap_h = _parse_image_view_cap()
+        if not cap_w or not cap_h:
+            return w, h
+        scale = min(cap_w / w, cap_h / h, 1.0)
+        return max(1, int(w * scale)), max(1, int(h * scale))
 
     @staticmethod
     def load_image_into_widget(
@@ -1194,29 +1305,30 @@ class ImageLoader:
         ImageLoader._request_image(url, on_ready, size=None, author_pk=author_pk)
 
     @staticmethod
-    def _request_image(url, callback, size=None, author_pk=None):
+    def _request_image(url, callback, size=None, author_pk=None, full=False):
         if not url:
             callback(None)
             return
 
+        key = ImageLoader._cache_key(url, full)
         with ImageLoader._cache_lock:
-            if url in ImageLoader._cache:
-                callback(ImageLoader._cache[url])
+            if key in ImageLoader._cache:
+                callback(ImageLoader._cache[key])
                 return
 
         with ImageLoader._ongoing_lock:
-            if url in ImageLoader._ongoing:
-                ImageLoader._ongoing[url].append((callback, size))
+            if key in ImageLoader._ongoing:
+                ImageLoader._ongoing[key].append((callback, size))
                 return
             else:
-                ImageLoader._ongoing[url] = [(callback, size)]
+                ImageLoader._ongoing[key] = [(callback, size)]
 
         ImageLoader._executor.submit(
-            ImageLoader._worker_fetch, url, size, author_pk
+            ImageLoader._worker_fetch, url, size, author_pk, full
         )
 
     @staticmethod
-    def _worker_fetch(url, size=None, author_pk=None):
+    def _worker_fetch(url, size=None, author_pk=None, full=False):
         texture = None
         data = None
         try:
@@ -1247,13 +1359,23 @@ class ImageLoader:
                 if pix:
                     # Downscale before texture creation — never hold full-res
                     # textures on mobile. size=(w,h) fits within box; None caps to MAX_WIDHT.
-                    nw, nh = ImageLoader._target_size(pix, size)
+                    # IMGZOOM: full=True (fullscreen viewer) uses the view cap
+                    # instead of the inline cap — same philosophy as
+                    # _MAX_VIDEO_WIDTH/HEIGHT for video frames.
+                    if full:
+                        nw, nh = ImageLoader._full_target_size(pix)
+                    else:
+                        nw, nh = ImageLoader._target_size(pix, size)
                     if nw < pix.get_width() or nh < pix.get_height():
                         pix = pix.scale_simple(nw, nh, GdkPixbuf.InterpType.BILINEAR)
                     texture = Gdk.Texture.new_for_pixbuf(pix)
             except Exception:
                 texture = None
-        GLib.idle_add(ImageLoader._notify_main_thread, url, texture)
+        GLib.idle_add(
+            ImageLoader._notify_main_thread,
+            ImageLoader._cache_key(url, full),
+            texture,
+        )
 
     @staticmethod
     def _target_size(pix, size=None):
@@ -1265,16 +1387,16 @@ class ImageLoader:
         return max(1, int(w * scale)), max(1, int(h * scale))
 
     @staticmethod
-    def _notify_main_thread(url, texture):
+    def _notify_main_thread(key, texture):
         if texture:
             with ImageLoader._cache_lock:
-                ImageLoader._cache[url] = texture
-                ImageLoader._cache.move_to_end(url)
+                ImageLoader._cache[key] = texture
+                ImageLoader._cache.move_to_end(key)
                 while len(ImageLoader._cache) > ImageLoader._CACHE_MAX:
                     ImageLoader._cache.popitem(last=False)
 
         with ImageLoader._ongoing_lock:
-            callbacks = ImageLoader._ongoing.pop(url, [])
+            callbacks = ImageLoader._ongoing.pop(key, [])
 
         for cb, size in callbacks:
             cb(texture)

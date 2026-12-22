@@ -340,6 +340,12 @@ if xvfb_run.found() and gtk_python.found()
   test('test_ww_fyp1_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_ww_fyp1_gtk_real.py'],
     timeout: 120)
+  # Real-GTK IMGZOOM harness: the fullscreen ImageViewStage opens on a real
+  # tap, pinch-zooms about the focal point, clamps pan to the image edges,
+  # pages a multi-image gallery on horizontal swipe, and closes on tap/Esc.
+  test('test_image_viewer_gtk_real', xvfb_run,
+    args: ['-a', '-s', '-screen 0 540x1170x24', gtk_python, meson.project_source_root() / 'tests/test_image_viewer_gtk_real.py'],
+    timeout: 120)
 endif
   test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)
   test('test_event_explain', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_event_explain.py'], env: test_env, timeout: 120)
