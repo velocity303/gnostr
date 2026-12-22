@@ -333,6 +333,13 @@ if xvfb_run.found() and gtk_python.found()
   test('test_invoice_card_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_invoice_card_gtk_real.py'],
     timeout: 120)
+  # Real-GTK WW-FYP-1 harness: wizard W1 boxed Go row (real Adw.ActionRow
+  # in a real Gtk.ListBox) click-routes to show_find_people with the
+  # wizard already closed; FindPeopleView first-boot auto-fetch fires
+  # fetch_interest_packs exactly once on zero follows/zero applied packs.
+  test('test_ww_fyp1_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_ww_fyp1_gtk_real.py'],
+    timeout: 120)
 endif
   test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)
   test('test_event_explain', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_event_explain.py'], env: test_env, timeout: 120)
