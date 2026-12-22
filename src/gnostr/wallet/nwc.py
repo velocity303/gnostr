@@ -482,7 +482,14 @@ class NWCBackend(WalletBackend):
         return self._info
 
     def get_balance(self):
-        return self.call("get_balance")
+        res = self.call("get_balance")
+        # Real NIP-47 wallets answer with the balance under "balance"
+        # (msat) — "balance_msat" is gnostr's internal DTO key, not the
+        # wire key. Accept both spellings so spec-conformant wallets
+        # (LNbits / Alby Hub / Coinos) don't render as 0 sats.
+        if "balance_msat" not in res and "balance" in res:
+            res = dict(res, balance_msat=int(res["balance"]))
+        return res
 
     def make_invoice(self, amount_msat, description, expiry_s=None):
         params = {"amount_msat": amount_msat, "description": description}
