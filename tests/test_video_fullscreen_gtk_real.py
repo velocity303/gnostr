@@ -20,13 +20,18 @@ pipeline. This is the strategy's core safety assertion set (§6 Tier-2):
 
 Self-skips with exit 77 when gi/GTK4/Gst, videotestsrc, gtk4paintablesink,
 or a display is unavailable — so it is safe in the plain pytest step and
-only truly executes in the //51 flatpak CI step:
+only truly executes in the //51 flatpak CI step (ci.yaml runs it with
+`flatpak build` on the finished build dir — `flatpak-builder --run` needs
+/dev/fuse for its rofiles mount, absent in the act container):
 
-  xvfb-run -a flatpak-builder --run \
+  Xvfb :99 -screen 0 1280x720x24 &
+  export DISPLAY=:99
+  flatpak build --socket=x11 --share=ipc --device=all \
+    --env=DISPLAY="$DISPLAY" \
+    --env=GST_PLUGIN_PATH=/app/lib/gstreamer-1.0 \
+    --env=GIO_EXTRA_MODULES=/app/lib/gio/modules \
     --filesystem="$PWD" \
-    --env=PYTHONPATH="$PWD/src:/app/lib/python3.12/site-packages:/app/lib/python3.13/site-packages" \
-    build_dir tech.livingonlinux.gnostr.json \
-    python3 tests/test_video_fullscreen_gtk_real.py
+    build_dir python3 tests/test_video_fullscreen_gtk_real.py
 """
 
 import os

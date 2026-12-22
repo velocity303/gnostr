@@ -135,8 +135,26 @@ jobs:
           # deps + the gstreamer extension with videotestsrc/gtk4paintablesink).
           # A self-skip (exit 77) is a HARD failure here on purpose: the gate
           # must never silently hollow out if the runtime loses a plugin.
+          #
+          # flatpak-builder --run is NOT usable here: it mounts /app via
+          # rofiles-fuse, which needs /dev/fuse — absent in the act container
+          # ("fuse: device not found" -> "Build directory ... not initialized").
+          # Call flatpak build directly on the finished build dir (bubblewrap
+          # only) and pass the manifest's finish context explicitly.
+          # Xvfb runs without -auth: xvfb-run's Xauthority lives in host /tmp,
+          # which is private inside the sandbox.
           set -e
-          xvfb-run -a flatpak-builder --run \
+          Xvfb :99 -screen 0 1280x720x24 &
+          XVFB_PID=$!
+          trap 'kill $XVFB_PID 2>/dev/null' EXIT
+          for i in $(seq 1 40); do [ -e /tmp/.X11-unix/X99 ] && break; sleep 0.25; done
+          test -e /tmp/.X11-unix/X99
+          export DISPLAY=:99
+          flatpak build \
+            --socket=x11 --share=ipc --device=all \
+            --env=DISPLAY="$DISPLAY" \
+            --env=GST_PLUGIN_PATH=/app/lib/gstreamer-1.0 \
+            --env=GIO_EXTRA_MODULES=/app/lib/gio/modules \
             --filesystem="$PWD" \
-            build_dir tech.livingonlinux.gnostr.json \
+            build_dir \
             python3 tests/test_video_fullscreen_gtk_real.py
