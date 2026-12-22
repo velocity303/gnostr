@@ -1443,6 +1443,21 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         )
         g.add(row_cw)
 
+        # FEED-FILTER: machine-generated kind-1 notes (JSON heartbeats)
+        # are excluded in the DB queries behind this toggle (default ON).
+        row_machine = Adw.SwitchRow(
+            title="Hide machine-generated posts",
+            subtitle="Protocol chatter (JSON heartbeats, telemetry) is skipped",
+        )
+        row_machine.set_active(cs.shield_get("feed-hide-machine"))
+        row_machine.connect(
+            "notify::active",
+            lambda r, _ps: self._feed_filter_changed(
+                "feed-hide-machine", r.get_active()
+            ),
+        )
+        g.add(row_machine)
+
         # algofeed-v1 §10: ordering algorithm picker (all four rows; the
         # schema already accepts all four values, no migration). The
         # subtitle shows the SELECTED algorithm's one-liner.
