@@ -264,6 +264,13 @@ if xvfb_run.found() and gtk_python.found()
   test('test_longform_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_longform_gtk_real.py'],
     timeout: 120)
+  # Real-GTK article width harness (AW-BLOCKS): the reader built from a
+  # fixture 30023 carrying EVERY overflow vector (120-char URL, 200-char
+  # code-fence line, ASCII table, <img width=800>, nested quotes, base64
+  # blob) must audit ZERO min-width offenders at phone and desktop limits.
+  test('test_article_width_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_article_width_gtk_real.py'],
+    timeout: 120)
   # Real-GTK mute UX harness (mute-ux-v1): profile pill states + Undo toast
   # restore + muted-list manager rows/empty-state + Unmute-all confirm dialog.
   test('test_mute_ux_gtk_real', xvfb_run,

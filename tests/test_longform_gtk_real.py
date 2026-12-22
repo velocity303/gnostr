@@ -585,8 +585,12 @@ def main():
           repr([(n.get_label(), n.get_size_request()) for n in toggles]))
     if toggles:
         _click(toggles[0])
-        check("Show more expands the SAME label in place",
-              bool(body_labels) and "paragraph 23" in body_labels[0].get_text())
+        expanded = [n for n in _collect(page_long, lambda n: isinstance(n, Gtk.Label))
+                    if (n.get_text() or "").startswith("paragraph 0")]
+        check("Show more rebuilds the body blocks with the full text",
+              len(expanded) == 1 and "paragraph 23" in expanded[0].get_text()
+              and not expanded[0].get_text().endswith("…"),
+              repr([len(n.get_text() or "") for n in expanded]))
         check("toggle removes itself after expanding (one-way per page)",
               page_long.body_toggle is None and toggles[0].get_parent() is None
               and not [n for n in _collect(page_long,
