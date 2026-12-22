@@ -29,6 +29,8 @@ install_data(
     'compose_box.py',
     'failure_card.py',
     'invoice_card.py',
+    'qr.py',
+    'wallet_page.py',
     'find_people.py',
   ],
   install_dir: pkgdatadir / pkg_name / 'ui'

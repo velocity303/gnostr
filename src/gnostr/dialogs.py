@@ -14,6 +14,42 @@ from . import search_core, vocab
 from .util import collapse as collapse_util
 
 
+def _teardown_zap_backend(parent_window):
+    """ln-wallet-ux-v1 §1.4: drop the cached zap backend so the next use
+    rebuilds from the (possibly changed) stored NWC URI. Without this a
+    saved/removed connection keeps zaps and the Wallet page on a stale
+    socket (two websockets, split status)."""
+    backend = getattr(parent_window, "_zap_backend", None)
+    if backend is not None:
+        try:
+            backend.close()
+        except Exception:
+            pass
+        parent_window._zap_backend = None
+
+
+def _do_remove_nwc(window):
+    """§2.3 Remove flow core (module-level so tier-1 tests drive it with a
+    stub window + stub keyring). Keyring delete runs off-main; only on
+    success do we clear the rows + label, tear down the cached backend,
+    and toast. delete_uri() False => keyring unavailable: toast, change
+    nothing else."""
+    from gnostr.key_manager import NWCUriManager, run_off_main
+    from gnostr.wallet import budget as wallet_budget
+
+    def done(ok):
+        if not ok:
+            window.add_toast(Adw.Toast(title="Could not remove — keyring unavailable"))
+            return
+        wallet_budget.wallet_set("nwc-connection-label", "")
+        window.nwc_uri_row.set_text("")
+        window.nwc_label_row.set_text("")
+        _teardown_zap_backend(window.parent_window)
+        window.add_toast(Adw.Toast(title="Wallet connection removed"))
+
+    run_off_main(NWCUriManager.delete_uri, done)
+
+
 def app_version(app=None):
     """Release-pipeline-v1 §2.3: the version the About dialog shows.
 
@@ -905,10 +941,14 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
         save = Adw.ActionRow(title="Save wallet settings")
         box = Gtk.Box(spacing=6)
+        # LN-WALLET §2.3: Remove forgets the stored NWC URI (confirm-gated).
+        remove_btn = Gtk.Button(label="Remove")
+        remove_btn.connect("clicked", self._on_remove_nwc_clicked)
         test_btn = Gtk.Button(label="Test")
         test_btn.connect("clicked", self.on_test_nwc)
         save_btn = Gtk.Button(label="Save", css_classes=["suggested-action"])
         save_btn.connect("clicked", self.on_save_wallet_settings)
+        box.append(remove_btn)
         box.append(test_btn)
         box.append(save_btn)
         save.add_suffix(box)
@@ -972,6 +1012,26 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             group.add(row)
             self._zap_received_rows.append(row)
 
+    def _on_remove_nwc_clicked(self, _btn):
+        """§2.3: destructive confirm before forgetting the stored URI."""
+        dialog = Adw.AlertDialog(
+            heading="Remove wallet connection?",
+            body=(
+                "gnostr will forget this NWC connection string. "
+                "Your wallet itself is unaffected."
+            ),
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("remove", "Remove")
+        dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        dialog.connect(
+            "response",
+            lambda _d, response: _do_remove_nwc(self) if response == "remove" else None,
+        )
+        dialog.present(self.parent_window)
+
     def on_save_wallet_settings(self, _btn):
         from gnostr.wallet import budget as wallet_budget
         from gnostr.wallet.nwc_uri import NWCUriError, parse_nwc_uri
@@ -1006,6 +1066,9 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             if ok
             else Adw.Toast(title="Could not save (settings schema unavailable)")
         )
+        # §1.4 cache invalidation: a saved URI change must not leave zaps
+        # or the Wallet page on the stale websocket.
+        _teardown_zap_backend(self.parent_window)
 
     def on_test_nwc(self, _btn):
         """Async get_info round trip against the entered URI (spec §2.1)."""

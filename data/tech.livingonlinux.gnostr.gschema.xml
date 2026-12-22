@@ -126,6 +126,12 @@
 			<summary>Monthly zap budget in sats</summary>
 			<description>Client soft cap: the app blocks zap confirmations once the calendar month's recorded spend plus the next zap exceeds this. The wallet service enforces its own hard cap at connection mint time; keep this at or below it.</description>
 		</key>
+		<!-- LN-WALLET (ln-wallet-ux-v1 §6.4): camera QR button gate. -->
+		<key name="wallet-camera-qr" type="b">
+			<default>false</default>
+			<summary>Show the camera QR scanner on the Wallet page</summary>
+			<description>Hidden until the Librem 5 camera pipeline is phone-verified. Flip with: gsettings set tech.livingonlinux.gnostr wallet-camera-qr true</description>
+		</key>
 		<!-- Trust Shield (spec trust-shield-v1 §7): WoT spam collapse.
 		     trust-shield defaults FALSE — flag-off is byte-for-byte the
 		     pre-feature app (every consumer checks this first). -->

@@ -72,6 +72,11 @@ class Sidebar(Gtk.Box):
             # money-symbolic is absent from the GNOME runtime too;
             # GNOSTR-ICON pass 2026-12, app-local glyph, ATTRIBUTION.md).
             ("goals", "Goals", "gnostr-goal"),
+            # LN-WALLET (ln-wallet-ux-v1 §1.1): always visible — the
+            # not-configured state is a first-class onboarding page.
+            # gnostr-zap: app-local glyph (bare "money" stem has no
+            # symbolic counterpart in the runtime, see goals note).
+            ("wallet", "Wallet", "gnostr-zap"),
         ]
 
         for r_id, title, icon in items:

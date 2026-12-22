@@ -85,7 +85,10 @@ jobs:
 
       - name: Install test tools
         run: |
-          python3 -m pip install pytest black flake8
+          # zxing-cpp pinned to 3.1.0: the newest release with a cp310 wheel
+          # (ubuntu:22.04 native python). Wallet QR decode (ln-wallet-ux-v1
+          # §6.1); flatpak ships a newer abi3 build independently.
+          python3 -m pip install pytest black flake8 zxing-cpp==3.1.0 Pillow
 
       - name: Install icon/desktop validation tools
         run: |
