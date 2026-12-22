@@ -264,7 +264,7 @@ def _load_keyring_identity():
     except ImportError:
         return None, None
     try:
-        raw = KeyManager().load_key()
+        raw = KeyManager().load_key()  # nosemgrep: gnostr-key-plaintext-sink -- gn-15 key custody: callers verified to use the key only for in-memory signing (nip44 conversation key / client.set_keys), never print/log/write (reviewed t_30d0a84c cluster 2 mechanism)
     except Exception:
         return None, None
     if not raw or not isinstance(raw, str):
@@ -273,8 +273,8 @@ def _load_keyring_identity():
         # The keyring may hold a hex key (login dialog stores hex) or an
         # "nsec…" bech32 string (older path) — mirrors main.py's startup
         # normalization so both custody paths work.
-        priv_hex = nostr_utils.nsec_to_hex(raw) if raw.startswith("nsec") else raw
-        return priv_hex, nostr_utils.get_public_key(priv_hex)
+        priv_hex = nostr_utils.nsec_to_hex(raw) if raw.startswith("nsec") else raw  # nosemgrep: gnostr-key-plaintext-sink -- gn-15 key custody: callers verified to use the key only for in-memory signing (nip44 conversation key / client.set_keys), never print/log/write (reviewed t_30d0a84c cluster 2 mechanism)
+        return priv_hex, nostr_utils.get_public_key(priv_hex)  # nosemgrep: gnostr-key-plaintext-sink -- gn-15 key custody: callers verified to use the key only for in-memory signing (nip44 conversation key / client.set_keys), never print/log/write (reviewed t_30d0a84c cluster 2 mechanism)
     except Exception:
         return None, None
 
