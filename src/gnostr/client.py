@@ -85,6 +85,14 @@ DM_INITIATION_HARD_STOP_PER_HOUR = 30
 REQ_RATE_LIMIT = 18  # REQ messages per relay per second (18/s < 200/10s cap)
 REQ_BURST = 5  # burst allowance for a legitimate simultaneous fan-out
 REQ_DEDUP_WINDOW = 2.0  # s; same sub_id enqueued twice inside this window = 1 REQ
+# FEED-BACKOFF: reconnect REQ fan-out smoother. The on_open live-sub replay
+# used to hand every sub to the queue at once; a big follow list re-REQ'd
+# hundreds of subs in one burst and tripped quota relays (buzz admission:
+# 50 WS ops per 5 s per pubkey). At most REQ_FANOUT_RATE replay REQs leave
+# per relay per second; the rest drain on a GLib.timeout, queue capped
+# (drop-oldest). Publishes never ride this queue.
+REQ_FANOUT_RATE = 8  # replay REQs per relay per second
+REQ_FANOUT_QUEUE_CAP = 256  # per-relay smoother queue cap (drop-oldest, log once)
 
 # algofeed-v1 §5.1: SWEEP_INTERVAL_S — 15 min of decay error at the 12 h
 # half-life is 0.8 %, invisible. Bound the rank_sweep_worker cadence.
@@ -748,6 +756,23 @@ class NostrRelay(GObject.Object):
         self._sub_seq = 0
         self._budget_queue = []
         self._budget_parked = {}
+        # FEED-BACKOFF: relay-provided rate-limit backoff. A 'rate-limited:
+        # ... retry in Ns' OK/CLOSED records a per-relay deadline; REQs and
+        # EVENTs aimed at this relay while inside it are PARKED (coalesced,
+        # last wins) and replayed at expiry — the same park-then-replay shape
+        # as the NIP-42 auth parking above, keyed on the deadline instead of
+        # an AUTH OK. Per relay OBJECT (survives reconnects: that is the
+        # point — the storm is reconnect -> burst -> rate-limit -> reconnect).
+        self._rate_backoff_until = 0.0  # monotonic deadline (0 = inactive)
+        self._rate_pending_reqs = {}  # base sub_id -> filters (park order)
+        self._rate_pending_events = {}  # event_id -> event (park order)
+        self._rate_replay_source = None  # GLib.timeout id (one per relay)
+        # FEED-BACKOFF: reconnect REQ fan-out smoother (see REQ_FANOUT_RATE).
+        self._fanout_queue = []  # [(sub_id, filters)] waiting for a slot
+        self._fanout_window = 0.0  # monotonic start of the current 1 s window
+        self._fanout_sent = 0  # replay REQs released in the current window
+        self._fanout_source = None  # GLib.timeout id while draining
+        self._fanout_dropped = False  # drop-oldest logged once per overflow
 
     def _refill_tokens(self):
         now = time.monotonic()
@@ -823,6 +848,15 @@ class NostrRelay(GObject.Object):
                             h(ok[1], ok[2])
                     else:
                         parked = False
+                        if not ok[1]:
+                            # FEED-BACKOFF: a rejected OK carrying
+                            # 'rate-limited: ... retry in Ns' arms the
+                            # per-relay backoff deadline; later REQs/EVENTs
+                            # park until it expires. getattr guard (house
+                            # rule): ast-extracted fakes predate this seam.
+                            rl = getattr(self, "_note_rate_limit", None)
+                            if callable(rl):
+                                rl(ok[2])
                         if not ok[1] and gnostr.auth42.auth_required_reason(ok[2]):
                             # NIP-42 §4: an EVENT we just sent was rejected
                             # auth-required — park it for re-publish after
@@ -921,10 +955,15 @@ class NostrRelay(GObject.Object):
             # group > search > rank) so the budget admits the mandatory subs
             # first and the overflow optional subs park instead of the reverse.
             _lcls = getattr(self, "_live_cls", {})
+            # FEED-BACKOFF: replay through the fan-out smoother (at most
+            # REQ_FANOUT_RATE REQs/s per relay; the rest drain on a timer).
+            # getattr guard (house rule): ast-extracted relay fakes predate
+            # the smoother and keep the direct queue path.
+            _replay = getattr(self, "_replay_enqueue", self._enqueue)
             for sid, filters in sorted(
                 self.live_subs.items(), key=lambda kv: _lcls.get(kv[0], 0)
             ):
-                self._enqueue(sid, filters)
+                _replay(sid, filters)
             self.process_queue()
             self._flush_publish_queue()
             # NIP-42: the challenge token is single-use, so auth state is PER
@@ -1132,6 +1171,14 @@ class NostrRelay(GObject.Object):
                 self.wake()  # explicit activity: park ends, on_open replays
             return
 
+        # FEED-BACKOFF: inside an open rate-limit backoff window the REQ is
+        # PARKED (coalesced, last wins) instead of sent — live_subs already
+        # carries the filter above; the deadline replay re-enqueues. getattr
+        # guard (house rule): ast-extracted fakes predate this seam.
+        _pb = getattr(self, "_park_req_during_backoff", None)
+        if callable(_pb) and _pb(sub_id, filters):
+            return
+
         # req-budget-v1 §2.5: single admission gate at the REQ-send choke point.
         # plan_chunks runs first (n_chunks); a sub that does not fit the budget
         # is parked/queued here (NEVER sent into a full relay) and admitted when
@@ -1165,6 +1212,13 @@ class NostrRelay(GObject.Object):
         not two. The window is short so a deliberate later re-fetch (TTL
         expiry) still goes out."""
         sub_id = nip01_sub_id(sub_id)  # NIP-01: legal id on REQ and EOSE-close
+        # FEED-BACKOFF: inside an open rate-limit backoff window the REQ is
+        # PARKED (coalesced by sub_id, last wins) instead of queued — the
+        # deadline replay re-enqueues it. getattr guard (house rule):
+        # ast-extracted fakes predate this seam.
+        _pb = getattr(self, "_park_req_during_backoff", None)
+        if callable(_pb) and _pb(sub_id, filters):
+            return
         now = time.monotonic()
         if sub_id in self.queued_sub_ids:
             return
@@ -1254,6 +1308,13 @@ class NostrRelay(GObject.Object):
             if dropped_live is not None and callable(cb):
                 cb(self.url, base, reason, dropped_live)
 
+        if "rate-limited" in (reason or ""):
+            # FEED-BACKOFF: the CLOSED's 'retry in Ns' hint arms the per-relay
+            # backoff deadline (park, do not burst). getattr guard (house
+            # rule): ast-extracted fakes predate this seam.
+            rl = getattr(self, "_note_rate_limit", None)
+            if callable(rl):
+                rl(reason)
         if "rate-limited" in reason and not self._closed_notified:
             self._closed_notified = True
             print(f"⚠️ [{self.url}] rate-limited: {reason}")
@@ -1318,6 +1379,153 @@ class NostrRelay(GObject.Object):
         # an un-reopenable reason: no automatic re-REQ (issue #26 rule),
         # so the ONLY honest remaining move is to surface it.
         _notify()
+        return False
+
+    # --- FEED-BACKOFF: relay rate-limit backoff + reconnect fan-out smoother ---
+    # A quota relay answers our REQ burst with 'rate-limited: quota exceeded;
+    # retry in Ns' (buzz admission default: 50 WS ops per 5 s per pubkey).
+    # Two cooperating mechanisms, both per relay object:
+    #   1. BACKOFF: the hint arms a deadline; REQs/EVENTs aimed at the relay
+    #      inside it PARK (coalesced, last wins) and replay at expiry — the
+    #      NIP-42 auth-parking shape keyed on the deadline instead of an OK.
+    #   2. FAN-OUT: the on_open live-sub replay releases at most
+    #      REQ_FANOUT_RATE REQs/s; the rest drain on a GLib.timeout.
+    # Every entry point is getattr-guarded at its call sites so ast-extracted
+    # fakes in older suites run the pre-backoff path untouched (house rule).
+
+    def _note_rate_limit(self, message):
+        """A 'rate-limited:' OK/CLOSED: record the backoff deadline parsed
+        from its 'retry in Ns' hint (relay_quiet.rate_limit_backoff_s owns
+        the clamp/default) and arm the parked-frame replay at expiry.
+        Returns the backoff seconds, or None when the message is not a
+        rate-limit refusal (no state touched)."""
+        rq = getattr(gnostr, "relay_quiet", None)
+        parse = getattr(rq, "rate_limit_backoff_s", None) if rq is not None else None
+        if not callable(parse):
+            return None
+        secs = parse(message)
+        if secs is None:
+            return None
+        self._rate_backoff_until = time.monotonic() + float(secs)
+        if getattr(self, "_rate_replay_source", None) is not None:
+            try:
+                GLib.source_remove(self._rate_replay_source)
+            except Exception:
+                pass
+        self._rate_replay_source = GLib.timeout_add(
+            int(secs) * 1000, self._rate_replay_expired
+        )
+        print(f"[relay] {self.url} rate-limit backoff {secs}s: REQs/EVENTs park")
+        return secs
+
+    def _rate_backoff_active(self):
+        """True while inside the relay-provided backoff window. Self-clearing:
+        an expired deadline reads as inactive and drops the deadline, so no
+        state leaks across relays or across time."""
+        until = getattr(self, "_rate_backoff_until", 0.0)
+        if not until:
+            return False
+        if time.monotonic() >= until:
+            self._rate_backoff_until = 0.0
+            return False
+        return True
+
+    def _park_req_during_backoff(self, sub_id, filters):
+        """REQ park: coalesce by sub_id (last filters win). Returns True when
+        the REQ was parked (caller must not send/queue it)."""
+        if not self._rate_backoff_active():
+            return False
+        self._rate_pending_reqs[sub_id] = filters
+        return True
+
+    def _park_event_during_backoff(self, event_json):
+        """EVENT park: coalesce by event id (last wins). Returns True when
+        parked; an unsigned/id-less event cannot be tracked and is not parked."""
+        if not self._rate_backoff_active():
+            return False
+        eid = event_json.get("id") if isinstance(event_json, dict) else None
+        if not eid:
+            return False
+        self._rate_pending_events[eid] = event_json
+        return True
+
+    def _rate_replay_expired(self):
+        """Backoff deadline reached: clear the deadline and replay parked
+        EVENTs then REQs in park order (same replay shape as the AUTH-accepted
+        path: EVENTs go straight out, REQs rejoin live_subs and ride the
+        rate-limited queue). One-shot; re-arms only if a race parked more."""
+        self._rate_replay_source = None
+        self._rate_backoff_until = 0.0
+        while self._rate_pending_events and self.is_connected and self.ws:
+            eid = next(iter(self._rate_pending_events))
+            event = self._rate_pending_events[eid]
+            try:
+                self.ws.send(json.dumps(["EVENT", event]))
+                self._rate_pending_events.pop(eid, None)
+            except Exception:
+                break
+        for sid, filters in list(self._rate_pending_reqs.items()):
+            self._rate_pending_reqs.pop(sid, None)
+            # A snapshot sub must NOT join live_subs (it auto-closed at EOSE);
+            # a live sub rejoins so a later flap still replays it. Either way
+            # the REQ goes through the normal queue (backoff now expired).
+            if sid not in self.snapshot_ids:
+                self.live_subs.setdefault(sid, filters)
+            self._enqueue(sid, filters)
+        if self._rate_pending_events or self._rate_pending_reqs:
+            # A park raced the expiry (ws thread vs main thread): replay the
+            # remainder on the next tick instead of orphaning it.
+            self._rate_replay_source = GLib.timeout_add(100, self._rate_replay_expired)
+        return False
+
+    def _replay_enqueue(self, sub_id, filters):
+        """on_open live-sub replay through the per-relay smoother: at most
+        REQ_FANOUT_RATE REQs per second leave now; the rest wait in a bounded
+        queue drained by a GLib.timeout (drop-oldest past the cap, logged
+        once per overflow spell). Publishes never ride this path."""
+        now = time.monotonic()
+        if now - self._fanout_window >= 1.0:
+            self._fanout_window = now
+            self._fanout_sent = 0
+        if self._fanout_sent < REQ_FANOUT_RATE:
+            self._fanout_sent += 1
+            self._enqueue(sub_id, filters)
+            return
+        if len(self._fanout_queue) >= REQ_FANOUT_QUEUE_CAP:
+            self._fanout_queue.pop(0)
+            if not self._fanout_dropped:
+                self._fanout_dropped = True
+                print(
+                    f"[relay] {self.url} reconnect REQ queue full "
+                    f"({REQ_FANOUT_QUEUE_CAP}): dropping oldest"
+                )
+        self._fanout_queue.append((sub_id, filters))
+        if self._fanout_source is None:
+            self._fanout_source = GLib.timeout_add(
+                1000 // REQ_FANOUT_RATE, self._fanout_drain
+            )
+
+    def _fanout_drain(self):
+        """One drain tick: release one queued REQ when the current 1 s window
+        has room, re-arm while the queue is non-empty. A disconnected relay
+        keeps its queue — the next on_open replay re-enters through
+        _replay_enqueue and the queue dedup (queued_sub_ids) collapses it."""
+        self._fanout_source = None
+        if not self._fanout_queue:
+            return False
+        now = time.monotonic()
+        if now - self._fanout_window >= 1.0:
+            self._fanout_window = now
+            self._fanout_sent = 0
+        if self._fanout_sent < REQ_FANOUT_RATE:
+            self._fanout_sent += 1
+            sub_id, filters = self._fanout_queue.pop(0)
+            self._fanout_dropped = False
+            self._enqueue(sub_id, filters)
+        if self._fanout_queue and self._fanout_source is None:
+            self._fanout_source = GLib.timeout_add(
+                1000 // REQ_FANOUT_RATE, self._fanout_drain
+            )
         return False
 
     # --- NIP-42 AUTH state machine (spec nipw2026-1210-nip42-auth-v1) ---
@@ -1680,6 +1888,14 @@ class NostrRelay(GObject.Object):
         threading.Thread(target=_worker, daemon=True).start()
 
     def publish(self, event_json):
+        # FEED-BACKOFF: inside an open rate-limit backoff window the EVENT is
+        # PARKED (coalesced by id, last wins) and replayed at expiry — never
+        # dropped, never sent into a quota-capped relay. True = accepted for
+        # later; the OK arrives after the replay. getattr guard (house rule):
+        # ast-extracted fakes predate this seam.
+        _pe = getattr(self, "_park_event_during_backoff", None)
+        if callable(_pe) and _pe(event_json):
+            return True
         if not self.is_connected:
             # Relay not connected — surface it so the like flow is observable,
             # but rate-limited per relay: a disconnected relay used to print
@@ -1705,6 +1921,16 @@ class NostrRelay(GObject.Object):
         """Send EVENTs queued while this relay was down (DM-3 fallback path:
         a fallback relay is connected mid-retry and its send is queued until
         the socket opens)."""
+        # FEED-BACKOFF: a reconnect inside an open rate-limit backoff window
+        # must not burst the queued EVENTs — hand them to the backoff park
+        # (coalesced by id) and let the deadline replay send them. Events
+        # without an id cannot be tracked and stay queued for a later flush.
+        _act = getattr(self, "_rate_backoff_active", None)
+        _pe = getattr(self, "_park_event_during_backoff", None)
+        if callable(_act) and callable(_pe) and _act():
+            rest = [ev for ev in self.publish_queue if not _pe(ev)]
+            self.publish_queue[:] = rest
+            return
         while self.publish_queue and self.is_connected:
             event = self.publish_queue[0]
             try:

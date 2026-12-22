@@ -31,10 +31,20 @@ hot path (spec §5: "no new network calls on hot paths").
 GTK-free and clock-injectable so the whole table is testable without gi.
 """
 
+import re
 import time
 
 # One toast per relay per 10 min for rate-limited refusals (spec §5 row 4).
 RATE_LIMIT_TOAST_WINDOW_S = 600.0
+# FEED-BACKOFF: the same §5-row-4 bucket also carries the relay's backoff
+# hint ('rate-limited: quota exceeded; retry in Ns'). The toast behavior is
+# unchanged; the parsed hint additionally arms a per-relay backoff deadline
+# in the client (park, do not burst). N is clamped to [MIN, MAX]; a
+# rate-limit refusal with no parseable hint gets the default.
+RATE_LIMIT_RETRY_RE = re.compile(r"retry in (\d+)s")
+RATE_LIMIT_BACKOFF_DEFAULT_S = 5
+RATE_LIMIT_BACKOFF_MIN_S = 1
+RATE_LIMIT_BACKOFF_MAX_S = 30
 # req-budget-v1 §6.2: the subscription-path NOTICE surfacing shares this 10-min
 # per-relay window (same throttle QUIET5 introduced). The classification table is
 # SEPARATE (§6.3: publish-path vs subscription-path must not merge) — only the
@@ -92,6 +102,26 @@ def classify_sub_notice(message):
     ):
         return "sub_limit"
     return None
+
+
+def rate_limit_backoff_s(message):
+    """FEED-BACKOFF: seconds of backoff a rate-limit refusal asks for.
+
+    The §5-row-4 bucket ('rate-limited:' / '1:' / 'too many') additionally
+    carries a 'retry in Ns' hint on buzz-style relays. Returns the clamped
+    int seconds (RATE_LIMIT_BACKOFF_MIN_S..MAX_S; DEFAULT when the bucket
+    matches but no hint parses), or None when the message is not a
+    rate-limit refusal. Pure + clock-free: the caller owns the deadline.
+    """
+    if classify(message) != "rate_limit":
+        return None
+    m = RATE_LIMIT_RETRY_RE.search((message or "").lower())
+    if m:
+        return max(
+            RATE_LIMIT_BACKOFF_MIN_S,
+            min(RATE_LIMIT_BACKOFF_MAX_S, int(m.group(1))),
+        )
+    return RATE_LIMIT_BACKOFF_DEFAULT_S
 
 
 class RelayQuiet:
