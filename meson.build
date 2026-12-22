@@ -30,6 +30,8 @@ subdir('src')
 # dialogs.py opens <pkgdatadir>/gnostr/docs/tor-setup.md at runtime.
 # Must live here — meson's sandbox forbids install_data('../..') from src/.
 install_data('docs/tor-setup.md', install_dir: pkgdatadir / 'gnostr' / 'docs')
+# GNOSTR-AGT (gn-15): the agent contract ships beside the CLI it documents.
+install_data('docs/agent-contract.md', install_dir: pkgdatadir / 'gnostr' / 'docs')
 
 # Run unit tests via pytest (per-file targets for Builder granularity)
 pytest_prog = find_program('pytest', required: false)
