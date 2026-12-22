@@ -50,3 +50,23 @@ def test_build_reply_event_nip01_root_first_parent_last():
     assert etags == [["e", "R1"], ["e", "P1"]]
     # p-tags name root + parent authors.
     assert ["p", "rp"] in ptags and ["p", "pp"] in ptags
+
+
+# ---- NIP-30 emj tag (t_03708a62) ---------------------------------------------
+
+
+def test_build_reaction_event_nip30_emj_tag():
+    """NIP-30: an emoji reaction carries content = the emoji char and an
+    ["emj", ":shortcode:"] tag (colon-wrapped) AFTER the required e/p tags."""
+    ev = nostr_utils.build_reaction_event("pk", "evt", "author", "🔥", emj=":fire:")
+    assert ev["kind"] == 7
+    assert ev["content"] == "🔥"
+    assert ev["tags"] == [["e", "evt"], ["p", "author"], ["emj", ":fire:"]]
+
+
+def test_build_reaction_event_plain_like_has_no_emj_tag():
+    """Plain +/- likes are byte-compatible with pre-NIP-30 events: no emj tag."""
+    ev = nostr_utils.build_reaction_event("pk", "evt", "author", "+")
+    assert ev["tags"] == [["e", "evt"], ["p", "author"]]
+    ev2 = nostr_utils.build_reaction_event("pk", "evt", "author", "-")
+    assert ev2["tags"] == [["e", "evt"], ["p", "author"]]

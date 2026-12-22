@@ -295,6 +295,13 @@ if xvfb_run.found() and gtk_python.found()
   test('test_db_seeded_metrics_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_db_seeded_metrics_gtk_real.py'],
     timeout: 120)
+  # Real-GTK NIP-30 palette harness: a real PostWidget's like-button
+  # long-press opens the real emoji popover; a real button 'clicked' emits
+  # publish_reaction(content=emoji, emj=':fire:'), pops down, toasts, and
+  # never touches the heart counter; the tap path still sends plain '+'.
+  test('test_nip30_palette_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_nip30_palette_gtk_real.py'],
+    timeout: 120)
   # Real-GTK GNOSTR-EVI harness: the Explain-this-event dialog renders the
   # verdict, vocab kind, signer, Details drawer and raw JSON for a good and
   # a tampered event under real GTK.

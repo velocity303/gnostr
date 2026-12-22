@@ -4000,15 +4000,20 @@ class NostrClient(GObject.Object):
             tags.extend(extra_tags)
         return self._build_and_publish(1, content, tags, label="Post")
 
-    def publish_reaction(self, target_event_id, target_pubkey, content="+"):
-        """NIP-25: kind-7 reaction. content '+' adds, '-' removes/undo."""
+    def publish_reaction(self, target_event_id, target_pubkey, content="+", emj=None):
+        """NIP-25: kind-7 reaction. content '+' adds, '-' removes/undo.
+        NIP-30: for emoji content pass emj=':shortcode:' (colon-wrapped) to
+        add the matching emj tag; omitted for plain +/- exactly as before."""
         if not self.my_pubkey or not self._can_sign():
             print("❌ No signer backend loaded")
             return False
         event = gnostr.nostr_utils.build_reaction_event(
-            self.my_pubkey, target_event_id, target_pubkey, content
+            self.my_pubkey, target_event_id, target_pubkey, content, emj=emj
         )
-        return self._dispatch_signed(event, "Like" if content == "+" else "Unlike")
+        label = (
+            "Like" if content == "+" else ("Unlike" if content == "-" else "Reaction")
+        )
+        return self._dispatch_signed(event, label)
 
     def publish_repost(
         self, target_event_id, target_pubkey, target_kind=1, original_event=None

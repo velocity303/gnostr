@@ -10,6 +10,24 @@ from ..util.scroll_gate import ScrollGate
 from ..util import collapse as collapse_util
 from .. import nip36
 
+# NIP-30 emoji palette (engagement audit t_f330cafe item 6): long-press the
+# like button to pick one. content = the emoji char (every client and our own
+# tally read content; reaction_bucket/normalize_reaction_emoji strip VS16 so
+# authored and received ❤/❤️ share one bucket); the colon-wrapped shortcode
+# goes in the emj tag per NIP-30. Shortcodes are the common emoji-cheatsheet
+# names so other clients render them. Emoji reactions are ADDITIVE: NIP-30
+# has no retraction semantics, unlike the +/- heart toggle.
+REACTION_PALETTE = (
+    ("❤️", ":heart:"),
+    ("👍", ":+1:"),
+    ("😂", ":laughing:"),
+    ("🔥", ":fire:"),
+    ("🎉", ":tada:"),
+    ("👀", ":eyes:"),
+    ("👏", ":clap:"),
+    ("😢", ":cry:"),
+)
+
 
 class PostWidget(Adw.Bin):
     def __init__(
@@ -338,6 +356,15 @@ class PostWidget(Adw.Bin):
             self._liked = bool(self.main_window.db.user_reaction(event_id, my_pk))
             self._update_like_icon()
             self.btn_like.connect("clicked", self._on_like)
+            # NIP-30 (audit item 6): long-press the like button for the emoji
+            # palette. Same click+long-press coexistence on one button is
+            # already proven by btn_zap above; the tap keeps the +/- heart
+            # toggle. Built lazily in the handler (same contract as
+            # _card_menu: __init__ stays gesture-only for tier-1 mock-gi).
+            like_lp = Gtk.GestureLongPress()
+            like_lp.set_delay_factor(1.5)
+            like_lp.connect("pressed", lambda g, x, y: self._open_emoji_palette())
+            self.btn_like.add_controller(like_lp)
             if self.btn_zap is not None:
                 # Zap is wired for the hero too (see creation note above):
                 # the thread root must be zappable from the thread view.
@@ -577,6 +604,45 @@ class PostWidget(Adw.Bin):
         self._update_like_icon()
         cur = int(self.lbl_likes.get_label() or 0)
         self.lbl_likes.set_label(str(cur + (1 if self._liked else -1)))
+
+    # ------------------------------------------------------------------ #
+    # NIP-30 emoji palette (engagement audit t_f330cafe item 6)          #
+    # ------------------------------------------------------------------ #
+
+    def _open_emoji_palette(self):
+        """Long-press on the like button: popover palette anchored to it.
+        Built lazily on first use (same contract as _card_menu: __init__
+        stays gesture-only so tier-1 mock-gi tests never build popover
+        machinery). Emoji reactions are additive — no unlike path here."""
+        if getattr(self, "_emoji_palette", None) is None:
+            pop = Gtk.Popover()
+            pop.set_parent(self.btn_like)
+            grid = Gtk.Grid(column_spacing=4, row_spacing=0)
+            for i, (emoji, shortcode) in enumerate(REACTION_PALETTE):
+                btn = Gtk.Button(label=emoji, css_classes=["flat"])
+                btn.set_tooltip_text(shortcode)
+                btn.connect(
+                    "clicked",
+                    lambda _b, e=emoji, s=shortcode: self._publish_emoji_reaction(e, s),
+                )
+                grid.attach(btn, i % 4, i // 4, 1, 1)
+            pop.set_child(grid)
+            self._emoji_palette = pop
+        self._emoji_palette.popup()
+
+    def _publish_emoji_reaction(self, emoji, shortcode):
+        """Publish a NIP-30 kind-7: content = the emoji char, emj tag = the
+        colon-wrapped :shortcode:. The relay echo rides the live
+        reactions-updated path (client._handle_event) to refresh the card's
+        tally chip, so no optimistic local counter here (emoji never touch
+        the heart integer — EMOJI-TALLY decision)."""
+        client = self.main_window.client
+        ok = client.publish_reaction(self.event_id, self.pubkey, emoji, emj=shortcode)
+        self._emoji_palette.popdown()
+        if not ok:
+            self.main_window.add_toast(Adw.Toast(title="Failed to react"))
+            return
+        self.main_window.add_toast(Adw.Toast(title="Reacted %s" % emoji))
 
     def _on_repost(self, btn):
         if self._activation_gated(None):

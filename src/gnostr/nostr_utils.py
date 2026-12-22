@@ -316,11 +316,18 @@ def build_event(pubkey, kind, content, tags, created_at=None):
 
 
 def build_reaction_event(
-    pubkey, target_event_id, target_pubkey, content="+", created_at=None
+    pubkey, target_event_id, target_pubkey, content="+", created_at=None, emj=None
 ):
     """NIP-25: kind-7 reaction. content is a single char/emoji — '+' adds,
-    '-' removes/undo. Tags MUST be [["e", target_id], ["p", target_pubkey]]."""
+    '-' removes/undo. Tags MUST be [["e", target_id], ["p", target_pubkey]].
+    NIP-30: when content is an emoji, `emj` carries the FULL colon-wrapped
+    ':shortcode:' and is appended as an ["emj", ":shortcode:"] tag. Other
+    clients render it as the shortcode; our own tally reads content
+    (reaction_bucket / normalize_reaction_emoji), so the tag is purely for
+    interop and is omitted for plain +/- likes exactly as before."""
     tags = [["e", target_event_id], ["p", target_pubkey]]
+    if emj:
+        tags.append(["emj", emj])
     return build_event(pubkey, 7, content, tags, created_at)
 
 
