@@ -3019,7 +3019,10 @@ class VideoPlayer:
                 return None  # GIF expand-only row: not a seek row
             return pos_row
 
-        video._position_row = _locate_row()
+        # VID-S3: keep a row the stage already parked (enter can run before
+        # this timer starts); only locate lazily when nothing is saved yet.
+        if getattr(video, "_position_row", None) is None:
+            video._position_row = _locate_row()
 
         def update():
             pipe = video._pipeline

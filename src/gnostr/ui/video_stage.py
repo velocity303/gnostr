@@ -288,8 +288,7 @@ class VideoStage(Gtk.Overlay):
             self._unpark_position_row(box)
             box.set_hexpand(False)
             box.set_vexpand(False)
-            box.set_translate(0.0, 0.0)  # VID-S3: undo swipe parallax
-            box.set_opacity(1.0)
+            box.set_opacity(1.0)  # VID-S3: undo swipe fade
             current = box.get_parent()
             if current is not None:
                 current.remove(box)
@@ -377,6 +376,11 @@ class VideoStage(Gtk.Overlay):
         video_box.remove(row)
         self._bottom_holder.append(row)
         self._position_row = row
+        if video is not None:
+            # The renderer's position timer follows video._position_row —
+            # keep it pointing at the parked row even when the timer had
+            # not started yet at enter time.
+            video._position_row = row
 
     def _unpark_position_row(self, video_box):
         """Return the parked seek row into the card, right after the video
@@ -559,13 +563,14 @@ class VideoStage(Gtk.Overlay):
     def _on_drag_update(self, gesture, offset_x, offset_y):
         self._swipe_dy = offset_y
         if offset_y > 0 and self._staged_box is not None:
-            # Parallax dismissal preview: half-speed drop + gentle fade.
-            self._staged_box.set_translate(0.0, offset_y * 0.5)
+            # Dismissal preview: gentle fade as the drag drops. (No visual
+            # translate — GTK4 widgets expose no translate property and
+            # set_child_transform is not introspectable in the //51
+            # runtime; opacity is the real-API subset that works.)
             self._staged_box.set_opacity(max(0.5, 1.0 - offset_y / 600.0))
 
     def _on_drag_end(self, gesture, offset_x, offset_y):
         if self._staged_box is not None:
-            self._staged_box.set_translate(0.0, 0.0)
             self._staged_box.set_opacity(1.0)
         # Down-dominant drag past ~100px closes; anything less snaps back
         # and behaves like a tap (renderer's click handler reveals chrome).

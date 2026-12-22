@@ -93,6 +93,8 @@ class FakeBox:
         self.hexpand = False
         self.vexpand = False
         self.destroyed = False
+        self.child_transform = None
+        self.opacity = 1.0
 
     def get_parent(self):
         return self.parent
@@ -707,11 +709,11 @@ def test_swipe_past_threshold_closes_below_snaps_back():
 
     stage._on_exit = on_exit
 
-    # below threshold: parallax (half-speed preview) then snap back
+    # below threshold: fade preview then snap back
     stage._on_drag_update(None, 0, 40)
-    assert box.translate == (0, 20.0)
+    assert box.opacity < 1.0
     stage._on_drag_end(None, 0, 40)
-    assert box.translate == (0, 0.0)
+    assert box.opacity == 1.0
     assert closed == []
     assert stage.is_staged() is True
 

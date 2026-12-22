@@ -90,6 +90,8 @@ class FakeBox:
         self.hexpand = False
         self.vexpand = False
         self.destroyed = False
+        self.child_transform = None
+        self.opacity = 1.0
 
     def get_parent(self):
         return self.parent
