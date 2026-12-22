@@ -198,9 +198,13 @@ jobs:
             "share/icons/hicolor/symbolic/apps/gnostr-zap-symbolic.svg" \
             "share/icons/hicolor/128x128/apps/$APP.png" \
             "share/icons/hicolor/512x512/apps/$APP.png" \
-            "share/metainfo/$APP.metainfo.xml"; do
+            "share/appdata/$APP.appdata.xml"; do
             test -f "build_dir/files/$f" || { echo "MISSING flatpak artifact: $f"; exit 1; }
           done
           desktop-file-validate "build_dir/files/share/applications/$APP.desktop"
+          # flatpak-builder's cleanup stage renames
+          # share/metainfo/$APP.metainfo.xml -> share/appdata/$APP.appdata.xml
+          # (legacy appdata location; runtimes still scan it), so assert the
+          # post-rename path — CI run 957 caught the pre-rename guess.
           appstreamcli validate --no-net --explain \
-            "build_dir/files/share/metainfo/$APP.metainfo.xml"
+            "build_dir/files/share/appdata/$APP.appdata.xml"
