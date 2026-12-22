@@ -40,6 +40,7 @@ import gnostr.markup as markup
 import gnostr.nostr_utils as nostr_utils
 from gnostr import vocab
 from gnostr.util import collapse as collapse_util
+from gnostr.util import blocks as blocks_util
 
 _UI_DIR = os.path.normpath(
     os.path.join(
@@ -128,6 +129,7 @@ _NS = {
     # imports it as collapse_util; _READER_CAP reads DEFAULT_COLLAPSE_CHARS
     # from it), so the standalone namespace must carry the real module.
     "collapse_util": collapse_util,
+    "blocks_util": blocks_util,
 }
 
 # Module-level helpers the extracted methods reference (_render_card ->
@@ -525,6 +527,13 @@ def test_reader_renders_all_fields_for_fixture_event():
         extra["GLib"] = glib
         render = _class_method(_ARTICLES, "ArticleReaderPage", "_render_page",
                                extra)
+        # AW-BLOCKS Phase B: body painting moved into _build_blocks (one G13
+        # label per prose run); bind the real methods so the standalone fake
+        # paints real labels instead of MagicMock no-ops.
+        for _m in ("_clamp_width", "_build_blocks"):
+            setattr(fake, _m, types.MethodType(
+                _class_method(_ARTICLES, "ArticleReaderPage", _m, extra),
+                fake))
         render(fake)
     finally:
         for k, old in saved.items():
@@ -1403,6 +1412,12 @@ def test_reader_draft_mode_renders_banner_and_skips_comments():
     extra["GLib"] = glib
     render = _class_method(_ARTICLES, "ArticleReaderPage", "_render_page",
                            extra)
+    # AW-BLOCKS Phase B: body painting moved into _build_blocks (one G13
+    # label per prose run); bind the real methods so the draft body reaches
+    # a real set_markup instead of the MagicMock no-op.
+    for _m in ("_clamp_width", "_build_blocks"):
+        setattr(fake, _m, types.MethodType(
+            _class_method(_ARTICLES, "ArticleReaderPage", _m, extra), fake))
     render(fake)
     labels = [m.construct_kwargs["label"] for m in created
               if "label" in m.construct_kwargs]
