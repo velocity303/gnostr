@@ -161,6 +161,24 @@ def test_local_svgs_meet_symbolic_contract():
         ), f"{path.name}: symbolic icons may not use gradients/filters"
 
 
+def test_svg_roots_inside_flatpak_sniff_window():
+    # flatpak build-export validates every icon in the hicolor tree with
+    # flatpak-validate-icon, which sniffs the image format from a 256-byte
+    # window: if the '<svg' root tag starts beyond byte 256 the export fails
+    # with "is not a valid icon: Format not recognized" (CI run 954: a
+    # multi-line attribution comment between the XML declaration and the
+    # root pushed '<svg' to byte ~420 and the whole flatpak build died).
+    # Attribution prose belongs in ATTRIBUTION.md / <title>, not in a
+    # pre-root comment.
+    for path in sorted(ICON_ROOT.rglob("*.svg")):
+        offset = path.read_bytes().find(b"<svg")
+        assert 0 <= offset <= 256, (
+            f"{path.relative_to(ICON_ROOT)}: '<svg' root at byte {offset} — "
+            "flatpak-validate-icon only sniffs the first 256 bytes; move any "
+            "comment after the root element or into ATTRIBUTION.md"
+        )
+
+
 def test_symbolic_app_icon_mirrors_app_basename():
     # Family conventions rows 17/18: app icon = app-id.svg, symbolic =
     # app-id-symbolic.svg — both present, symbolic is the 16px variant.

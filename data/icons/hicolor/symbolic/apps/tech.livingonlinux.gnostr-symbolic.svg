@@ -1,9 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Gnostr app icon, symbolic variant: 16px monochrome silhouette mirroring
-     the brand ostrich shape in data/icons/hicolor/scalable/apps/. Root fill
-     is the Adwaita symbolic base (#2e3436) so GTK symbolic recoloring
-     adapts it to light AND dark themes. (The previous file here was a copy
-     of the full-color app icon — not a symbolic; see data/icons/ATTRIBUTION.md.) -->
 <svg width="16" height="16" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg">
     <title>Gnostr (symbolic)</title>
     <g fill="#2e3436">

@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- App-local nav glyph (sidebar Goals row; NIP-75 funding goals): bullseye.
-     16px canvas, Adwaita symbolic base fill (#2e3436) for light/dark
-     recoloring. Original artwork, MIT-licensed with the repo — see
-     data/icons/ATTRIBUTION.md. -->
 <svg width="16" height="16" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg">
     <title>Goals (symbolic)</title>
     <g fill="#2e3436">

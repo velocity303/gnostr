@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- App-local glyph for zaps (LN lighting payments): bolt. 16px canvas,
-     Adwaita symbolic base fill (#2e3436) for light/dark recoloring. Used
-     as the guaranteed fallback in the zap-button icon chain. Original
-     artwork, MIT-licensed with the repo — see data/icons/ATTRIBUTION.md. -->
 <svg width="16" height="16" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg">
     <title>Zap (symbolic)</title>
     <path id="Bolt" fill="#2e3436" d="M9.3,1 L3.6,9.2 L7.2,9.2 L6.2,15 L12.4,6.4 L8.6,6.4 L10.3,1 Z"/>
