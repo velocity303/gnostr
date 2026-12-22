@@ -65,9 +65,11 @@ def _kwargs(call):
     return {kw.arg: kw.value for kw in call.keywords if kw.arg}
 
 
-# The four labels strategy §4.1 puts under the G13 contract.
+# The four labels strategy §4.1 puts under the G13 contract. AW-BLOCKS
+# Phase B moved the reader body label into the block builder (_build_blocks
+# paints one G13 label per prose run); the contract itself is unchanged.
 _G13_LABELS = [
-    ("ArticleReaderPage", "_render_page", "content"),  # reader body
+    ("ArticleReaderPage", "_build_blocks", "content"),  # reader body prose run
     ("ArticleReaderPage", "_render_comments", "text"),  # comment body
     ("ArticlesPage", "_render_card", "title"),  # list-row title
     ("ArticlesPage", "_render_card", "summ"),  # list-row summary
@@ -149,6 +151,18 @@ def test_reader_scrolled_window_keeps_never_hpolicy():
     assert (
         "set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)" in body_src
     ), "reader ScrolledWindow must keep NEVER hpolicy / AUTOMATIC vpolicy"
+
+
+def test_code_block_viewport_is_the_only_horizontal_scroll():
+    """AW-BLOCKS §4.2: the horizontal scroll lives in the code viewport
+    ONLY — _build_blocks gives a fenced code block a ScrolledWindow with
+    AUTOMATIC hpolicy / NEVER vpolicy; everywhere else stays vertical-only."""
+    fn = _class_method("ArticleReaderPage", "_build_blocks")
+    body_src = ast.get_source_segment(_articles_source(), fn) or ""
+    assert body_src, "_build_blocks source segment missing"
+    assert (
+        "set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)" in body_src
+    ), "code block viewport must be the horizontal scroll (AUTOMATIC, NEVER)"
 
 
 def test_reader_cover_passes_explicit_width_hint():

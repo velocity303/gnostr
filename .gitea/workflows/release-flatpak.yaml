@@ -3,6 +3,12 @@ name: Release Flatpak
 # Tag-driven release build: push a tag like v0.3.0 and this workflow produces
 # amd64 + arm64 flatpak bundles and attaches them to the Gitea release for
 # that tag (download URLs: .../releases/download/<tag>/gnostr-<ver>-<arch>.flatpak).
+# Spec: docs/specs/release-pipeline-v1.md §3 (version gate, generated notes,
+# aggregate SHA256SUMS, x-app-version injection).
+#
+# §3.5: this workflow must NEVER push to the github remote. The GitHub mirror
+# sync is human-gated (spec §7); an unreviewed CI push there is exactly the
+# drift this spec removes.
 #
 # arm64 strategy: CROSS-BUILD, not emulation of the whole container. The
 # runner host has qemu-aarch64 binfmt registered with the F flag (persistent
@@ -52,12 +58,32 @@ jobs:
             flatpak flatpak-builder bubblewrap python3
           # actions/checkout@v4 is a node action — the bare ubuntu image has
           # no node (same bootstrap ci.yaml does before its checkout step).
-          curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+          curl -fsSL -o /tmp/nodesource_setup.sh https://deb.nodesource.com/setup_20.x
+          bash /tmp/nodesource_setup.sh
           apt-get install -y nodejs
 
       - uses: actions/checkout@v4
         with:
           token: ${{ secrets.TOKEN }}
+
+      - name: Version gate (release-pipeline-v1 §3.1)
+        # First gate that can read the source (checkout must precede it):
+        # fails red before any build work when the tag BASE != __version__
+        # (V1). Rev 2 (§3.1): BASE = tag with any trailing -rcN stripped, so
+        # the §2.1 rc->final promotion (two tags, one commit) passes both
+        # legs; only -rcN is sanctioned (-beta1 stays red) and __version__
+        # never carries an rc suffix (§2.2). The release PR bumps the mirror
+        # in the same commit (spec §2.2).
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME#v}"
+          BASE="${TAG%-rc*}"
+          SRC=$(python3 -c 'import re;print(re.search(r"__version__ = \"(.*)\"", open("src/gnostr/__init__.py").read()).group(1))')
+          if [ "$BASE" != "$SRC" ]; then
+            echo "::error::version gate: tag v$TAG (base $BASE) != __version__ $SRC — bump src/gnostr/__init__.py in the release commit (spec §2.2)"
+            exit 1
+          fi
+          echo "version gate OK: v$TAG (base $BASE) == __version__ $SRC"
 
       - name: Build flatpak bundle (${{ matrix.label }})
         run: |
@@ -71,6 +97,16 @@ jobs:
           flatpak-builder --disable-rofiles-fuse --force-clean \
             --arch=$ARCH --repo=repo build_dir \
             tech.livingonlinux.gnostr.json
+          # §3.4 x-app-version injection (build-time only, never committed).
+          # Deviation from the spec's literal "sed the manifest copy":
+          # flatpak-builder silently ignores unknown top-level manifest keys
+          # (no x-app-version handling anywhere in flatpak-builder), so
+          # sed-ing the manifest would be a no-op. The working injection
+          # point is the metadata file flatpak-builder generates into
+          # build_dir: `flatpak build-export` commits it verbatim (verified
+          # locally: x-app-version survives into the ostree commit metadata,
+          # where flatpak info / GNOME Software read it).
+          sed -i "/^\[Application\]/a x-app-version=${VERSION}" build_dir/metadata
           flatpak build-export --arch=$ARCH repo build_dir "$VERSION"
           # NOTE arg order: REPO FILE APP_ID BRANCH (arch goes in --arch only)
           flatpak build-bundle --arch=$ARCH repo \
@@ -84,6 +120,11 @@ jobs:
         run: |
           set -euo pipefail
           echo "repo=$GITHUB_REPOSITORY ref=$GITHUB_REF_NAME sha=$GITHUB_SHA url=$GITEA_URL"
+          # §3.2: -rc tags are prereleases; release notes are generated from
+          # the merged PRs. The body carries the verification one-liner (§3.3).
+          PRERELEASE=false
+          case "$GITHUB_REF_NAME" in *-rc*) PRERELEASE=true ;; esac
+          BODY="Verify downloads: put SHA256SUMS.txt and the .flatpak bundles in one directory, then run: sha256sum -c SHA256SUMS.txt"
           # Create-or-update: whichever arch finishes first creates the
           # release, the other appends its asset. Print status + body so a
           # scope/permission failure is visible in the log.
@@ -91,7 +132,7 @@ jobs:
             -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
             "$GITEA_URL/api/v1/repos/$GITHUB_REPOSITORY/releases" \
             -H "Content-Type: application/json" \
-            -d "{\"tag_name\":\"$GITHUB_REF_NAME\",\"name\":\"$GITHUB_REF_NAME\",\"draft\":false,\"prerelease\":false,\"target_commitish\":\"$GITHUB_SHA\"}") || true
+            -d "{\"tag_name\":\"$GITHUB_REF_NAME\",\"name\":\"$GITHUB_REF_NAME\",\"draft\":false,\"prerelease\":$PRERELEASE,\"generate_release_notes\":true,\"body\":\"$BODY\",\"target_commitish\":\"$GITHUB_SHA\"}") || true
           echo "create-release -> $(echo "$RESP" | tail -1)"
           echo "$RESP" | head -1 | head -c 300
           RELEASE_ID=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
@@ -115,3 +156,54 @@ jobs:
               "$GITEA_URL/api/v1/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" \
               | python3 -c "import json,sys; d=json.load(sys.stdin); print('uploaded:', d['name'], d['browser_download_url'])"
           done
+
+  checksums:
+    # §3.3 aggregate checksums: ONE SHA256SUMS.txt covering every bundle,
+    # published after BOTH arch jobs finish (needs: build). Per-file .sha256
+    # assets stay for back-compat. Bare filenames inside the file so
+    # `sha256sum -c SHA256SUMS.txt` works in the download directory (V2).
+    needs: build
+    runs-on: ubuntu-latest
+    container: ubuntu:22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Bootstrap toolchain
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y curl ca-certificates python3
+
+      - name: Publish SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          AUTH="Authorization: token ${{ secrets.GITHUB_TOKEN }}"
+          API="$GITEA_URL/api/v1/repos/$GITHUB_REPOSITORY"
+          RELEASE_ID=$(curl -s -H "$AUTH" "$API/releases/tags/$GITHUB_REF_NAME" \
+            | python3 -c "import json,sys; print(json.load(sys.stdin)['id'])")
+          echo "release id: $RELEASE_ID"
+          mkdir -p dl && cd dl
+          # every .flatpak asset of this release (per-file .sha256 skipped)
+          curl -sf -H "$AUTH" "$API/releases/$RELEASE_ID/assets" \
+            | python3 -c "import json,sys;[print(a['name'],a['browser_download_url']) for a in json.load(sys.stdin) if a['name'].endswith('.flatpak')]" \
+            > assets.txt
+          test -s assets.txt || { echo "::error::release has no .flatpak assets"; exit 1; }
+          while read -r name url; do
+            curl -sfL -o "$name" "$url"
+          done < assets.txt
+          sha256sum *.flatpak > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          cd ..
+          # replace stale asset from a previous run of the same tag
+          EXISTING=$(curl -sf -H "$AUTH" "$API/releases/$RELEASE_ID/assets" \
+            | python3 -c "import json,sys;[print(a['id'],a['name']) for a in json.load(sys.stdin)]" | awk '$2=="SHA256SUMS.txt"{print $1}' || true)
+          for id in $EXISTING; do
+            curl -sf -X DELETE -H "$AUTH" \
+              "$API/releases/$RELEASE_ID/assets/$id" > /dev/null || true
+          done
+          curl -sf -X POST -H "$AUTH" \
+            -F "attachment=@dl/SHA256SUMS.txt;filename=SHA256SUMS.txt" \
+            "$API/releases/$RELEASE_ID/assets" \
+            | python3 -c "import json,sys; d=json.load(sys.stdin); print('uploaded:', d['name'], d['browser_download_url'])"

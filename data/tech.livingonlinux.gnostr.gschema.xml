@@ -92,6 +92,17 @@
 			<summary>Collapse warning-tagged posts on the global feed</summary>
 			<description>Posts tagged 'content-warning' or 'spoiler' show the warning text and a Reveal button instead of the body. Turn off to always show them expanded.</description>
 		</key>
+		<!-- FEED-FILTER: machine-generated kind-1 notes (whole content is
+		     a JSON heartbeat: swarm/gateway telemetry) are hidden from the
+		     Global feed by default. Classifier: src/gnostr/feed_classify.py;
+		     flag stamped at ingestion (events.machine_note). The following
+		     and 'me' feeds are never gated - author intent there is the
+		     user's own. -->
+		<key name="feed-hide-machine" type="b">
+			<default>true</default>
+			<summary>Hide machine-generated posts on the global feed</summary>
+			<description>Protocol chatter published as notes (JSON heartbeats and telemetry) is skipped on the global feed. Turn off to see the whole firehose, machine posts included. Your own posts are never hidden.</description>
+		</key>
 		<!-- algofeed-v1 §10: Global feed ordering algorithm, local-only.
 		     All four values are live (pulse|liked|circle|filtered);
 		     unknown or unset values degrade to chronological.

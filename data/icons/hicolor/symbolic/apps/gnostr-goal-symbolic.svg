@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="16" height="16" viewBox="0 0 16 16" version="1.1" xmlns="http://www.w3.org/2000/svg">
+    <title>Goals (symbolic)</title>
+    <g fill="#2e3436">
+        <path id="Ring" fill-rule="evenodd" d="M1.5,8 a6.5,6.5 0 1,0 13,0 a6.5,6.5 0 1,0 -13,0 z M3.5,8 a4.5,4.5 0 1,1 9,0 a4.5,4.5 0 1,1 -9,0 z"/>
+        <circle id="Center" cx="8" cy="8" r="1.7"/>
+    </g>
+</svg>

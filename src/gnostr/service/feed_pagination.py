@@ -74,6 +74,36 @@ def _shield_hide_muted():
         return True
 
 
+def _shield_hide_machine():
+    """FEED-FILTER live-gate switch, read at arrival time (same tri-state
+    as database._machine_note_sql: feed-hide-machine GSettings, hard
+    fallback ON). Read per live event so a toggle flip takes effect on the
+    next heartbeat without a source rebuild."""
+    try:
+        from ..shield_settings import shield_get
+
+        return bool(shield_get("feed-hide-machine"))
+    except Exception:
+        return True
+
+
+def _global_accepts(row):
+    """FEED-FILTER live membership for every Global-family feed (plain,
+    pulse, filtered, liked, circle): kind-1 minus machine notes while the
+    hide-machine toggle is ON. The page queries already exclude flagged
+    rows via _machine_note_sql; without this gate a zone_presence heartbeat
+    arriving while the user watches the feed would prepend live and only
+    vanish on the next page load/rebind. The hydrated row carries the flag
+    (database._rows_to_events); legacy NULL rows lack the key and read
+    human, exactly like the queries' COALESCE. The 'me' feed keeps its own
+    accepts and is never gated - author intent there is the user's own."""
+    if row.get("kind") != 1:
+        return False
+    if row.get("machine_note") and _shield_hide_machine():
+        return False
+    return True
+
+
 class PulseFeedSource(FeedSource):
     """Community Pulse (algofeed-v1 §7.1): kind-1 posts ordered by the
     stored post_stats.score, keyset on (score, created_at, id) resolved
@@ -103,7 +133,7 @@ class PulseFeedSource(FeedSource):
                 }
             return rows
 
-        super().__init__("global", _fetch)
+        super().__init__("global", _fetch, accepts=_global_accepts)
 
 
 class FilteredFeedSource(FeedSource):
@@ -120,6 +150,7 @@ class FilteredFeedSource(FeedSource):
                 after=after,
                 hide_muted=_shield_hide_muted(),
             ),
+            accepts=_global_accepts,
         )
 
 
@@ -146,7 +177,7 @@ class LikedFeedSource(FeedSource):
                 }
             return rows
 
-        super().__init__("global", _fetch)
+        super().__init__("global", _fetch, accepts=_global_accepts)
 
 
 class CircleFeedSource(FeedSource):
@@ -172,7 +203,7 @@ class CircleFeedSource(FeedSource):
                 }
             return rows
 
-        super().__init__("global", _fetch)
+        super().__init__("global", _fetch, accepts=_global_accepts)
 
 
 def make_source(kind, db, owner_pubkey, ranking=None):
@@ -227,8 +258,13 @@ def make_source(kind, db, owner_pubkey, ranking=None):
             return CircleFeedSource(db, owner_pubkey)
         if ranking == "filtered":
             return FilteredFeedSource(db)
-        return FeedSource("global", lambda limit, before=None, after=None:
-                          _global(limit, before=before, after=after))
+        return FeedSource(
+            "global",
+            lambda limit, before=None, after=None: _global(
+                limit, before=before, after=after
+            ),
+            accepts=_global_accepts,
+        )
     if kind == "articles":
         # NIPW P1 longform (nipw2026-11-longform-v1): the opt-in article
         # section shares the FeedModel pagination; live 30023 arrivals

@@ -1,0 +1,389 @@
+"""FEED-FILTER: machine-generated kind-1 notes hidden from the Global
+feed (tier-1 mock-gi).
+
+Three layers under test: the pure classifier (feed_classify.
+is_machine_note), the ingestion flag (events.machine_note stamped in
+save_events), and the Global query exclusion behind the feed-hide-machine
+toggle (default ON). My/'me' feed is never gated - author intent there
+is the user's own.
+"""
+
+import ast
+import json
+import os
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from gnostr.database import Database
+from gnostr.feed_classify import is_machine_note
+from gnostr.service.feed_pagination import make_source
+
+# James' verbatim zone_presence heartbeat (the pollution this feature
+# exists for). The second example he sent is byte-identical; the padded
+# variant below covers the whitespace-tolerance half of the contract.
+ZONE_PRESENCE = (
+    '{"type":"zone_presence","zone":"7gS9HiiyJAlzX6DpcYoq","devicePk":'
+    '"0f92c4a4aab613ff051f2a6e9cde7d0d131faa576a11ffe175ab82b4715c501b",'
+    '"swarm":"70.162.9.155:4040","role":"gateway","relays":'
+    '["ws://10.0.30.44:7447"],"hostPlatform":"linux","serviceVersion":'
+    '"0.1.3","releaseChannel":"dev","releaseTrack":"local",'
+    '"releaseBranch":"feat/gateway-managed-webrtc-31","metrics":{"clients":0,'
+    '"cpuPct":50.0,"memPct":47.8,"memUsedMb":4816864,"memTotalMb":10075408,'
+    '"loadPct":50.0,"ts":1797872614000},"ts":1797872624000,"ttl":120}'
+)
+
+HUMAN_NOTE = "Just pulled a clean double shot on the rebuilt lever rig."
+
+MACHINE_PK = "aa" * 32
+HUMAN_PK = "bb" * 32
+
+
+def _ev(eid, content, kind=1, pubkey=MACHINE_PK, created_at=1700000000):
+    return {
+        "id": eid,
+        "pubkey": pubkey,
+        "created_at": created_at,
+        "kind": kind,
+        "content": content,
+        "tags": [],
+        "sig": "s" * 64,
+    }
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    import gnostr.database as gdb
+
+    class _GLib:
+        def get_user_data_dir(self):
+            return str(tmp_path)
+
+    monkeypatch.setattr(gdb, "GLib", _GLib())
+    return Database()
+
+
+@pytest.fixture
+def seeded_db(db):
+    """One human kind-1 note + one zone_presence heartbeat, both stored."""
+    db.save_events(
+        [
+            _ev("h" * 64, HUMAN_NOTE, pubkey=HUMAN_PK, created_at=1700000001),
+            _ev("m" * 64, ZONE_PRESENCE, pubkey=MACHINE_PK, created_at=1700000002),
+        ]
+    )
+    return db
+
+
+# -- classifier vectors --------------------------------------------------------
+
+
+def test_zone_presence_verbatim_is_machine():
+    assert is_machine_note(ZONE_PRESENCE) is True
+
+
+def test_zone_presence_padded_is_machine():
+    # the second example differed only in surrounding whitespace
+    assert is_machine_note("  \n" + ZONE_PRESENCE + "\n") is True
+
+
+def test_plain_text_note_is_human():
+    assert is_machine_note(HUMAN_NOTE) is False
+
+
+def test_json_note_with_long_prose_field_is_human():
+    body = "I wrote a long reflection about coffee and Linux. " * 10
+    assert len(body) > 280
+    assert is_machine_note(json.dumps({"type": "longform", "body": body})) is False
+
+
+def test_trivial_single_key_is_human():
+    assert is_machine_note('{"text":"hello"}') is False
+
+
+def test_repost_with_human_commentary_is_human():
+    # retweet-style JSON: serialized original event (exactly one marker
+    # key: pubkey) plus human commentary in content
+    repost = json.dumps(
+        {
+            "id": "cc" * 32,
+            "pubkey": "dd" * 32,
+            "created_at": 1700000000,
+            "kind": 1,
+            "tags": [["e", "ee" * 32]],
+            "content": "everyone really needs to read this thread!",
+        }
+    )
+    assert is_machine_note(repost) is False
+
+
+def test_two_marker_keys_is_machine():
+    assert is_machine_note('{"ttl":120,"ts":1797872624000}') is True
+
+
+def test_single_marker_key_is_human():
+    assert is_machine_note('{"ttl":120}') is False
+
+
+def test_non_string_type_needs_markers():
+    assert is_machine_note('{"type":5,"ttl":1}') is False
+
+
+def test_non_json_and_non_dict_are_human():
+    assert is_machine_note("{not json") is False
+    assert is_machine_note("[1, 2, 3]") is False
+    assert is_machine_note("") is False
+    assert is_machine_note(None) is False
+
+
+# -- ingestion flag ------------------------------------------------------------
+
+
+def test_ingestion_stamps_machine_note(db):
+    db.save_events(
+        [
+            _ev("m" * 64, ZONE_PRESENCE),
+            _ev("h" * 64, HUMAN_NOTE, pubkey=HUMAN_PK),
+        ]
+    )
+    flags = dict(db.conn.execute("SELECT id, machine_note FROM events").fetchall())
+    assert flags["m" * 64] == 1
+    assert flags["h" * 64] == 0
+
+
+def test_non_kind1_json_never_flagged(db):
+    # a kind-30023 article whose content is JSON stays unflagged: the
+    # classifier only gates kind-1 ingestion.
+    db.save_events([_ev("a" * 64, ZONE_PRESENCE, kind=30023)])
+    flag = db.conn.execute(
+        "SELECT machine_note FROM events WHERE id = ?", ("a" * 64,)
+    ).fetchone()[0]
+    assert flag == 0
+
+
+# -- Global query exclusion ----------------------------------------------------
+
+
+def _ids(rows):
+    return {r["id"] for r in rows}
+
+
+def test_global_hides_machine_when_on(seeded_db):
+    ids = _ids(seeded_db.get_feed_global(hide_machine=True))
+    assert ids == {"h" * 64}
+
+
+def test_global_shows_machine_when_off(seeded_db):
+    ids = _ids(seeded_db.get_feed_global(hide_machine=False))
+    assert ids == {"h" * 64, "m" * 64}
+
+
+def test_global_default_reads_toggle_default_on(seeded_db, monkeypatch):
+    # hard fallback (no GSettings) => _DEFAULTS => default ON
+    from gnostr import shield_settings as cs
+
+    monkeypatch.setattr(cs, "_settings", lambda: None)
+    assert cs.shield_get("feed-hide-machine") is True
+    assert _ids(seeded_db.get_feed_global()) == {"h" * 64}
+
+
+def test_me_feed_never_gated(seeded_db):
+    # author intent in the 'me' feed is the user's own - machine notes
+    # by the owner stay visible even with the filter ON
+    ids = _ids(seeded_db.get_feed_global(pubkey=MACHINE_PK, hide_machine=True))
+    assert ids == {"m" * 64}
+
+
+def test_pulse_hides_machine_when_on_and_shows_off(seeded_db):
+    assert _ids(seeded_db.get_feed_pulse(hide_machine=True)) == {"h" * 64}
+    assert _ids(seeded_db.get_feed_pulse(hide_machine=False)) == {
+        "h" * 64,
+        "m" * 64,
+    }
+
+
+def test_liked_hides_machine_when_on_and_shows_off(seeded_db):
+    assert _ids(seeded_db.get_feed_liked(hide_machine=True)) == {"h" * 64}
+    assert _ids(seeded_db.get_feed_liked(hide_machine=False)) == {
+        "h" * 64,
+        "m" * 64,
+    }
+
+
+def test_filtered_hides_machine_when_on_and_shows_off(seeded_db):
+    # the spam heuristic needs the author to have follows
+    seeded_db.save_contacts(MACHINE_PK, [HUMAN_PK])
+    seeded_db.save_contacts(HUMAN_PK, [MACHINE_PK])
+    assert _ids(seeded_db.get_feed_filtered(hide_machine=True)) == {"h" * 64}
+    assert _ids(seeded_db.get_feed_filtered(hide_machine=False)) == {
+        "h" * 64,
+        "m" * 64,
+    }
+
+
+def test_circle_hides_machine_when_on_and_shows_off(seeded_db):
+    # Trusted Circle: owner 'oo' follows 'mid', 'mid' follows MACHINE_PK
+    owner = "oo" * 32
+    mid = "mm" * 32
+    seeded_db.save_contacts(owner, [mid])
+    seeded_db.save_contacts(mid, [MACHINE_PK, HUMAN_PK])
+    assert _ids(seeded_db.get_feed_circle(owner, hide_machine=True)) == {"h" * 64}
+    assert _ids(seeded_db.get_feed_circle(owner, hide_machine=False)) == {
+        "h" * 64,
+        "m" * 64,
+    }
+
+
+def test_legacy_null_machine_note_rows_stay_visible(db):
+    # pre-migration rows carry NULL machine_note; COALESCE keeps them
+    db.save_events([_ev("l" * 64, HUMAN_NOTE, pubkey=HUMAN_PK)])
+    db.conn.execute("UPDATE events SET machine_note = NULL WHERE id = ?", ("l" * 64,))
+    db.conn.commit()
+    assert _ids(db.get_feed_global(hide_machine=True)) == {"l" * 64}
+
+
+# -- live-prepend gate (FEED-FILTER follow-up) ---------------------------------
+# The page queries above exclude flagged rows; this section pins the LIVE
+# path: a heartbeat arriving while the user watches the feed must not
+# prepend (toggle ON), must prepend (OFF), and the 'me' feed is never
+# gated. Both live paths (single event in on_event_received, coalesced
+# batch in _live_flush) decide membership through FeedSource.accepts, and
+# the batch path additionally through main._live_accept_prepend - which is
+# ast-extracted below and driven with a real source + recording fakes.
+
+_MAIN_PATH = os.path.normpath(
+    os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "src", "gnostr", "main.py"
+    )
+)
+
+
+def _main_method(name):
+    """ast-extract MainWindow.<name> from main.py source (house pattern,
+    cf. tests/test_dm_ui_wiring._class_method): the imported MainWindow is
+    a Mock under conftest's gi mocks, so the real body must be compiled
+    from source."""
+    src = open(_MAIN_PATH, encoding="utf-8").read()
+    tree = ast.parse(src)
+    cls = next(
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "MainWindow"
+    )
+    fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    ns = {"time": time}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), _MAIN_PATH, "exec"), ns)
+    return ns[name]
+
+
+class _LiveHarness:
+    """Fake MainWindow self for _live_accept_prepend: real FeedSource under
+    test, recording feed_model/feed_view. No is_live on the model (absent
+    => treated live); _freshness_hold pinned in the past so kept rows
+    reach prepend_new instead of the buffered path."""
+
+    def __init__(self, source):
+        self.prepended = []
+        self.buffered = []
+        self._model = SimpleNamespace(
+            source=source, prepend_new=self._prepend, at_top=True
+        )
+        self.feed_view = SimpleNamespace(
+            feed_model=self._model,
+            buffered_new=self.buffered.append,
+            flush_new=lambda: None,
+        )
+        self._freshness_hold = time.monotonic() - 10
+
+    def _prepend(self, rows):
+        self.prepended.extend(rows)
+        return len(rows)
+
+    def __call__(self, rows):
+        _main_method("_live_accept_prepend")(self, rows)
+
+
+def _machine_toggle(monkeypatch, value):
+    """Deterministic feed-hide-machine: None routes through the hard
+    fallback (_DEFAULTS => ON); True/False via a fake Gio.Settings."""
+    from gnostr import shield_settings as cs
+
+    if value is None:
+        monkeypatch.setattr(cs, "_settings", lambda: None)
+    else:
+        monkeypatch.setattr(
+            cs, "_settings", lambda: SimpleNamespace(get_boolean=lambda key: value)
+        )
+
+
+def test_hydrated_rows_surface_machine_note(seeded_db):
+    # the live gate reads the flag off the hydrated row; position 10 in
+    # _rows_to_events must surface it (0 for human, 1 for flagged)
+    assert seeded_db.get_event_by_id("m" * 64)["machine_note"] == 1
+    assert seeded_db.get_event_by_id("h" * 64)["machine_note"] == 0
+
+
+def test_live_global_source_drops_machine_note_when_on(seeded_db, monkeypatch):
+    _machine_toggle(monkeypatch, None)  # hard fallback = default ON
+    src = make_source("global", seeded_db, "oo" * 32)
+    assert src.accepts(seeded_db.get_event_by_id("m" * 64)) is False
+    assert src.accepts(seeded_db.get_event_by_id("h" * 64)) is True
+
+
+def test_live_global_source_keeps_machine_note_when_off(seeded_db, monkeypatch):
+    _machine_toggle(monkeypatch, False)
+    src = make_source("global", seeded_db, "oo" * 32)
+    assert src.accepts(seeded_db.get_event_by_id("m" * 64)) is True
+
+
+def test_live_ranked_global_sources_gate_too(seeded_db, monkeypatch):
+    # pulse/filtered/liked/circle page queries already exclude flagged
+    # rows; their live accepts must match
+    _machine_toggle(monkeypatch, None)
+    machine = seeded_db.get_event_by_id("m" * 64)
+    for kw in (
+        {},
+        {"ranking": "pulse"},
+        {"ranking": "filtered"},
+        {"ranking": "liked"},
+        {"ranking": "circle"},
+    ):
+        src = make_source("global", seeded_db, "oo" * 32, **kw)
+        assert src.accepts(machine) is False, kw
+
+
+def test_live_me_feed_never_gated(seeded_db, monkeypatch):
+    _machine_toggle(monkeypatch, None)
+    src = make_source("me", seeded_db, MACHINE_PK)
+    assert src.accepts(seeded_db.get_event_by_id("m" * 64)) is True
+
+
+def test_live_legacy_null_row_still_accepted(seeded_db, monkeypatch):
+    # pre-migration NULL flag: hydrated row lacks the key entirely and
+    # reads human, matching the queries' COALESCE(machine_note, 0)
+    _machine_toggle(monkeypatch, None)
+    seeded_db.conn.execute(
+        "UPDATE events SET machine_note = NULL WHERE id = ?", ("m" * 64,)
+    )
+    seeded_db.conn.commit()
+    row = seeded_db.get_event_by_id("m" * 64)
+    assert "machine_note" not in row
+    assert make_source("global", seeded_db, "oo" * 32).accepts(row) is True
+
+
+def test_live_prepend_path_drops_machine_note_when_on(seeded_db, monkeypatch):
+    # full decision path: the flagged row never reaches prepend_new, and
+    # a pure-machine batch is dropped silently (no buffered count either)
+    _machine_toggle(monkeypatch, None)
+    h = _LiveHarness(make_source("global", seeded_db, "oo" * 32))
+    h([seeded_db.get_event_by_id("m" * 64)])
+    assert h.prepended == [] and h.buffered == []
+    # a mixed batch keeps only the human row
+    h([seeded_db.get_event_by_id("h" * 64), seeded_db.get_event_by_id("m" * 64)])
+    assert [r["id"] for r in h.prepended] == ["h" * 64]
+
+
+def test_live_prepend_path_keeps_machine_note_when_off(seeded_db, monkeypatch):
+    _machine_toggle(monkeypatch, False)
+    h = _LiveHarness(make_source("global", seeded_db, "oo" * 32))
+    h([seeded_db.get_event_by_id("m" * 64)])
+    assert [r["id"] for r in h.prepended] == ["m" * 64]

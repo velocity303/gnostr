@@ -5,7 +5,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk, Pango
+from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
 import gnostr.nostr_utils as nostr_utils
 from gnostr.key_manager import KeyManager
@@ -48,6 +48,30 @@ def _do_remove_nwc(window):
         window.add_toast(Adw.Toast(title="Wallet connection removed"))
 
     run_off_main(NWCUriManager.delete_uri, done)
+
+
+def app_version(app=None):
+    """Release-pipeline-v1 §2.3: the version the About dialog shows.
+
+    Prefers ``Gio.Application.get_application_version()`` — the release
+    build injects ``x-app-version`` into the flatpak metadata (§3.4), and
+    anything that surfaces it onto the application object lands here for
+    free — falling back to the in-repo ``__version__`` mirror, which the
+    CI version gate (§3.1) keeps equal to the tag for every released
+    build. Lazy import of ``__version__`` avoids any package-init ordering
+    question (dialogs is imported from main, which __init__ imports).
+    """
+    try:
+        if app is None:
+            app = Gio.Application.get_default()
+        v = app.get_application_version() if app is not None else None
+    except Exception:
+        v = None
+    if v:
+        return v
+    from . import __version__
+
+    return __version__
 
 
 class RelayPreferencesWindow(Adw.PreferencesWindow):
@@ -100,6 +124,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
         self._build_account_group()
         self._build_welcome_group()
+        self._build_about_group()
         self._build_relay_page()
         self._build_upload_group(self.media_page)
         self._build_feed_display_group(self.media_page)
@@ -175,6 +200,30 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.key_health_row.add_suffix(bb)
         gk.add(self.key_health_row)
         self._refresh_key_health()
+
+    def _build_about_group(self):
+        """Release-pipeline-v1 §2.3: the About surface. The row shows the
+        version inline and opens the native Adw.AboutDialog (libadwaita
+        1.5+; Platform//51 ships 1.10)."""
+        g = Adw.PreferencesGroup(title="About")
+        self.account_page.add(g)
+        row = Adw.ActionRow(title="About gnostr", subtitle=app_version())
+        row.set_activatable(True)
+        row.connect("activated", self.on_about_clicked)
+        row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        g.add(row)
+
+    def on_about_clicked(self, *_a):
+        dialog = Adw.AboutDialog(
+            application_icon="tech.livingonlinux.gnostr",
+            application_name="gnostr",
+            version=app_version(),
+            developer_name="LivingOnLinux",
+            license_type=Adw.LicenseType.MIT,
+            website="https://github.com/velocity303/gnostr",
+            issue_url="https://github.com/velocity303/gnostr/issues",
+        )
+        dialog.present(self)
 
     def _refresh_key_health(self):
         """Same copy as the sidebar label had (P3 #16); the sidebar trim
@@ -1457,6 +1506,21 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         )
         g.add(row_cw)
 
+        # FEED-FILTER: machine-generated kind-1 notes (JSON heartbeats)
+        # are excluded in the DB queries behind this toggle (default ON).
+        row_machine = Adw.SwitchRow(
+            title="Hide machine-generated posts",
+            subtitle="Protocol chatter (JSON heartbeats, telemetry) is skipped",
+        )
+        row_machine.set_active(cs.shield_get("feed-hide-machine"))
+        row_machine.connect(
+            "notify::active",
+            lambda r, _ps: self._feed_filter_changed(
+                "feed-hide-machine", r.get_active()
+            ),
+        )
+        g.add(row_machine)
+
         # algofeed-v1 §10: ordering algorithm picker (all four rows; the
         # schema already accepts all four values, no migration). The
         # subtitle shows the SELECTED algorithm's one-liner.
@@ -1969,6 +2033,7 @@ class ExportKeyDialog(Adw.Window):
             from gnostr.nip49 import nip49_encrypt
 
             try:
+                # nosemgrep: gnostr-key-plaintext-sink -- NIP-49 backup export; encrypted before write (t_93c7f800)
                 nsec_hex = KeyManager.load_key()
                 return nip49_encrypt(nsec_hex, p1) if nsec_hex else None
             except Exception:

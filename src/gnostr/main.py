@@ -15,13 +15,14 @@ from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
 from .key_manager import KeyManager, load_key_async
-from .renderer import ContentRenderer, ImageLoader, VideoPlayer
+from .renderer import ContentRenderer, ImageLoader, VideoPlayer, _vlog
 from .service.feed_model import follow_set_is_empty
 from .ui import nav as nav_util
 from .ui.feed_view import FeedView
 from .ui.post_widget import CWStubWidget, PostWidget, TrustStubWidget
 from .ui.sidebar import Sidebar
 from .ui.video_stage import VideoStage
+from .ui.image_stage import ImageViewStage
 from .util import collapse as collapse_util
 
 # Ensure package imports work when run as __main__
@@ -192,9 +193,26 @@ class MainWindow(Adw.ApplicationWindow):
         # enter(); the exit button routes through VideoPlayer.stage_exit.
         self.stage_overlay = Gtk.Overlay()
         self.stage_overlay.set_child(self._root_box)
-        self.video_stage = VideoStage(on_exit=lambda: VideoPlayer.stage_exit(self))
+        self.video_stage = VideoStage(
+            on_exit=lambda: VideoPlayer.stage_exit(self),
+            # VID-S3: play/pause moved to the stage chrome button — it
+            # drives the same toggle_play path the card frame tap used.
+            on_toggle_play=lambda: VideoPlayer.stage_toggle_play(self),
+        )
         self.stage_overlay.add_overlay(self.video_stage)
+
+        # IMGZOOM: fullscreen image viewer — same overlay slot as the video
+        # stage (added after it so it paints on top), hidden until a tap on
+        # an inline image opens it.
+        self.image_stage = ImageViewStage()
+        self.stage_overlay.add_overlay(self.image_stage)
         self.toast_overlay.set_child(self.stage_overlay)
+        # VID-S2: idle-inhibit bookkeeping — MainWindow owns the single IDLE
+        # inhibit while the stage shows a playing video (screen must not
+        # blank mid-playback). Renderer calls _sync_video_idle_inhibit on
+        # stage enter/exit and staged play/pause transitions.
+        self._video_inhibit_held = False
+        self._video_inhibit_token = None
 
         # 2. Main Stack (inside the root box, below the banner)
         # vexpand is REQUIRED: Gtk.Box gives slack space only to vexpand
@@ -352,6 +370,44 @@ class MainWindow(Adw.ApplicationWindow):
         self._freshness_hold = 0.0
         self._freshness_pulled = False
 
+    def _sync_video_idle_inhibit(self):
+        """VID-S2: hold a Gtk.Application IDLE inhibit while the VideoStage
+        is showing a live, playing video, and release it whenever the stage
+        is hidden, the video is paused, or its pipeline is gone.
+
+        Idempotent — safe to call from every staged play/pause transition
+        (renderer routes them here via video._video_state_cb). Phosh uses
+        the same Application-level inhibit, so phone screen-blank policy is
+        covered without any platform-specific branch.
+        """
+        app = self.get_application()
+        if app is None:
+            return
+        stage = getattr(self, "video_stage", None)
+        playing = False
+        if stage is not None and stage.is_staged():
+            video = stage.staged_video()
+            if (
+                video is not None
+                and getattr(video, "_pipeline", None) is not None
+                and getattr(video, "_is_playing", False)
+            ):
+                playing = True
+        if playing and not self._video_inhibit_held:
+            # inhibit() returns an opaque token; uninhibit() takes THAT
+            # token (GTK4 signature: uninhibit(token), not
+            # uninhibit(window, flags)) — keep it for the release path.
+            self._video_inhibit_token = app.inhibit(
+                self, Gtk.ApplicationInhibitFlags.IDLE, "video playing"
+            )
+            self._video_inhibit_held = True
+            _vlog("🎬 [VID-S2] idle inhibit HELD (video playing)")
+        elif not playing and self._video_inhibit_held:
+            app.uninhibit(self._video_inhibit_token)
+            self._video_inhibit_token = None
+            self._video_inhibit_held = False
+            _vlog("🎬 [VID-S2] idle inhibit RELEASED")
+
     def detect_display_metrics(self):
         is_phone = False
         try:
@@ -374,6 +430,14 @@ class MainWindow(Adw.ApplicationWindow):
                     ImageLoader.MAX_WIDTH = 800
         except Exception:
             ImageLoader.MAX_WIDTH = 800
+        # VID-S3 (strategy Option D): detach-to-window is a desktop-only
+        # affordance — Phosh never sees the button. Same form-factor signal
+        # the vocab defaults below use. Guarded because this method is
+        # ast-extracted onto minimal stubs in tests (and stays robust if
+        # metrics are ever probed before the stage is built).
+        stage = getattr(self, "video_stage", None)
+        if stage is not None:
+            stage.set_detach_available(not is_phone)
         # NIPW-UA vocabulary pass: first-run form-factor defaults
         # (desktop ON / mobile OFF), applied exactly once per install.
         vocab.ensure_defaults(is_phone=is_phone)
@@ -2603,6 +2667,9 @@ class GnostrApp(Adw.Application):
             # VID-S1: VideoStage backdrop — near-opaque black so the expanded
             # video reads as the only content (letterbox bars included).
             ".video-stage-backdrop { background-color: rgba(0, 0, 0, 0.96); }"
+            # IMGZOOM: image viewer backdrop — same near-opaque black as the
+            # video stage so images read as the only content.
+            ".image-stage-backdrop { background-color: rgba(0, 0, 0, 0.96); }"
             # DRAFTS-ACCENT: libadwaita flattens headerbar buttons
             # (button.flat), so a bare .suggested-action there renders
             # white-on-transparent (measured on Librem 5). Re-assert the

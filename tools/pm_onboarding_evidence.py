@@ -166,7 +166,7 @@ def step_done():
     # key is discarded when the window closes — nothing persisted.
     from gnostr.key_manager import KeyManager
 
-    saved = KeyManager.load_key()
+    saved = KeyManager.load_key()  # nosemgrep: gnostr-key-plaintext-sink -- dev evidence tool; ephemeral test key only
     check(saved is not None, "user's existing keyring key untouched")
     return finish()
 

@@ -294,6 +294,7 @@ class _FakeClient:
         self._drop_log_ts = 0.0
         self._log_lines = []
         self._verify_queue = queue.Queue(maxsize=4096)
+        self._verify_pending = 0  # GNOSTR-AGT: mirrors client counter
         self._verify_worker = object()  # sentinel: never start a real thread
         self._verify_worker_lock = threading.Lock()
 

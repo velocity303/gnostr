@@ -123,6 +123,28 @@ class FindPeopleView(Gtk.Box):
             "profile-updated", self._on_profile_updated
         )
         self.connect("destroy", self._cleanup)
+        # WW-FYP-1 (James 2026-12-16): first boot must GUIDE, not ask — a
+        # brand-new account lands on packs already populating. Runs after
+        # the pack-event handler is connected so a fast relay answer still
+        # lands in this view; the manual Load button stays as the retry.
+        self._maybe_autoload_packs()
+
+    def _maybe_autoload_packs(self):
+        """Auto-fetch packs exactly when the page would otherwise be empty:
+        zero follows AND zero applied packs. Every other account keeps the
+        manual Load button as the retry affordance and sees no behavior
+        change. Probe failure == unknown state: stay conservative, leave
+        the manual affordance alone."""
+        try:
+            follows = []
+            if self.client.db and self.client.my_pubkey:
+                follows = self.client.db.get_following_list(self.client.my_pubkey) or []
+            applied = self.client.get_applied_packs() or {}
+        except Exception:
+            return
+        if follows or applied:
+            return
+        self._on_load_packs()
 
     def _cleanup(self, *_):
         for h in (self._pack_handler, self._profile_handler):

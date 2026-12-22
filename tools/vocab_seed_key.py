@@ -19,4 +19,4 @@ if res is not None:
 from gnostr.key_manager import KeyManager  # noqa: E402
 
 KeyManager.save_key(secrets.token_hex(32))
-print("seeded:", bool(KeyManager.load_key()))
+print("seeded:", bool(KeyManager.load_key()))  # nosemgrep: gnostr-key-plaintext-sink -- dev seed tool; ephemeral test key only

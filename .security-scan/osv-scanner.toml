@@ -1,0 +1,12 @@
+# osv-scanner config for gnostr (installed at .security-scan/osv-scanner.toml).
+# Every ignore is a reviewed risk acceptance with a reason and a review date —
+# unignored findings gate the build (see docs/review-t_30d0a84c.md).
+
+[[IgnoredVulns]]
+id = "GHSA-wj6h-64fc-37mp"
+reason = """ecdsa Minerva timing side-channel (CVSS 7.4; PYSEC-2026-1325 alias).
+No upstream fix exists and none is planned. gnostr signs locally on user
+hardware (no network-exposed signing oracle). Risk acceptance pending the
+coincurve/secp256k1 migration decision (open item from t_93c7f800).
+Review by 2026-03."""
+

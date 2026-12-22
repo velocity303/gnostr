@@ -3,8 +3,10 @@ install_data(
     '__init__.py',
     'connection_state.py',
     'cache_manager.py',
+    'blocks.py',
     'collapse.py',
     'scroll_gate.py',
+    'width_audit.py',
     'tor_state.py',
   ],
   install_dir: pkgdatadir / pkg_name / 'util'

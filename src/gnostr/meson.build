@@ -9,6 +9,7 @@ install_data(
     'main.py',
     'client.py',
     'database.py',
+    'feed_classify.py',
     'dialogs.py',
     'markup.py',
     'uploader.py',
@@ -60,6 +61,8 @@ install_data(
     'failure_copy.py',
     # t_9776bfb7: toast title clamp (gi-free)
     'toast_text.py',
+    # GNOSTR-AGT (gn-15): agent-facing CLI (gi-free until _open_session)
+    'cli.py',
     'bip39_wordlist_english.txt',
   ],
   install_dir: pkgdatadir / pkg_name
@@ -93,6 +96,16 @@ conf.set('localedir', datadir / 'locale')
 configure_file(
   input: 'gnostr.in',
   output: 'gnostr',
+  configuration: conf,
+  install_dir: get_option('bindir'),
+  install_mode: 'rwxr-xr-x'
+)
+
+# GNOSTR-AGT (gn-15): agent-facing CLI launcher (docs/agent-contract.md).
+# Headless, non-TTY safe; never loads GResource/GTK — see gnostr-cli.in.
+configure_file(
+  input: 'gnostr-cli.in',
+  output: 'gnostr-cli',
   configuration: conf,
   install_dir: get_option('bindir'),
   install_mode: 'rwxr-xr-x'

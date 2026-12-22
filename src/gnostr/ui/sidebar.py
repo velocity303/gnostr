@@ -27,7 +27,11 @@ class Sidebar(Gtk.Box):
         # Header Bar
         h = Adw.HeaderBar()
         h.set_show_end_title_buttons(False)
-        sb = Gtk.Button(icon_name="emblem-system-symbolic")
+        # Settings gear. emblem-system-symbolic is gone from current
+        # Adwaita/Papirus (GNOME renamed the emblem set); preferences-system-
+        # symbolic resolves in the org.gnome.Platform runtime AND host
+        # themes (tier-2 probe-verified 2026-12).
+        sb = Gtk.Button(icon_name="preferences-system-symbolic")
         sb.connect("clicked", self.on_settings_clicked)
         h.pack_end(sb)
         self.append(h)
@@ -51,7 +55,10 @@ class Sidebar(Gtk.Box):
             ("messages", "Messages", "mail-unread"),
             # GNOSTR-FILES: file shelf (NIP-96). Always visible — the avatar-URL
             # friction it removes hits every new account, so it is not opt-in.
-            ("files", "My Files", "folder-symbolic"),
+            # Bare base "folder": the loop below appends "-symbolic", so the
+            # old "folder-symbolic" value built "folder-symbolic-symbolic" and
+            # drew the broken glyph (GNOSTR-ICON pass 2026-12).
+            ("files", "My Files", "folder"),
             ("groups", "Communities", "network-workgroup"),
             # NIPW P1 longform: opt-in Articles section (kind 30023).
             # Opening it opens the 30023 live sub; closing detaches it —
@@ -59,11 +66,17 @@ class Sidebar(Gtk.Box):
             ("articles", "Articles", "text-x-generic"),
             # NIPW1123-P3 zap-goals: opt-in Goals section (NIP-75 kind
             # 9041) — same posture as Articles (own live sub on open).
-            ("goals", "Goals", "money-symbolic"),
+            # gnostr-goal, not money-symbolic: the loop below appends
+            # "-symbolic" to these bases, so the old value built
+            # "money-symbolic-symbolic" — unresolvable (and bare
+            # money-symbolic is absent from the GNOME runtime too;
+            # GNOSTR-ICON pass 2026-12, app-local glyph, ATTRIBUTION.md).
+            ("goals", "Goals", "gnostr-goal"),
             # LN-WALLET (ln-wallet-ux-v1 §1.1): always visible — the
-            # not-configured state is a first-class onboarding page. Icon
-            # is the bare stem: the build loop appends "-symbolic".
-            ("wallet", "Wallet", "money"),
+            # not-configured state is a first-class onboarding page.
+            # gnostr-zap: app-local glyph (bare "money" stem has no
+            # symbolic counterpart in the runtime, see goals note).
+            ("wallet", "Wallet", "gnostr-zap"),
         ]
 
         for r_id, title, icon in items:
@@ -146,7 +159,6 @@ class Sidebar(Gtk.Box):
         # by CSS class + tooltip (no new icon assets shipped).
         TOR_ICON_CANDIDATES = (
             "network-vpn-symbolic",
-            "network-server-secure-symbolic",
             "network-server-symbolic",
         )
         try:

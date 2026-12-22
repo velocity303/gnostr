@@ -347,22 +347,58 @@ class ContentRenderer:
 
         # Clicking the video frame toggles play/pause (or lazily starts playback).
         click_ctrl = Gtk.GestureClick()
+
         # CLAIM the click sequence on press so the enclosing PostWidget's
         # open-thread gesture is DENIED for this same event — clicking the video
         # must play/pause only, never navigate into the post. GTK4 lets a
         # descendant gesture claim a sequence to stop parent gestures firing
         # (cooperative sequence-state check documented in GtkGesture).
-        click_ctrl.connect(
-            "pressed",
-            lambda g, n, x, y: g.set_state(Gtk.EventSequenceState.CLAIMED),
-        )
-        click_ctrl.connect(
-            "released",
-            lambda c, n, x, y: ContentRenderer._start_playback(
+        # VID-S3: while the video is staged the frame tap belongs to the stage
+        # chrome (single-tap reveal) and the stage's swipe-down gesture must be
+        # free to claim the sequence — so no claim here (the PostWidget is not
+        # in the staged tree anyway).
+        def _on_frame_press(g, _n, _x, _y):
+            if VideoPlayer.is_staged_container(video_area):
+                return
+            g.set_state(Gtk.EventSequenceState.CLAIMED)
+
+        def _on_frame_release(c, _n, _x, _y):
+            # VID-S3: a staged frame tap reveals the chrome instead of
+            # toggling playback (play/pause moved to the stage chrome button).
+            if ContentRenderer.stage_frame_tap(window_ref, video_area):
+                return
+            ContentRenderer._start_playback(
                 video_area, url, window_ref, original_url, is_gif, author_pk
-            ),
-        )
+            )
+
+        click_ctrl.connect("pressed", _on_frame_press)
+        click_ctrl.connect("released", _on_frame_release)
         video_area.add_controller(click_ctrl)
+
+        # VID-S1/S3: expand button — hidden until a pipeline exists (revealed
+        # in on_ready). Tapping before playback starts playback and auto-enters
+        # the stage on delivery. Videos carry it on the position row; GIFs get
+        # a minimal expand-only row (VID-S3: GIF expand reuses the stage
+        # without pipeline-specific chrome — no seek/mute applies to a loop).
+        expand_btn = Gtk.Button(icon_name="view-fullscreen-symbolic")
+        expand_btn.set_tooltip_text("Expand")
+        expand_btn.set_visible(False)
+
+        def _on_expand(_btn):
+            v = VideoPlayer._find_video(video_area)
+            if v is not None and getattr(v, "_pipeline", None) is not None:
+                if ContentRenderer._activation_gated(window_ref):
+                    return
+                VideoPlayer.stage_enter(window_ref, video_area)
+            else:
+                video_area._pending_stage_enter = True
+                ContentRenderer._start_playback(
+                    video_area, url, window_ref, original_url,
+                    is_gif, author_pk,
+                )
+
+        expand_btn.connect("clicked", _on_expand)
+        video_area._expand_btn = expand_btn
 
         # Animated GIFs loop; the seek bar + mute button don't apply — skip them.
         if not is_gif:
@@ -402,30 +438,15 @@ class ContentRenderer:
             position_row.append(position_scale)
             position_row.append(position_label)
             position_row.append(mute_btn)
-            # VID-S1: expand button — hidden until a pipeline exists
-            # (revealed in on_ready). Tapping before playback starts
-            # playback and auto-enters the stage on delivery.
-            expand_btn = Gtk.Button(icon_name="view-fullscreen-symbolic")
-            expand_btn.set_tooltip_text("Expand")
-            expand_btn.set_visible(False)
-
-            def _on_expand(_btn):
-                v = VideoPlayer._find_video(video_area)
-                if v is not None and getattr(v, "_pipeline", None) is not None:
-                    if ContentRenderer._activation_gated(window_ref):
-                        return
-                    VideoPlayer.stage_enter(window_ref, video_area)
-                else:
-                    video_area._pending_stage_enter = True
-                    ContentRenderer._start_playback(
-                        video_area, url, window_ref, original_url,
-                        is_gif, author_pk,
-                    )
-
-            expand_btn.connect("clicked", _on_expand)
-            video_area._expand_btn = expand_btn
             position_row.append(expand_btn)
             video_box.append(position_row)
+        else:
+            # VID-S3: GIF expand — minimal right-aligned expand-only row.
+            expand_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+            expand_row.set_margin_end(6)
+            expand_row.set_halign(Gtk.Align.END)
+            expand_row.append(expand_btn)
+            video_box.append(expand_row)
 
         controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         controls.set_margin_top(6)
@@ -515,6 +536,25 @@ class ContentRenderer:
         return bool(gate.last_scroll_was_touch)
 
     @staticmethod
+    def stage_frame_tap(window_ref, video_area):
+        """VID-S3: route a frame tap on a staged card to the stage's
+        reveal-chrome contract.
+
+        Returns True when the tap was consumed (the card's video is the
+        staged one); the release handler then skips the normal playback
+        toggle — play/pause lives on the stage chrome button now, so a
+        staged frame tap can never both reveal chrome and toggle play.
+        """
+        stage = getattr(window_ref, "video_stage", None)
+        if stage is None or not stage.is_staged():
+            return False
+        video = VideoPlayer._find_video(video_area)
+        if video is None or not getattr(video, "_staged", False):
+            return False
+        stage.frame_tap()
+        return True
+
+    @staticmethod
     def render(content, window_ref, post_widget_ref=None):
         # VID-PROBE: one-shot startup capability probe (🎬[PROBE] block).
         # Guarded + deferred inside the module; costs one bool check per render.
@@ -534,6 +574,15 @@ class ContentRenderer:
         try:
             clean_content = html.unescape(content)
             parts = ContentRenderer.LINK_REGEX.split(clean_content)
+            # IMGZOOM: the fullscreen viewer pages between all images of the
+            # post, so the gallery list is known before the first image box
+            # is built (pre-pass over the same split parts, deduped).
+            image_urls = []
+            for _part in parts:
+                if _part and ContentRenderer.LINK_REGEX.match(_part):
+                    _clean = _part.rstrip(".!,?;']}")
+                    if ContentRenderer.is_image_url(_clean) and _clean not in image_urls:
+                        image_urls.append(_clean)
             # Accumulate (pubkey_or_None, pango_markup) fragments for one inline text
             # label. Profile mentions become small inline @name links; other text is
             # escaped plain text that flows together with them.
@@ -648,7 +697,12 @@ class ContentRenderer:
                     flush_text()
                     if ContentRenderer.is_image_url(clean_part):
                         ContentRenderer._add_image(
-                            box, clean_part, window_ref, author_pk
+                            box,
+                            clean_part,
+                            window_ref,
+                            author_pk,
+                            gallery=image_urls,
+                            index=image_urls.index(clean_part),
                         )
                     elif ContentRenderer.is_video_url(clean_part):
                         ContentRenderer._add_video(
@@ -769,7 +823,54 @@ class ContentRenderer:
         box.append(lbl)
 
     @staticmethod
-    def _add_image(box, url, window_ref, author_pk=None):
+    def _image_press(_gesture, _n_press, x, y, window_ref):
+        # IMGZOOM: deliberately does NOT claim on press (unlike the video
+        # frame). Images are large and common: claiming would deny the
+        # sequence to GtkScrolledWindow's touch-scroll gesture, so swipes
+        # starting on an image would stop scrolling the feed (issue #22
+        # class regression). The release handler claims instead — a real
+        # tap still denies the card's open-thread gesture, while a swipe
+        # lets the scroll gesture win and this click gets cancelled.
+        gate = getattr(window_ref, "scroll_gate", None)
+        if gate is not None:
+            gate.note_press(x, y)
+
+    @staticmethod
+    def _image_release(ctrl, _n_press, x, y, window_ref, urls, index, author_pk):
+        if ContentRenderer._open_image_viewer(
+            window_ref, urls, index, author_pk, x, y
+        ):
+            # Claim the sequence only when the viewer actually opened, so
+            # the enclosing PostWidget's open-thread click is DENIED for
+            # this tap (GTK4 cooperative sequence-state check). Guarded
+            # releases (swipe/cooldown) leave the card gesture untouched.
+            ctrl.set_state(Gtk.EventSequenceState.CLAIMED)
+
+    @staticmethod
+    def _open_image_viewer(window_ref, urls, index, author_pk=None, x=None, y=None):
+        """IMGZOOM: open the fullscreen image viewer for one post's gallery.
+
+        Guards mirror video activation (issues #18/#22): a release that
+        travelled far is a swipe, not a tap; a release during a touch-scroll
+        glide is swallowed (desktop wheel scrolls must not block clicks).
+        The stage lives on the window (main.py wiring); no stage (tests,
+        dialogs) or an already-open viewer is a no-op. Returns True only
+        when the viewer opened (the caller claims the gesture on True).
+        """
+        gate = getattr(window_ref, "scroll_gate", None) if window_ref else None
+        if gate is not None:
+            if x is not None and gate.swipe_since_press(x, y):
+                return False
+            if gate.in_cooldown() and gate.last_scroll_was_touch:
+                return False
+        stage = getattr(window_ref, "image_stage", None) if window_ref else None
+        if stage is None or stage.is_open():
+            return False
+        stage.enter(urls, index, author_pk)
+        return True
+
+    @staticmethod
+    def _add_image(box, url, window_ref, author_pk=None, gallery=None, index=0):
         img_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         img_box.set_halign(Gtk.Align.FILL)
         img_box.set_hexpand(True)
@@ -786,6 +887,22 @@ class ContentRenderer:
         ImageLoader.load_image_into_widget(
             url, img_box, spinner, window_ref, author_pk=author_pk
         )
+
+        # IMGZOOM: tap opens the fullscreen viewer (same claim pattern as
+        # the video frame). Swipe/cooldown guards live in _open_image_viewer
+        # so Tier-1 tests can exercise them without GTK.
+        urls = gallery if gallery else [url]
+        click_ctrl = Gtk.GestureClick()
+        click_ctrl.connect("pressed", ContentRenderer._image_press, window_ref)
+        click_ctrl.connect(
+            "released",
+            ContentRenderer._image_release,
+            window_ref,
+            urls,
+            index,
+            author_pk,
+        )
+        img_box.add_controller(click_ctrl)
 
     @staticmethod
     def _add_nostr_card(box, url, window, post_widget_ref=None):
@@ -1115,6 +1232,18 @@ def _youtube_download(url):
         return None
 
 
+# IMGZOOM: fullscreen viewer texture cap (mirrors GNOSTR_VIDEO_CAP for video
+# frames): the viewer shows full-res up to this cap so phones never hold a
+# 4000px texture; 0x0 disables the cap. Parsed at call time so tests can
+# monkeypatch the env without a module reload.
+def _parse_image_view_cap():
+    try:
+        w, h = os.environ.get("GNOSTR_IMAGE_VIEW_CAP", "").lower().split("x", 1)
+        return max(0, int(w)), max(0, int(h))
+    except Exception:
+        return 2048, 2048
+
+
 class ImageLoader:
     _executor = concurrent.futures.ThreadPoolExecutor(max_workers=6)
     _cache = OrderedDict()  # bounded LRU: evicts oldest beyond _CACHE_MAX
@@ -1129,6 +1258,28 @@ class ImageLoader:
     @staticmethod
     def load_avatars(url, callback):
         ImageLoader._request_image(url, callback, size=(64, 64))
+
+    @staticmethod
+    def load_full_image(url, callback, author_pk=None):
+        """IMGZOOM: request the viewer-size texture (GNOSTR_IMAGE_VIEW_CAP
+        cap) — a separate cache entry from the inline cap so opening the
+        fullscreen viewer never serves the capped inline texture."""
+        ImageLoader._request_image(url, callback, author_pk=author_pk, full=True)
+
+    @staticmethod
+    def _cache_key(url, full=False):
+        # IMGZOOM: the cap-class part of the key — inline (capped) and viewer
+        # (view-cap) textures for one URL must not shadow each other.
+        return (url, "full" if full else "cap")
+
+    @staticmethod
+    def _full_target_size(pix):
+        w, h = pix.get_width(), pix.get_height()
+        cap_w, cap_h = _parse_image_view_cap()
+        if not cap_w or not cap_h:
+            return w, h
+        scale = min(cap_w / w, cap_h / h, 1.0)
+        return max(1, int(w * scale)), max(1, int(h * scale))
 
     @staticmethod
     def load_image_into_widget(
@@ -1194,29 +1345,30 @@ class ImageLoader:
         ImageLoader._request_image(url, on_ready, size=None, author_pk=author_pk)
 
     @staticmethod
-    def _request_image(url, callback, size=None, author_pk=None):
+    def _request_image(url, callback, size=None, author_pk=None, full=False):
         if not url:
             callback(None)
             return
 
+        key = ImageLoader._cache_key(url, full)
         with ImageLoader._cache_lock:
-            if url in ImageLoader._cache:
-                callback(ImageLoader._cache[url])
+            if key in ImageLoader._cache:
+                callback(ImageLoader._cache[key])
                 return
 
         with ImageLoader._ongoing_lock:
-            if url in ImageLoader._ongoing:
-                ImageLoader._ongoing[url].append((callback, size))
+            if key in ImageLoader._ongoing:
+                ImageLoader._ongoing[key].append((callback, size))
                 return
             else:
-                ImageLoader._ongoing[url] = [(callback, size)]
+                ImageLoader._ongoing[key] = [(callback, size)]
 
         ImageLoader._executor.submit(
-            ImageLoader._worker_fetch, url, size, author_pk
+            ImageLoader._worker_fetch, url, size, author_pk, full
         )
 
     @staticmethod
-    def _worker_fetch(url, size=None, author_pk=None):
+    def _worker_fetch(url, size=None, author_pk=None, full=False):
         texture = None
         data = None
         try:
@@ -1247,13 +1399,23 @@ class ImageLoader:
                 if pix:
                     # Downscale before texture creation — never hold full-res
                     # textures on mobile. size=(w,h) fits within box; None caps to MAX_WIDHT.
-                    nw, nh = ImageLoader._target_size(pix, size)
+                    # IMGZOOM: full=True (fullscreen viewer) uses the view cap
+                    # instead of the inline cap — same philosophy as
+                    # _MAX_VIDEO_WIDTH/HEIGHT for video frames.
+                    if full:
+                        nw, nh = ImageLoader._full_target_size(pix)
+                    else:
+                        nw, nh = ImageLoader._target_size(pix, size)
                     if nw < pix.get_width() or nh < pix.get_height():
                         pix = pix.scale_simple(nw, nh, GdkPixbuf.InterpType.BILINEAR)
                     texture = Gdk.Texture.new_for_pixbuf(pix)
             except Exception:
                 texture = None
-        GLib.idle_add(ImageLoader._notify_main_thread, url, texture)
+        GLib.idle_add(
+            ImageLoader._notify_main_thread,
+            ImageLoader._cache_key(url, full),
+            texture,
+        )
 
     @staticmethod
     def _target_size(pix, size=None):
@@ -1265,16 +1427,16 @@ class ImageLoader:
         return max(1, int(w * scale)), max(1, int(h * scale))
 
     @staticmethod
-    def _notify_main_thread(url, texture):
+    def _notify_main_thread(key, texture):
         if texture:
             with ImageLoader._cache_lock:
-                ImageLoader._cache[url] = texture
-                ImageLoader._cache.move_to_end(url)
+                ImageLoader._cache[key] = texture
+                ImageLoader._cache.move_to_end(key)
                 while len(ImageLoader._cache) > ImageLoader._CACHE_MAX:
                     ImageLoader._cache.popitem(last=False)
 
         with ImageLoader._ongoing_lock:
-            callbacks = ImageLoader._ongoing.pop(url, [])
+            callbacks = ImageLoader._ongoing.pop(key, [])
 
         for cb, size in callbacks:
             cb(texture)
@@ -1290,6 +1452,7 @@ def _pause_for_viewport(video):
         pipeline.set_state(Gst.State.PAUSED)
         video._is_playing = False
         video._offscreen_paused = True
+        _video_state_changed(video)
 
 
 def _resume_if_viewport_paused(video):
@@ -1300,6 +1463,20 @@ def _resume_if_viewport_paused(video):
         pipeline.set_state(Gst.State.PLAYING)
         video._is_playing = True
         video._offscreen_paused = False
+        _video_state_changed(video)
+
+
+def _video_state_changed(video):
+    """VID-S2: tell the window its staged player's playing state may have
+    changed, so MainWindow._sync_video_idle_inhibit can hold/release the
+    IDLE inhibit. The callback is attached by VideoPlayer.stage_enter and
+    cleared by stage_exit — unstaged players pay one getattr and move on."""
+    cb = getattr(video, "_video_state_cb", None)
+    if cb is not None:
+        try:
+            cb()
+        except Exception:
+            pass
 
 
 # --------------------------------------------------------------- VID-FLX1-NV12
@@ -1618,9 +1795,13 @@ class VideoPlayer:
                     else:
                         video._pipeline.set_state(Gst.State.PLAYING)
                         video._is_playing = True
+                        _video_state_changed(video)  # VID-S2: staged autoplay
 
             else:
-                icon = Gtk.Image.new_from_icon_name("video-symbolic")
+                # video-x-generic-symbolic: video-symbolic is absent from
+                # the GNOME runtime (GNOSTR-ICON pass 2026-12,
+                # tests/runtime-icons-51.txt) and rendered a broken glyph.
+                icon = Gtk.Image.new_from_icon_name("video-x-generic-symbolic")
                 container.append(icon)
                 delivered.append(icon)
 
@@ -2277,51 +2458,63 @@ class VideoPlayer:
                 VideoPlayer._cache.move_to_end(cache_key or url)
                 # Tear down oldest players so decoders don't accumulate on mobile.
                 # The evicted widget is scrolled out of view; it will re-create if revisited.
-                # VID-S1: staged (expanded) players are pinned — the victim scan
-                # skips them; if everything left is staged nothing is evicted.
-                while len(VideoPlayer._cache) > VideoPlayer._CACHE_MAX:
-                    old_url = VideoPlayer._pick_eviction_victim()
-                    if old_url is None:
-                        break  # every remaining player is expanded — never evict
-                    old_video = VideoPlayer._cache.pop(old_url)
-                    _vlog(
-                        f"🎬[PERF] evicting player: {old_url[:60]} "
-                        f"(cache={len(VideoPlayer._cache)}/{VideoPlayer._CACHE_MAX})\n"
-                    )
-                    try:
-                        p = getattr(old_video, "_pipeline", None)
-                        if p:
-                            # VID-PROBE: evicting mid-playback is a playback
-                            # stop — close the CPU window before teardown so
-                            # its 🎬[PERF] line still gets logged.
-                            video_probe.stop_sampler(p, old_url)
-                            # Task 10: per-pipeline QOS summary before teardown.
-                            # qos_events = dropped-frame reports; qos_dropped = sum of
-                            # buffers dropped-late; qos_prop_min = worst 1.0→0 quality
-                            # ratio (1.0 = perfect, lower = worse stutter).
-                            _ev = getattr(p, "_qos_events", 0)
-                            _dp = getattr(p, "_qos_dropped", 0)
-                            _pm = getattr(p, "_qos_prop_min", 1.0)
-                            _caps = getattr(p, "_measured_caps", "n/a")
-                            _vlog(
-                                f"🎬[PERF-QOS] {old_url[:55]} events={_ev} "
-                                f"dropped_late={_dp} worst_prop={_pm:.2f} "
-                                f"caps={_caps[:40]}"
-                            )
-                            p.set_state(Gst.State.NULL)  # release decoder + buffers
-                        # Mark the widget dead so a later cache-hit/start rebuilds
-                        # fresh instead of toggling a NULL'd pipeline (blank video
-                        # after navigating away and back). The cache entry is popped
-                        # below, but the widget may still be in a feed.
-                        old_video._pipeline = None
-                        # VID-DECODE-UX: drop any unsupported-format overlay with
-                        # the torn-down pipeline so a rebuild starts clean.
-                        VideoPlayer._clear_overlay(old_video)
-                    except Exception:
-                        pass
+                # VID-S2: the loop body lives in _evict_overflow_locked (extracted
+                # verbatim) so tier-2 harnesses can exercise the real eviction
+                # path with real pipelines.
+                VideoPlayer._evict_overflow_locked()
 
         callback(video)
         return False  # one-shot GLib.idle_add source
+
+    @staticmethod
+    def _evict_overflow_locked():
+        """VID-S2: the LRU cache-overflow eviction loop, extracted verbatim
+        from _deliver (same behavior, same VID-S1 pin semantics — staged
+        players are skipped; if everything left is staged nothing is
+        evicted). Extraction lets tier-2 harnesses drive the REAL eviction
+        path with real pipelines. Caller MUST hold VideoPlayer._lock — this
+        must not re-acquire the non-reentrant lock.
+        """
+        while len(VideoPlayer._cache) > VideoPlayer._CACHE_MAX:
+            old_url = VideoPlayer._pick_eviction_victim()
+            if old_url is None:
+                break  # every remaining player is expanded — never evict
+            old_video = VideoPlayer._cache.pop(old_url)
+            _vlog(
+                f"🎬[PERF] evicting player: {old_url[:60]} "
+                f"(cache={len(VideoPlayer._cache)}/{VideoPlayer._CACHE_MAX})\n"
+            )
+            try:
+                p = getattr(old_video, "_pipeline", None)
+                if p:
+                    # VID-PROBE: evicting mid-playback is a playback
+                    # stop — close the CPU window before teardown so
+                    # its 🎬[PERF] line still gets logged.
+                    video_probe.stop_sampler(p, old_url)
+                    # Task 10: per-pipeline QOS summary before teardown.
+                    # qos_events = dropped-frame reports; qos_dropped = sum of
+                    # buffers dropped-late; qos_prop_min = worst 1.0→0 quality
+                    # ratio (1.0 = perfect, lower = worse stutter).
+                    _ev = getattr(p, "_qos_events", 0)
+                    _dp = getattr(p, "_qos_dropped", 0)
+                    _pm = getattr(p, "_qos_prop_min", 1.0)
+                    _caps = getattr(p, "_measured_caps", "n/a")
+                    _vlog(
+                        f"🎬[PERF-QOS] {old_url[:55]} events={_ev} "
+                        f"dropped_late={_dp} worst_prop={_pm:.2f} "
+                        f"caps={_caps[:40]}"
+                    )
+                    p.set_state(Gst.State.NULL)  # release decoder + buffers
+                # Mark the widget dead so a later cache-hit/start rebuilds
+                # fresh instead of toggling a NULL'd pipeline (blank video
+                # after navigating away and back). The cache entry is popped
+                # below, but the widget may still be in a feed.
+                old_video._pipeline = None
+                # VID-DECODE-UX: drop any unsupported-format overlay with
+                # the torn-down pipeline so a rebuild starts clean.
+                VideoPlayer._clear_overlay(old_video)
+            except Exception:
+                pass
 
     @staticmethod
     def drain_for_test(timeout=10.0):
@@ -2420,6 +2613,11 @@ class VideoPlayer:
         Pins the player (_staged) and LRU-touches it so the expanded
         pipeline cannot be evicted or swept while the user watches it.
         Reparent only — the pipeline is never touched.
+
+        VID-S2: attaches the window's idle-inhibit sync as the player's
+        state callback (play/pause transitions route through it) and syncs
+        once immediately — expanding an already-playing video must start
+        holding the IDLE inhibit right away.
         """
         stage = getattr(window_ref, "video_stage", None)
         if stage is None or stage.is_staged():
@@ -2428,26 +2626,79 @@ class VideoPlayer:
         if video_box is None:
             return False
         video = VideoPlayer._find_video(video_area)
+        sync = getattr(window_ref, "_sync_video_idle_inhibit", None)
         if video is not None and getattr(video, "_pipeline", None) is not None:
             video._staged = True
+            if sync is not None:
+                video._video_state_cb = sync
             key = VideoPlayer._cache_key_for(video)
             if key is not None:
                 with VideoPlayer._lock:
                     VideoPlayer._cache.move_to_end(key)
-        return stage.enter(video_box)
+        entered = stage.enter(video_box)
+        if sync is not None:
+            try:
+                sync()
+            except Exception:
+                pass
+        return entered
 
     @staticmethod
     def stage_exit(window_ref):
-        """Return the staged card to its card and unpin the player."""
+        """Return the staged card to its card and unpin the player.
+
+        VID-S2: the state callback is cleared in the same finally that
+        clears _staged, and the window re-syncs its idle inhibit — exiting
+        a staged-fullscreen video must release the inhibit and let the
+        screen blank normally again. (VideoStage.exit un-fullscreens.)
+        """
         stage = getattr(window_ref, "video_stage", None)
         if stage is None or not stage.is_staged():
             return False
         video = stage.staged_video()
+        sync = getattr(window_ref, "_sync_video_idle_inhibit", None)
         try:
             return stage.exit()
         finally:
             if video is not None:
                 video._staged = False
+                if getattr(video, "_video_state_cb", None) is not None:
+                    video._video_state_cb = None
+            if sync is not None:
+                try:
+                    sync()
+                except Exception:
+                    pass
+
+    @staticmethod
+    def is_staged_container(video_area):
+        """True if the video inside this card container is currently staged.
+
+        VID-S3: the card's frame-tap handlers consult this before claiming
+        the click sequence — while staged, taps belong to the stage chrome
+        (single-tap reveal) and the stage's swipe-down gesture must be free
+        to claim the sequence.
+        """
+        video = VideoPlayer._find_video(video_area)
+        return bool(video is not None and getattr(video, "_staged", False))
+
+    @staticmethod
+    def stage_toggle_play(window_ref):
+        """VID-S3: the stage chrome's play/pause button toggles the staged
+        player through the exact toggle_play path the card's frame tap used
+        (lazy-start semantics unchanged; chrome button + pin stay intact).
+        """
+        stage = getattr(window_ref, "video_stage", None)
+        if stage is None:
+            return False
+        video = stage.staged_video()
+        if video is None:
+            return False
+        video_area = video.get_parent()
+        if video_area is None:
+            return False
+        VideoPlayer.toggle_play(video_area)
+        return True
 
     @staticmethod
     def _inspect_pipeline(pipeline, url):
@@ -2693,6 +2944,7 @@ class VideoPlayer:
                 pipeline.set_state(Gst.State.PLAYING)
                 VideoPlayer._set_buffering_ui(video, False)
                 _vlog(f"🎬[PERF-BUF] resume pct={pct} {media_url[:50]}")
+                _video_state_changed(video)
             else:
                 VideoPlayer._set_buffering_ui(video, False)
         else:
@@ -2708,6 +2960,7 @@ class VideoPlayer:
                 video._is_playing = False
                 pipeline.set_state(Gst.State.PAUSED)
                 _vlog(f"🎬[PERF-BUF] drain pause pct={pct} {media_url[:50]}")
+                _video_state_changed(video)
             VideoPlayer._set_buffering_ui(video, True, pct if pct >= 0 else None)
 
     @staticmethod
@@ -2721,6 +2974,7 @@ class VideoPlayer:
         video._is_playing = True
         pipeline.set_state(Gst.State.PLAYING)
         VideoPlayer._clear_buffering_ui(video)
+        _video_state_changed(video)
         try:
             _ttf = (time.monotonic() - pipeline._t0) * 1000
             _vlog(
@@ -2830,6 +3084,7 @@ class VideoPlayer:
         else:
             ret = pipeline.set_state(Gst.State.PAUSED)
             _vlog(f"🎬 [Video] set_state(PAUSED) returned: {ret}")
+        _video_state_changed(video)  # VID-S2: staged toggle re-syncs inhibit
 
     @staticmethod
     def toggle_mute(video_container, mute_button):
@@ -2864,27 +3119,54 @@ class VideoPlayer:
 
     @staticmethod
     def _start_position_timer(video_container, video):
-        """Start a GLib timeout to update position/seek bar every 500ms"""
+        """Start a GLib timeout to update position/seek bar every 500ms.
+
+        VID-S3: the row reference is saved on the video (``_position_row``)
+        and re-located lazily — the stage parks the row into its bottom
+        chrome while staged (and restores it on exit), so a child-index
+        scan of the card would miss it mid-stage. The timer follows the
+        widget, wherever it currently lives.
+        """
+
+        def _locate_row():
+            # The position row is video_box's child[1] (child[0] is
+            # video_area) in the card; GIFs have no row at all.
+            video_box = video_container.get_parent()
+            if not video_box:
+                return None
+            children = list(video_box)
+            if len(children) < 3:
+                return None
+            pos_row = children[1]
+            if not isinstance(pos_row, Gtk.Box):
+                return None
+            if not any(isinstance(c, Gtk.Scale) for c in pos_row):
+                return None  # GIF expand-only row: not a seek row
+            return pos_row
+
+        # VID-S3: keep a row the stage already parked (enter can run before
+        # this timer starts); only locate lazily when nothing is saved yet.
+        if getattr(video, "_position_row", None) is None:
+            video._position_row = _locate_row()
 
         def update():
             pipe = video._pipeline
             if not pipe:
                 return True
-            # Find position scale and label
-            video_box = video_container.get_parent()
-            if not video_box:
-                return True
+            # Find position scale and label (VID-S3: follow the saved row
+            # so a staged, parked row keeps ticking).
+            pos_row = getattr(video, "_position_row", None)
+            if pos_row is None:
+                pos_row = _locate_row()
+                video._position_row = pos_row
             position_scale = None
             position_label = None
-            children = list(video_box)
-            if len(children) >= 3:
-                pos_row = children[1]
-                if isinstance(pos_row, Gtk.Box):
-                    for c in pos_row:
-                        if isinstance(c, Gtk.Scale):
-                            position_scale = c
-                        elif isinstance(c, Gtk.Label):
-                            position_label = c
+            if pos_row is not None:
+                for c in pos_row:
+                    if isinstance(c, Gtk.Scale):
+                        position_scale = c
+                    elif isinstance(c, Gtk.Label):
+                        position_label = c
             if not position_scale:
                 return True
 

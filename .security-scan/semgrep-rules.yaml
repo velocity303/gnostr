@@ -1,0 +1,103 @@
+# ci-security-scanning shared Semgrep rules — all four VelocityNet repos.
+# Registry packs (p/python, p/secrets) are supplied separately via the CI env;
+# these are the house rules that encode repo-wide invariants.
+rules:
+  # ---- supply-chain: CI scripts / workflow files -------------------------
+  - id: house-supply-chain-curl-pipe-shell
+    languages: [generic]
+    severity: ERROR
+    message: "`curl … | sh` bootstraps unpinned remote code into the build. Pin the script (SHA + checksum) or use a distro package."
+    pattern-regex: '(curl|wget)[^|\n]*\|\s*(sudo\s+)?((ba|z|da)?sh|python\d?)(\s|$)'
+    paths:
+      include: [".gitea/workflows", ".github/workflows", ".gitlab-ci.yml", "*.sh"]
+
+  - id: house-supply-chain-unpinned-pip-install
+    languages: [generic]
+    severity: WARNING
+    message: "pip install without '==pin' or a lockfile pulls a moving dependency into CI. Pin versions or install from uv.lock/requirements with hashes."
+    patterns:
+      - pattern-regex: 'pip3?\s+install\s'
+      - pattern-not-regex: '(==|-r\s|--require-hashes|uv\.lock|requirements[^ ]*\.txt)'
+    paths:
+      include: [".gitea/workflows", ".github/workflows", ".gitlab-ci.yml", "*.sh"]
+
+  - id: house-supply-chain-floating-action-ref
+    languages: [generic]
+    severity: WARNING
+    message: "Action referenced by mutable tag (@vN) instead of a full commit SHA. Pin to a SHA to prevent action-repo takeover."
+    patterns:
+      - pattern-regex: 'uses:\s*[^ ]+@v?\d[^ "]*'
+      - pattern-not-regex: '@[0-9a-f]{40}'
+    paths:
+      include: [".gitea/workflows", ".github/workflows", ".gitlab-ci.yml"]
+
+  # ---- python: subprocess / shell execution surface ----------------------
+  - id: house-python-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: "shell=True (or os.system/popen) builds a shell around arguments — injection surface if any part is user- or network-derived. Pass an argv list instead."
+    pattern-either:
+      - pattern: subprocess.$C(..., shell=True, ...)
+      - pattern: os.system(...)
+      - pattern: os.popen(...)
+
+  - id: house-python-dangerous-deserialization
+    languages: [python]
+    severity: ERROR
+    message: "pickle/yaml.load/eval/marshal on user-chosen files is code execution. Use json with explicit schema or yaml.safe_load."
+    pattern-either:
+      - pattern: pickle.load(...)
+      - pattern: pickle.loads(...)
+      - pattern: yaml.load($X)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: eval(...)
+      - pattern: marshal.loads(...)
+
+  # ---- python: data-at-rest permission hygiene ---------------------------
+  - id: house-data-write-without-0600
+    languages: [python]
+    severity: WARNING
+    message: "User-data written without a restrictive umask/chmod: file lands 0644 under the default umask. Create with 0o600 (os.open mode) or os.chmod(path, 0o600) immediately."
+    patterns:
+      - pattern-either:
+          - pattern: open($P, "w", ...)
+          - pattern: open($P, "w+", ...)
+          - pattern: open($P, "a", ...)
+          - pattern: open($P, "x", ...)
+          - pattern: $P.write_text(...)
+          - pattern: $P.write_bytes(...)
+      - pattern-inside: |
+          def $F(...):
+            ...
+      - pattern-not-inside: |
+          def $F(...):
+            ...
+            os.chmod(...)
+            ...
+      - pattern-not: open("/dev/null", ...)
+
+  # ---- python: TLS / verification overrides ------------------------------
+  - id: house-tls-verification-disabled
+    languages: [python]
+    severity: ERROR
+    message: "TLS/cert verification disabled. No verify-bypass in this codebase: fix the cert chain instead."
+    pattern-either:
+      - pattern: ssl._create_unverified_context(...)
+      - pattern: $S.verify = False
+      - pattern: ssl.CERT_NONE
+      - pattern: requests.$M(..., verify=False, ...)
+
+  # ---- flatpak manifest: over-broad grants -------------------------------
+  - id: house-flatpak-overbroad-filesystem
+    languages: [json]
+    severity: WARNING
+    message: "--filesystem=home / --filesystem=host without :ro or a scoped subpath. Scope to the specific directory the app needs."
+    pattern-either:
+      - pattern-regex: '"--filesystem=home"'
+      - pattern-regex: '"--filesystem=host"'
+
+  - id: house-flatpak-device-all
+    languages: [json]
+    severity: WARNING
+    message: "--device=all grants every device node. Enumerate only what the app uses."
+    pattern-regex: '"--device=all"'

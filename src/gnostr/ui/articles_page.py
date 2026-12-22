@@ -62,6 +62,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango
 
 from .. import goals, longform, markup, nostr_utils, vocab
+from ..util import blocks as blocks_util
 from ..util import collapse as collapse_util
 
 AdwClamp = Adw.Clamp
@@ -608,61 +609,36 @@ class ArticleReaderPage(Gtk.Box):
             # AW-G13 cover fix: the loader's window_ref-less fallback
             # hardcodes 600 px, so on a 360 px phone the height request was
             # computed for a 600 px render and the CONTAIN picture
-            # letterboxed. Pass the real clamp column: the clamp caps at
-            # _READING_CLAMP_MAX, the body box carries 12 px side margins.
-            # An unmapped or mocked window (width <= 0 / non-int) falls back
-            # to the clamp max minus the same margins.
-            try:
-                win_w = int(self.main_window.get_width())
-            except (TypeError, ValueError, AttributeError):
-                win_w = 0
-            cover_width = (
-                min(_READING_CLAMP_MAX, win_w) if win_w > 0 else _READING_CLAMP_MAX
-            ) - 24
+            # letterboxed. Pass the real clamp column (see _clamp_width).
             ImageLoader.load_image_into_widget(
                 card.image,
                 img_box,
                 None,
                 author_pk=card.pubkey,
-                width_hint=cover_width,
+                width_hint=self._clamp_width(),
             )
 
-        # G13 wrap contract (AW-G13, strategy article-width §4.1): the old
-        # max_width_chars=90 cap let a long unbreakable token (bare URL,
-        # base64, code-fence line) push the label's natural width past the
-        # NEVER-hpolicy viewport, where it clipped. max_width_chars=1 +
-        # WORD_CHAR + hexpand makes the clamp column the wrap width and
-        # breaks mid-word only when one word exceeds it.
-        content = Gtk.Label(
-            wrap=True,
-            wrap_mode=Pango.WrapMode.WORD_CHAR,
-            max_width_chars=1,
-            hexpand=True,
-        )
-        content.set_selectable(True)
-        content.set_xalign(0)
-        content.set_yalign(0)
+        # AW-BLOCKS Phase B (article-width strategy §4.2): the body is a
+        # BLOCK STREAM, not one label. The collapse still cuts the SOURCE
+        # markdown at the deterministic 500-char house cap BEFORE the split
+        # (util/collapse.py — same helper and cap as the thread hero, same
+        # offsets), then util/blocks.split_blocks cuts fenced code and
+        # standalone image lines out of the prose stream: a 200-char code
+        # line scrolls in its OWN horizontal viewport (which exists there
+        # ONLY — the reader viewport keeps NEVER hpolicy, G13 §4.1) instead
+        # of pushing the whole article sideways, and a ![..](url) / <img>
+        # line paints as a clamp-width picture instead of inert literal
+        # text. prose -> one G13 label per run (emphasis_to_pango as today).
+        self._full_markdown = card.markdown or ""
+        shown_markdown = collapse_util.safe_truncate(self._full_markdown, _READER_CAP)
+        self._body_collapsed = shown_markdown != self._full_markdown
+        self._blocks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         # Hero -> body gap: 12 px margin on top of the container's 12 px
         # spacing = the 24 px section gap §3.2 sanctions (lists stay at 12).
-        content.set_margin_top(12)
-        # Body (brief §2.2.7 delta): the house collapse at the deterministic
-        # 500-char cap (util/collapse.py — same helper and cap as the thread
-        # hero), cut on the SOURCE markdown before the emphasis mapping so a
-        # **bold** token, URL or mention is never sliced in half. A
-        # 4000-word article must not bury its own comments on a phone. Body
-        # text stays normal weight — never dim-label.
-        full_markdown = card.markdown or ""
-        shown_markdown = collapse_util.safe_truncate(full_markdown, _READER_CAP)
-        self._body_collapsed = shown_markdown != full_markdown
-        # markdown-as-plaintext: escape, then map **bold** / _italic_ to
-        # Pango markup (house markup module) and hand it over via
-        # set_markup — a bare set_text does NOT parse Pango markup in GTK4
-        # and would render the <b>/<i> tags literally (real-GTK harness
-        # test_longform_gtk_real.py caught this).
-        content.set_markup(markup.emphasis_to_pango(
-            GLib.markup_escape_text(shown_markdown)))
-        self.body_label = content
-        body.append(content)
+        self._blocks_box.set_margin_top(12)
+        self._blocks_box.set_hexpand(True)
+        self._build_blocks(shown_markdown)
+        body.append(self._blocks_box)
 
         # Flat "Show more" at the 44 px minimum touch height (§1.2/§5 — the
         # feed's collapse row is the same height, post_widget.py:220-222).
@@ -952,16 +928,93 @@ class ArticleReaderPage(Gtk.Box):
             return
         self._render_goal_affordance(None)
 
+    def _clamp_width(self):
+        """The reader's content column in px: the clamp caps at
+        _READING_CLAMP_MAX and the body box carries 12 px side margins. An
+        unmapped or mocked window (width <= 0 / non-int) falls back to the
+        clamp max. Cover and body images both size against this (AW-G13
+        cover fix / AW-BLOCKS image blocks)."""
+        try:
+            win_w = int(self.main_window.get_width())
+        except (TypeError, ValueError, AttributeError):
+            win_w = 0
+        column = min(_READING_CLAMP_MAX, win_w) if win_w > 0 else _READING_CLAMP_MAX
+        return column - 24
+
+    def _build_blocks(self, markdown_text):
+        """Paint util/blocks.split_blocks output into self._blocks_box
+        (AW-BLOCKS Phase B, article-width strategy §4.2).
+
+        prose: one G13 label per run — WORD_CHAR breaks a single over-long
+        word (bare URL, base64 blob), max_width_chars=1 keeps the natural
+        width tiny so the clamp column decides the wrap (G13 contract,
+        ui/AGENTS.md). emphasis_to_pango as the old single label did.
+        code: ScrolledWindow(AUTOMATIC, NEVER) + non-wrapping monospace
+        label capped at 300 px — the horizontal scroll lives HERE ONLY; the
+        viewport absorbs the wide line's minimum so it never propagates to
+        the NEVER-hpolicy reader viewport (util/width_audit.py prunes here).
+        image: real picture through the shared loader at the clamp column
+        (width_hint replaces the loader's hardcoded 600 fallback)."""
+        from ..renderer import ImageLoader
+
+        for kind, text in blocks_util.split_blocks(markdown_text):
+            if kind == blocks_util.PROSE:
+                content = Gtk.Label(
+                    wrap=True,
+                    wrap_mode=Pango.WrapMode.WORD_CHAR,
+                    max_width_chars=1,
+                    hexpand=True,
+                )
+                content.set_selectable(True)
+                content.set_xalign(0)
+                content.set_yalign(0)
+                # markdown-as-plaintext: escape, then map **bold** / _italic_
+                # to Pango markup (house markup module) and hand it over via
+                # set_markup — a bare set_text does NOT parse Pango markup in
+                # GTK4 and would render the <b>/<i> tags literally (real-GTK
+                # harness test_longform_gtk_real.py caught this).
+                content.set_markup(markup.emphasis_to_pango(
+                    GLib.markup_escape_text(text)))
+                self._blocks_box.append(content)
+            elif kind == blocks_util.CODE:
+                scroll = Gtk.ScrolledWindow()
+                scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+                scroll.set_max_content_height(300)
+                scroll.set_hexpand(True)
+                code = Gtk.Label(label=text, wrap=False)
+                code.add_css_class("monospace")
+                code.set_selectable(True)
+                code.set_xalign(0)
+                code.set_yalign(0)
+                code.set_hexpand(True)
+                scroll.set_child(code)
+                self._blocks_box.append(scroll)
+            else:  # blocks_util.IMAGE — text is the http(s) URL
+                img_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                img_box.set_halign(Gtk.Align.FILL)
+                img_box.set_hexpand(True)
+                self._blocks_box.append(img_box)
+                ImageLoader.load_image_into_widget(
+                    text, img_box, None, width_hint=self._clamp_width())
+
     def _on_body_toggle(self, _btn):
-        """House collapse toggle (post_widget.py:529-541 / thread_view hero):
-        expand in place — same label object, full markup, toggle button
-        removed. One-way per page: the reader is rebuilt on every open, so no
-        reused widget is left showing a stale cap."""
+        """House collapse toggle (brief §2.2.7), Phase B shape (article-width
+        §4.2): expand re-splits the FULL source markdown and rebuilds the
+        block widgets in place — the old same-label swap cannot survive a
+        block stream (a truncated mid-fence collapse may show a code block
+        the full text splits differently). One-way per page — the reader is
+        rebuilt on every open, so no reused widget is left showing a stale
+        cap."""
         if not getattr(self, "_body_collapsed", False) or self.body_toggle is None:
             return
         self._body_collapsed = False
-        self.body_label.set_markup(markup.emphasis_to_pango(
-            GLib.markup_escape_text(self.card.markdown or "")))
+        box = self._blocks_box
+        child = box.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            box.remove(child)
+            child = nxt
+        self._build_blocks(self._full_markdown)
         btn = self.body_toggle
         self.body_toggle = None
         parent = btn.get_parent()

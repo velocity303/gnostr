@@ -23,6 +23,12 @@ DEFAULT_FRIEND_MUTE_BRIDGE = False
 DEFAULT_FEED_HIDE_MUTED = True
 DEFAULT_FEED_HIDE_CONTENT_WARNINGS = True
 
+# FEED-FILTER: machine-generated kind-1 notes (JSON heartbeats: swarm/
+# gateway telemetry published as notes) are hidden from the Global feed
+# by default. Classifier: feed_classify.is_machine_note; flag stamped at
+# ingestion (events.machine_note). My/Community feeds are never gated.
+DEFAULT_FEED_HIDE_MACHINE = True
+
 # algofeed-v1 §10: Global feed ordering algorithm. All four values are
 # valid GSettings values now; 'liked'/'circle' ship in Phase 2 and
 # degrade to chronological until their sources exist.
@@ -34,6 +40,7 @@ _SHIELD_KEYS = {
     "friend-mute-bridge": "b",
     "feed-hide-muted": "b",
     "feed-hide-content-warnings": "b",
+    "feed-hide-machine": "b",
     "feed-ranking": "s",
 }
 
@@ -42,6 +49,7 @@ _DEFAULTS = {
     "friend-mute-bridge": DEFAULT_FRIEND_MUTE_BRIDGE,
     "feed-hide-muted": DEFAULT_FEED_HIDE_MUTED,
     "feed-hide-content-warnings": DEFAULT_FEED_HIDE_CONTENT_WARNINGS,
+    "feed-hide-machine": DEFAULT_FEED_HIDE_MACHINE,
     "feed-ranking": DEFAULT_FEED_RANKING,
 }
 

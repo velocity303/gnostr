@@ -30,6 +30,8 @@ subdir('src')
 # dialogs.py opens <pkgdatadir>/gnostr/docs/tor-setup.md at runtime.
 # Must live here — meson's sandbox forbids install_data('../..') from src/.
 install_data('docs/tor-setup.md', install_dir: pkgdatadir / 'gnostr' / 'docs')
+# GNOSTR-AGT (gn-15): the agent contract ships beside the CLI it documents.
+install_data('docs/agent-contract.md', install_dir: pkgdatadir / 'gnostr' / 'docs')
 
 # Run unit tests via pytest (per-file targets for Builder granularity)
 pytest_prog = find_program('pytest', required: false)
@@ -54,6 +56,9 @@ if pytest_prog.found()
   test('test_startup_keyring_async', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_startup_keyring_async.py'], env: test_env, timeout: 120)
   test('test_video_probe', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_probe.py'], env: test_env, timeout: 120)
   test('test_video_stage', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_stage.py'], env: test_env, timeout: 120)
+  # VID-S2 Tier-1: fullscreen toggle / idle inhibit / Escape+back interlock
+  # wiring, headless (mocked gi, ast-extracted handlers, real renderer logic).
+  test('test_video_fullscreen', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_fullscreen.py'], env: test_env, timeout: 120)
   test('test_media_resolver', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_media_resolver.py'], env: test_env, timeout: 120)
   test('test_video_nv12_tier', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_nv12_tier.py'], env: test_env, timeout: 120)
   test('test_dmabuf_renderer_env', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_dmabuf_renderer_env.py'], env: test_env, timeout: 120)
@@ -264,6 +269,13 @@ if xvfb_run.found() and gtk_python.found()
   test('test_longform_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_longform_gtk_real.py'],
     timeout: 120)
+  # Real-GTK article width harness (AW-BLOCKS): the reader built from a
+  # fixture 30023 carrying EVERY overflow vector (120-char URL, 200-char
+  # code-fence line, ASCII table, <img width=800>, nested quotes, base64
+  # blob) must audit ZERO min-width offenders at phone and desktop limits.
+  test('test_article_width_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_article_width_gtk_real.py'],
+    timeout: 120)
   # Real-GTK mute UX harness (mute-ux-v1): profile pill states + Undo toast
   # restore + muted-list manager rows/empty-state + Unmute-all confirm dialog.
   test('test_mute_ux_gtk_real', xvfb_run,
@@ -282,6 +294,15 @@ if xvfb_run.found() and gtk_python.found()
   test('test_videorate_framerateless_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_videorate_framerateless_gtk_real.py'],
     timeout: 120)
+  # Real-GTK/Gst VID-S2 Tier-2 harness: reparent-safety across the VideoStage
+  # enter/exit with a real videotestsrc -> gtk4paintablesink pipeline (PLAYING
+  # + position advance across reparent, sweep/evict pinning, position timer on
+  # stage, Escape/Alt+Left interlock, fullscreen calls). Self-skips (77) without
+  # a display or videotestsrc/gtk4paintablesink. The authoritative //51-runtime
+  # run is the dedicated flatpak step in .gitea/workflows/ci.yaml.
+  test('test_video_fullscreen_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_video_fullscreen_gtk_real.py'],
+    timeout: 180)
   # Real-GTK NAV-BACKBUTTON harness: ui/nav.make_nav_page guarantees one
   # automatic back per pushed page (wrap / embedded toolbar / bare toolbar)
   # and pop_to_root lands the sidebar feed switch back on the feed root.
@@ -295,6 +316,13 @@ if xvfb_run.found() and gtk_python.found()
   test('test_db_seeded_metrics_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_db_seeded_metrics_gtk_real.py'],
     timeout: 120)
+  # Real-GTK NIP-30 palette harness: a real PostWidget's like-button
+  # long-press opens the real emoji popover; a real button 'clicked' emits
+  # publish_reaction(content=emoji, emj=':fire:'), pops down, toasts, and
+  # never touches the heart counter; the tap path still sends plain '+'.
+  test('test_nip30_palette_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_nip30_palette_gtk_real.py'],
+    timeout: 120)
   # Real-GTK GNOSTR-EVI harness: the Explain-this-event dialog renders the
   # verdict, vocab kind, signer, Details drawer and raw JSON for a good and
   # a tampered event under real GTK.
@@ -306,6 +334,19 @@ if xvfb_run.found() and gtk_python.found()
   # cancel, and exactly-one dispatch with the invoice amount (fake backend).
   test('test_invoice_card_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_invoice_card_gtk_real.py'],
+    timeout: 120)
+  # Real-GTK WW-FYP-1 harness: wizard W1 boxed Go row (real Adw.ActionRow
+  # in a real Gtk.ListBox) click-routes to show_find_people with the
+  # wizard already closed; FindPeopleView first-boot auto-fetch fires
+  # fetch_interest_packs exactly once on zero follows/zero applied packs.
+  test('test_ww_fyp1_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_ww_fyp1_gtk_real.py'],
+    timeout: 120)
+  # Real-GTK IMGZOOM harness: the fullscreen ImageViewStage opens on a real
+  # tap, pinch-zooms about the focal point, clamps pan to the image edges,
+  # pages a multi-image gallery on horizontal swipe, and closes on tap/Esc.
+  test('test_image_viewer_gtk_real', xvfb_run,
+    args: ['-a', '-s', '-screen 0 540x1170x24', gtk_python, meson.project_source_root() / 'tests/test_image_viewer_gtk_real.py'],
     timeout: 120)
 endif
   test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)
