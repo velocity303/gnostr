@@ -1453,7 +1453,10 @@ class NostrRelay(GObject.Object):
         """Backoff deadline reached: clear the deadline and replay parked
         EVENTs then REQs in park order (same replay shape as the AUTH-accepted
         path: EVENTs go straight out, REQs rejoin live_subs and ride the
-        rate-limited queue). One-shot; re-arms only if a race parked more."""
+        rate-limited queue). One-shot. If the socket died inside the window,
+        parked EVENTs hand back to publish_queue (the reconnect flush sends
+        them) instead of spinning a timer against a closed socket; parked REQs
+        go through _enqueue, which queues while down and drains on on_open."""
         self._rate_replay_source = None
         self._rate_backoff_until = 0.0
         while self._rate_pending_events and self.is_connected and self.ws:
@@ -1464,6 +1467,14 @@ class NostrRelay(GObject.Object):
                 self._rate_pending_events.pop(eid, None)
             except Exception:
                 break
+        if self._rate_pending_events:
+            # Socket down at expiry: requeue for the next on_open flush
+            # (dedup by id — the same event may already sit in the queue).
+            have = {ev.get("id") for ev in self.publish_queue}
+            for ev in self._rate_pending_events.values():
+                if ev.get("id") not in have:
+                    self.publish_queue.append(ev)
+            self._rate_pending_events.clear()
         for sid, filters in list(self._rate_pending_reqs.items()):
             self._rate_pending_reqs.pop(sid, None)
             # A snapshot sub must NOT join live_subs (it auto-closed at EOSE);
@@ -1472,10 +1483,6 @@ class NostrRelay(GObject.Object):
             if sid not in self.snapshot_ids:
                 self.live_subs.setdefault(sid, filters)
             self._enqueue(sid, filters)
-        if self._rate_pending_events or self._rate_pending_reqs:
-            # A park raced the expiry (ws thread vs main thread): replay the
-            # remainder on the next tick instead of orphaning it.
-            self._rate_replay_source = GLib.timeout_add(100, self._rate_replay_expired)
         return False
 
     def _replay_enqueue(self, sub_id, filters):
@@ -4840,9 +4847,7 @@ class NostrClient(GObject.Object):
             if ev.get("kind") != 1:
                 continue
             try:
-                hit = (
-                    nip51.mute_set_match(own, active, ev) if (own or active) else None
-                )
+                hit = nip51.mute_set_match(own, active, ev) if (own or active) else None
                 ev["_mute_flag"] = 1 if hit is not None else 0
                 ev["_mute_reason"] = (
                     f"{hit.origin}:{hit.tag_type}" if hit is not None else ""
@@ -4906,9 +4911,7 @@ class NostrClient(GObject.Object):
 
         updates = {}
         for ev in rows:
-            hit = (
-                nip51.mute_set_match(own, active, ev) if (own or active) else None
-            )
+            hit = nip51.mute_set_match(own, active, ev) if (own or active) else None
             updates[ev["id"]] = (
                 1 if hit is not None else 0,
                 f"{hit.origin}:{hit.tag_type}" if hit is not None else "",
