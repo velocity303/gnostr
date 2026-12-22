@@ -121,6 +121,14 @@ def reveal_eligible(session_count, follows, posts, replies, reveal_shown):
 # renames). `shipped` gates the row: unshipped features render as info rows,
 # never dead links.
 FEATURES = {
+    # THE new-user action (James 2026-12-16): follow packs take a brand-new
+    # account from 0 follows to a full feed in one tap, so it leads every
+    # persona's recommended list and the W1 row.
+    "find-people": {
+        "label": "Find people to follow",
+        "route": "find_people",
+        "shipped": True,
+    },
     "messages": {"label": "Messages", "route": "messages", "shipped": True},
     "follow-list": {"label": "Follow list", "route": "followers", "shipped": True},
     "backup-key": {
@@ -136,10 +144,10 @@ FEATURES = {
 # Persona routing table (spec §3.2 W4). Unknown/unselected persona behaves
 # like "skipped".
 PERSONA_FEATURES = {
-    "family": ["messages", "follow-list", "circles"],
-    "groups": ["circles", "follow-list", "messages"],
-    "private": ["messages", "backup-key", "auto-delete", "private-route"],
-    "skipped": ["messages", "backup-key"],
+    "family": ["find-people", "messages", "follow-list", "circles"],
+    "groups": ["find-people", "circles", "follow-list", "messages"],
+    "private": ["find-people", "messages", "backup-key", "auto-delete", "private-route"],
+    "skipped": ["find-people", "messages", "backup-key"],
 }
 
 # W0 chips (spec §3 W0, verbatim): (persona id, chip label, description).
@@ -173,6 +181,7 @@ def persona_capabilities():
         "messages": True,
         "follow-list": True,
         "backup-key": True,
+        "find-people": True,
         "circles": False,
         "auto-delete": False,
         "private-route": tor_on,
@@ -370,11 +379,27 @@ class WelcomeWizard(Adw.Window):
         return box
 
     def _step_people(self):
-        """W1 — your people. Circles row: capability circles == False today
-        -> renders as an info card (never a dead link)."""
+        """W1 — your people. THE new-user action first (James 2026-12-16):
+        a Go row to the follow packs — 0 follows -> full feed quickly.
+        Circles row: capability circles == False today -> renders as an
+        info card (never a dead link)."""
         box, content, footer = _page(
             WELCOME_STRINGS["w1_title"], WELCOME_STRINGS["w1_body"]
         )
+        # Adw.ActionRow only renders inside a GtkListBox (FLX1 lesson) —
+        # same boxed Go pattern as the W4 rows.
+        rows = Gtk.ListBox()
+        rows.add_css_class("boxed-list")
+        rows.set_selection_mode(Gtk.SelectionMode.NONE)
+        row = Adw.ActionRow(title=FEATURES["find-people"]["label"])
+        go = Gtk.Button(label=WELCOME_STRINGS["w4_go"])
+        go.add_css_class("flat")
+        go.set_valign(Gtk.Align.CENTER)
+        go.connect("clicked", self._on_go, FEATURES["find-people"]["route"])
+        row.add_suffix(go)
+        row.set_activatable(False)
+        rows.append(row)
+        content.append(rows)
         if not FEATURES["circles"]["shipped"]:
             info = Gtk.Label(label=WELCOME_STRINGS["w1_circles"])
             info.set_wrap(True)
@@ -502,6 +527,10 @@ class WelcomeWizard(Adw.Window):
                 from ..dialogs import ExportKeyDialog
 
                 ExportKeyDialog(mw).present()
+            elif route == "find_people":
+                # Packs page pushes its own first-fetch (WW-FYP-1): the
+                # new user lands on packs already populating.
+                mw.show_find_people()
         except Exception:
             pass
 
