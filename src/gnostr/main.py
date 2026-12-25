@@ -1247,19 +1247,15 @@ class MainWindow(Adw.ApplicationWindow):
                     if is_live is None or is_live(row):
                         inserted = self.feed_view.feed_model.prepend_new([row])
                         if inserted:
-                            # Startup freshness hold (spec Phase B2b):
-                            # gap-fill events surface as the "N new posts"
-                            # pill, never an inline flush — the user chooses
-                            # when the viewport moves. Live events during
-                            # the hold buffer too; the pill tap flushes
-                            # everything in model order.
-                            if (
-                                getattr(self, "_freshness_hold", 0.0)
-                                > time.monotonic()
-                            ) or not self.feed_view.feed_model.at_top:
-                                self.feed_view.buffered_new(inserted)
-                            else:
-                                self.feed_view.flush_new()
+                            # UX-STABILITY: live posts NEVER move the
+                            # viewport on their own — they always surface
+                            # as the "N new posts" pill and the user
+                            # chooses when to see them (pill tap or scroll
+                            # to top). The old at_top inline flush pushed
+                            # the posts being read down on every arrival;
+                            # the flush itself is additionally gated on a
+                            # good-faith engagement fetch (FeedView).
+                            self.feed_view.buffered_new(inserted)
                 arm = getattr(GLib, "timeout_add", None)
                 if arm is not None and not getattr(self, "_live_timer_armed", False):
                     self._live_timer_armed = True
@@ -1304,9 +1300,10 @@ class MainWindow(Adw.ApplicationWindow):
         read or batched flush) — the rules the per-event dispatcher used:
         the subscription can be broader than the feed (source decides
         membership; a model without a source accepts all), backfill history
-        older than the window tail is NOT a new post (is_live), and during
-        the startup freshness hold — or when the viewport is scrolled away —
-        inserts surface as the pill instead of moving the viewport."""
+        older than the window tail is NOT a new post (is_live), and
+        UX-STABILITY: accepted live rows ALWAYS surface as the pill — they
+        never move the viewport on their own (pill tap / anchored near-top
+        flush are the only ways new posts enter the view)."""
         feed_model = self.feed_view.feed_model
         kept = []
         for row in rows:
@@ -1321,13 +1318,9 @@ class MainWindow(Adw.ApplicationWindow):
             return
         inserted = feed_model.prepend_new(kept)
         if inserted:
-            if (
-                getattr(self, "_freshness_hold", 0.0) > time.monotonic()
-                or not feed_model.at_top
-            ):
-                self.feed_view.buffered_new(inserted)
-            else:
-                self.feed_view.flush_new()
+            # UX-STABILITY: always buffer to the pill (see
+            # on_event_received) — live posts never move the viewport.
+            self.feed_view.buffered_new(inserted)
 
     def _live_flush(self):
         """GNOSTR-FLX3 C: close the live burst with ONE get_events_by_ids

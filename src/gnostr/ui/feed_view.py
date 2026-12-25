@@ -65,6 +65,18 @@ class FeedView(Adw.NavigationPage):
         # DB-SEEDED-METRICS: monotonic timestamp of the last engagement
         # backfill attempt (throttle for the window-sync trigger).
         self._engagement_backfill_at = 0.0
+        # UX-STABILITY: live-flush metrics gate. While a good-faith
+        # engagement REQ for the buffered ids is in flight, _gate_sub holds
+        # its sub_id (matched against 'backfill-done') and _gate_timer the
+        # timeout source; the flush is deferred until one of them fires.
+        self._gate_sub = None
+        self._gate_timer = None
+        self._gate_scroll_to_top = False
+        # UX-STABILITY: pending viewport anchor (event_id, offset) re-applied
+        # after every hydration chunk — flush_new inserts above the viewport
+        # while widgets are still streaming in, and each insertion moves the
+        # anchor's y.
+        self._pending_anchor = None
         self._syncing = False
         # Scroll-trigger state: the last scroll value seen. A zone fires
         # only when the value actually changes — i.e. a real user scroll.
@@ -371,6 +383,12 @@ class FeedView(Adw.NavigationPage):
         carried are already in the DB — retry the page load if the user
         is still parked at the bottom; otherwise the next scroll re-fires
         the trigger naturally."""
+        if self._gate_sub is not None and sub_id == self._gate_sub:
+            # UX-STABILITY: the flush gate's engagement REQ settled — every
+            # count the relays have for the buffered ids is now in the DB.
+            # Release the deferred flush immediately.
+            self._gate_release()
+            return
         if self._backfill_inflight != sub_id:
             return  # stale (feed switched mid-flight)
         self._backfill_inflight = None
@@ -472,6 +490,55 @@ class FeedView(Adw.NavigationPage):
             return
         GLib.idle_add(self._do_restore_anchor, w)
 
+    # -- UX-STABILITY: zero-movement anchor (flush prepend) --------------
+
+    def _capture_anchor(self):
+        """(event_id, offset) of the post straddling the viewport top, where
+        offset is how far its top edge sits ABOVE the viewport top. Restoring
+        value = y - offset reproduces the exact pre-insertion viewport, so
+        prepending above the anchor moves nothing the user is reading."""
+        value = self._vadj.get_value()
+        best = None
+        child = self.posts_box.get_first_child()
+        while child is not None:
+            if child is self._sentinel:
+                child = child.get_next_sibling()
+                continue
+            y = self._content_y(child)
+            if y is not None:
+                if y > value:
+                    break
+                best = (getattr(child, "event_id", None), value - y)
+            child = child.get_next_sibling()
+        if best is None or best[0] is None:
+            eid = self._topmost_visible_id()
+            return (eid, 0.0) if eid else None
+        return best
+
+    def _apply_anchor(self, anchor):
+        """Schedule the viewport correction for a captured anchor (runs
+        after the next layout pass, like _restore_anchor)."""
+        if anchor is None:
+            return
+        eid, offset = anchor
+        w = self.main_window.event_widgets.get(eid)
+        if w is None:
+            self._pending_anchor = None
+            return
+        GLib.idle_add(self._do_apply_anchor, w, offset)
+
+    def _do_apply_anchor(self, w, offset):
+        if self.feed_model is None or not w.get_visible():
+            return
+        y = self._content_y(w)
+        if y is None or y < 0:
+            return
+        self._syncing = True
+        try:
+            self._vadj.set_value(max(0.0, float(y) - offset))
+        finally:
+            self._syncing = False
+
     def _do_restore_anchor(self, w):
         if self.feed_model is None or not w.get_visible():
             return
@@ -542,6 +609,9 @@ class FeedView(Adw.NavigationPage):
         m = self.feed_model
         if m is None:
             return
+        # UX-STABILITY: a full re-sync owns its own anchor; a stale flush
+        # prepend anchor must not leak into this rebuild's hydration chunks.
+        self._pending_anchor = None
         mw = self.main_window
         ids = m.event_ids
         id_set = set(ids)
@@ -682,6 +752,15 @@ class FeedView(Adw.NavigationPage):
             self._hydrate_batch = max(1, _b // 2)
         elif _elapsed < _budget / 5 and _b < self.HYDRATE_BATCH:
             self._hydrate_batch = _b + 1
+        if self._pending_anchor is not None:
+            # UX-STABILITY: a flush prepend is streaming in above the
+            # viewport; re-apply the zero-movement correction after this
+            # tick (each insertion moved the anchor's y). Cleared on the
+            # final tick — the scheduled idle apply already captured the
+            # widget/offset, so clearing here is safe.
+            self._apply_anchor(self._pending_anchor)
+            if not rest:
+                self._pending_anchor = None
         return bool(rest)
 
     # ------------------------------------------------------------------
@@ -737,6 +816,16 @@ class FeedView(Adw.NavigationPage):
             self.feed_model.reset()
             self.feed_model = None
         self._backfill_inflight = None
+        # UX-STABILITY: a pending metrics-gate flush dies with the feed.
+        if self._gate_timer is not None:
+            try:
+                GLib.source_remove(self._gate_timer)
+            except Exception:
+                pass
+            self._gate_timer = None
+        self._gate_sub = None
+        self._gate_scroll_to_top = False
+        self._pending_anchor = None
         for eid in list(self.main_window.event_widgets):
             self.main_window.event_widgets.pop(eid, None)
         self.clear_posts()
@@ -784,10 +873,75 @@ class FeedView(Adw.NavigationPage):
     # ------------------------------------------------------------------
 
     def on_pill_clicked(self, btn):
-        """User tapped 'N new posts' -> flush the buffered events to the top."""
-        self.flush_new()
+        """User tapped 'N new posts' -> flush the buffered events to the top.
+        An explicit request for the new content, so the viewport moves to
+        them (scroll to top) instead of sliding them in above."""
+        self.flush_new(scroll_to_top=True)
 
-    def flush_new(self):
+    METRICS_GATE_MS = 2500  # good-faith engagement-fetch grace
+
+    def flush_new(self, scroll_to_top=False):
+        """Surface the buffered live events at the top of the feed.
+
+        UX-STABILITY metrics gate: posts are not shown until a good-faith
+        engagement fetch (replies/reposts/reactions/zaps for the buffered
+        ids, client.request_engagement_fetch) has SETTLED — EOSE from all
+        relays, so every count they hold is in the DB — or the gate times
+        out (METRICS_GATE_MS). Posts then appear once, fully populated,
+        instead of trickling in with zeros that mutate under the reader's
+        eyes. When the REQ cannot go out (throttled / no relays) the flush
+        proceeds immediately — the effort was attempted.
+        """
+        m = self.feed_model
+        if m is None or not m.new_ids:
+            return
+        if self._gate_sub is not None:
+            # A gate fetch is already in flight; honour the latest intent.
+            if scroll_to_top:
+                self._gate_scroll_to_top = True
+            return
+        sub = None
+        client = getattr(self.main_window, "client", None)
+        if client is not None:
+            try:
+                sub = client.request_engagement_fetch(list(m.new_ids))
+            except Exception:
+                sub = None
+        if sub:
+            self._gate_sub = sub
+            self._gate_scroll_to_top = scroll_to_top
+            self._pill.set_label("Loading…")
+            self._pill.set_visible(True)
+            self._gate_timer = GLib.timeout_add(
+                self.METRICS_GATE_MS, self._gate_timeout
+            )
+            return
+        self._do_flush(scroll_to_top)
+
+    def _gate_release(self):
+        """Gate settled by EOSE: cancel the timeout and flush now."""
+        if self._gate_timer is not None:
+            try:
+                GLib.source_remove(self._gate_timer)
+            except Exception:
+                pass
+            self._gate_timer = None
+        self._gate_sub = None
+        stt = self._gate_scroll_to_top
+        self._gate_scroll_to_top = False
+        self._do_flush(stt)
+
+    def _gate_timeout(self):
+        """Relays never settled the fetch in time — the good-faith effort
+        was made; show the posts with whatever counts we have."""
+        self._gate_sub = None
+        self._gate_timer = None
+        stt = self._gate_scroll_to_top
+        self._gate_scroll_to_top = False
+        self._do_flush(stt)
+        return False
+
+    def _do_flush(self, scroll_to_top=False):
         """Prepend the buffered live events to the top of the feed.
 
         VID-FLX1-FREEZE: surgical prepend — build only the new widgets
@@ -795,10 +949,16 @@ class FeedView(Adw.NavigationPage):
         here rebuilt every child (remove + re-append ~100 widgets) once
         PER live event during the startup relay burst, which is where
         the stall watchdog caught the main loop.
+
+        UX-STABILITY: the viewport is anchored to the post straddling the
+        top edge before insertion, so prepending above it never moves the
+        content the user is reading (new posts slide in just above the
+        viewport). scroll_to_top (pill tap) is an explicit jump instead.
         """
         m = self.feed_model
         if m is None or not m.new_ids:
             return
+        anchor = None if scroll_to_top else self._capture_anchor()
         top = m.flush_new_at_top()
         if not top:
             return
@@ -845,6 +1005,15 @@ class FeedView(Adw.NavigationPage):
                 fresh[batch:],
             )
         self._pill.set_visible(False)
+        if scroll_to_top:
+            self._scroll_to_top()
+        elif anchor is not None:
+            # Re-apply after every hydration chunk: widgets still streaming
+            # in above the anchor each move its y until the last one lands.
+            self._pending_anchor = anchor
+            self._apply_anchor(anchor)
+            if len(fresh) <= batch:
+                self._pending_anchor = None
 
     def buffered_new(self, inserted_ids):
         """Live events were buffered while the user is mid-feed: refresh

@@ -220,6 +220,7 @@ def _mk_view(client_ok=True):
     view = types.SimpleNamespace(
         feed_model=model,
         _backfill_inflight=None,
+        _gate_sub=None,  # UX-STABILITY: no flush gate armed in this test
         main_window=types.SimpleNamespace(pub_key="me", client=client, db=db),
         _sentinel=FakeSentinel(),
         _vadj=FakeVadj(),

@@ -163,9 +163,11 @@ def test_client_has_seed_and_backfill():
     src = (SRC / "client.py").read_text()
     assert "def seed_engagement_base(" in src
     assert "def request_engagement_backfill(" in src
-    # The backfill REQ asks for kinds 6/7 scoped by the feed ids.
+    # UX-STABILITY: the engagement REQ asks for the full card set —
+    # replies, reposts, reactions and zaps — scoped by the feed ids.
+    assert "ENGAGEMENT_KINDS = [1, 6, 7, 9735]" in src
     backfill = src.split("def request_engagement_backfill(", 1)[1]
-    assert '"kinds": [6, 7]' in backfill
+    assert '"kinds": self.ENGAGEMENT_KINDS' in backfill
     assert '"#e": ids' in backfill
 
 
