@@ -137,6 +137,48 @@ def test_non_json_and_non_dict_are_human():
     assert is_machine_note(None) is False
 
 
+# -- UX-STABILITY: Dec 2026 global-feed samples (all bypassed the v1 rules) --
+
+# Encrypted-chat presence ping published as a kind-1 note (Sixcy). The
+# 396-char enc:v2:gcm: content used to flip the `type` verdict back to
+# human via the length-only prose guard; prose means WORDS now.
+PRESENCE_WEBRTC = (
+    '{"id":"0000000000000000000000000000000000000000000000000000000000000000",'
+    '"type":"presence_webrtc","senderId":"622","senderName":"Sixcy",'
+    '"senderUsername":"sixcy_622","content":"enc:v2:gcm:'
+    + "aB9xYz" * 66
+    + '","timestamp":1798021538921,"msgStatus":"sent","isTyping":false}'
+)
+
+
+def test_presence_webrtc_encrypted_content_is_machine():
+    assert is_machine_note(PRESENCE_WEBRTC) is True
+
+
+def test_nip44_envelope_is_machine():
+    # raw {"iv","ct"} NIP-44 envelopes - two marker keys, no type needed
+    env = json.dumps({"iv": "aB3d" * 60 + "=", "ct": "cD5f" * 60 + "="})
+    assert is_machine_note(env) is True
+
+
+def test_raw_base64_blob_is_machine():
+    assert is_machine_note("QUJD" * 400) is True
+    assert is_machine_note("a" * 999) is False  # under the length floor
+
+
+def test_encoded_blob_needs_pure_alphabet_and_no_whitespace():
+    # a long human note with URLs keeps spaces and URL punctuation
+    note = ("check https://example.com/" + "x" * 50 + " ") * 40
+    assert is_machine_note(note) is False
+
+
+def test_long_spaceless_human_text_stays_human_in_json():
+    # the prose guard now requires spaces; a dict with a type key and a
+    # real (spaced) long paragraph still stays human
+    body = "This is a genuine long human paragraph about many things. " * 10
+    assert is_machine_note(json.dumps({"type": "post", "body": body})) is False
+
+
 # -- ingestion flag ------------------------------------------------------------
 
 
