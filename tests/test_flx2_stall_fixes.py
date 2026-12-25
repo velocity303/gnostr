@@ -345,6 +345,8 @@ def _fake_hydrate_view(ids, batch, clock):
         _hydrate_batch=batch,
         HYDRATE_BATCH=6,
         TICK_BUDGET_S=0.050,
+        _pending_anchor=None,
+        _apply_anchor=lambda a: None,
     )
     t = {"clock": clock}
     ns = {
@@ -385,7 +387,9 @@ class TestAdaptiveChunking:
             "GLib": types.SimpleNamespace(idle_add=lambda *a: idle_calls.append(a)),
             "time": types.SimpleNamespace(monotonic=lambda: next(clk)),
         }
-        fn = _extract(FEED_VIEW_PY, "FeedView", "flush_new", ns)
+        # UX-STABILITY: the bounding/chunking behaviour now lives in
+        # _do_flush (flush_new gates on the engagement fetch first).
+        fn = _extract(FEED_VIEW_PY, "FeedView", "_do_flush", ns)
 
         class FakeDb:
             def __init__(self):
@@ -430,6 +434,9 @@ class TestAdaptiveChunking:
             HYDRATE_BATCH=6,
             TICK_BUDGET_S=0.050,
             _hydrate_chunk=lambda *a: False,
+            _capture_anchor=lambda: None,
+            _pending_anchor=None,
+            _apply_anchor=lambda a: None,
         )
         fn(view)
         assert len(built) == 2  # bounded to the batch, not all 3

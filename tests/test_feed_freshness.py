@@ -265,21 +265,25 @@ def test_hold_routes_to_pill_not_flush():
     win.feed_view.flush_new.assert_not_called()
 
 
-def test_no_hold_at_top_flushes_inline():
+def test_no_hold_at_top_buffers_too():
+    # UX-STABILITY: live posts NEVER auto-flush — even at the absolute top
+    # they surface as the pill; the viewport only moves on pill tap or an
+    # anchored near-top flush.
     win = FakeWindow()
     win.feed_view.feed_model.at_top = True
     win._freshness_hold = 0.0
     _deliver(win)
-    win.feed_view.flush_new.assert_called_once()
-    win.feed_view.buffered_new.assert_not_called()
+    win.feed_view.buffered_new.assert_called_once()
+    win.feed_view.flush_new.assert_not_called()
 
 
-def test_expired_hold_flushes_inline():
+def test_expired_hold_buffers_too():
     win = FakeWindow()
     win.feed_view.feed_model.at_top = True
     win._freshness_hold = time.monotonic() - 1.0  # hold already elapsed
     _deliver(win)
-    win.feed_view.flush_new.assert_called_once()
+    win.feed_view.flush_new.assert_not_called()
+    win.feed_view.buffered_new.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

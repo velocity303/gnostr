@@ -3534,6 +3534,12 @@ class NostrClient(GObject.Object):
 
     ENGAGEMENT_BACKFILL_IDS = 64  # feed ids per engagement REQ
     ENGAGEMENT_BACKFILL_LIMIT = 500  # events per engagement REQ
+    # UX-STABILITY: the full engagement set the feed cards show — replies
+    # (kind 1 referencing the post), reposts (6), likes/emoji reactions (7)
+    # and zap receipts (9735). The feed REQ is kinds:[1] from followed
+    # authors only, so replies from unfollowed users, reactions and zaps
+    # were never fetched for the window and the cards showed stale zeros.
+    ENGAGEMENT_KINDS = [1, 6, 7, 9735]
 
     def seed_engagement_base(self, event_ids, tallies=None):
         """Seed session metrics from stored events so feed-card counts are
@@ -3553,7 +3559,8 @@ class NostrClient(GObject.Object):
         return tallies
 
     def request_engagement_backfill(self, event_ids):
-        """Backfill stored engagement (kinds 6/7) for the current feed window
+        """Backfill stored engagement (ENGAGEMENT_KINDS: replies, reposts,
+        reactions, zaps) for the current feed window
         (DB-SEEDED-METRICS, audit t_f330cafe Q3).
 
         The feed REQ is kinds:[1] only, so historical likes/reposts exist on
@@ -3570,11 +3577,36 @@ class NostrClient(GObject.Object):
         return self.request_backfill(
             sub_id,
             {
-                "kinds": [6, 7],
+                "kinds": self.ENGAGEMENT_KINDS,
                 "#e": ids,
                 "limit": self.ENGAGEMENT_BACKFILL_LIMIT,
             },
         )
+
+    def request_engagement_fetch(self, event_ids):
+        """Targeted good-faith engagement fetch for a small batch of ids
+        (UX-STABILITY: the live-flush metrics gate).
+
+        Same REQ shape as request_engagement_backfill, but returns the
+        sub_id so the caller can match the settle against 'backfill-done'
+        (all relays EOSE'd = every count the relays have is now in the DB).
+        Returns None when nothing was sent (empty batch, throttled, or no
+        relays) — the caller treats that as "effort attempted, don't wait".
+        """
+        ids = [i for i in event_ids if i][: self.ENGAGEMENT_BACKFILL_IDS]
+        if not ids:
+            return None
+        sub_id = f"englive_{int(time.time() * 1000)}"
+        if not self.request_backfill(
+            sub_id,
+            {
+                "kinds": self.ENGAGEMENT_KINDS,
+                "#e": ids,
+                "limit": self.ENGAGEMENT_BACKFILL_LIMIT,
+            },
+        ):
+            return None
+        return sub_id
 
     def subscribe(self, sub_id, filters, snapshot=False, cls=0):
         # NIP-01: clamp at the client level (see request_once) so every
