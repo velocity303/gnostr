@@ -26,6 +26,7 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import gnostr.zaps.lnurl as lnurl_mod
+import pytest
 
 CLIENT_PY = Path(__file__).resolve().parent.parent / "src" / "gnostr" / "client.py"
 
@@ -61,6 +62,8 @@ class FakeClient:
         self._zap_seen = collections.deque(maxlen=4096)
         self._zap_seen_set = set()
         self._zap_meta_negative = {}
+        self._zap_meta_transient = {}  # GNOSTR-ZAPLNURL short negative
+        self.ZAP_META_TRANSIENT_NEG_S = 60.0
         self._zap_reject_logged = {}
         self.db = MagicMock()
         self.processed = []
@@ -146,11 +149,14 @@ def test_worker_loop_survives_bad_receipts():
 
 
 def test_metadata_negative_cache_blocks_refetch(monkeypatch):
+    """GNOSTR-ZAPLNURL (t_3dee0417) tri-state: a DEFINITIVE ZapError
+    (endpoint answered, §1.2 gate failed) is negatively cached 15 min —
+    the flood protection the 2026-11-08 lockup demanded still holds."""
     calls = []
 
     def boom(lnurl, *a, **k):
         calls.append(lnurl)
-        raise RuntimeError("LNURL server unreachable")
+        raise lnurl_mod.NotZapableError("gate failed")
 
     monkeypatch.setattr(lnurl_mod, "resolve_target", lambda prof: "LNURL1ABC")
     monkeypatch.setattr(lnurl_mod, "fetch_metadata", boom)
@@ -167,6 +173,30 @@ def test_metadata_negative_cache_blocks_refetch(monkeypatch):
     fc._zap_meta_negative["aa"] = time.monotonic() - 1
     assert lookup(fc, "aa") is None
     assert len(calls) == 2
+
+
+def test_transient_metadata_failure_raises_with_short_negative(monkeypatch):
+    """GNOSTR-ZAPLNURL (t_3dee0417): a TRANSIENT failure (timeout, Tor
+    flake) raises so the caller parks the receipt instead of dropping it,
+    and the short negative still bounds a flood to ONE HTTP timeout per
+    recipient per window."""
+    calls = []
+
+    def down(lnurl, *a, **k):
+        calls.append(lnurl)
+        raise lnurl_mod.ZapHTTPError("Could not reach LNURL server: timeout")
+
+    monkeypatch.setattr(lnurl_mod, "resolve_target", lambda prof: "LNURL1ABC")
+    monkeypatch.setattr(lnurl_mod, "fetch_metadata", down)
+
+    fc = FakeClient()
+    fc.db.get_profile.return_value = {"lnurl": "LNURL1ABC"}
+    lookup = _method("_zap_metadata_lookup")
+
+    for _ in range(3):
+        with pytest.raises(lnurl_mod.ZapHTTPError):
+            lookup(fc, "aa")
+    assert len(calls) == 1, "transient negative must bound the flood to one fetch"
 
 
 # ---------------------------------------------------------------------------
@@ -187,6 +217,6 @@ def test_rejection_logging_rate_limited(monkeypatch, capsys):
     for _ in range(50):
         proc(fc, {"id": "z" * 64})
     out = capsys.readouterr().out
-    assert out.count("spam reason") == 1, (
-        f"50 identical rejections printed {out.count('spam reason')} lines"
-    )
+    assert (
+        out.count("spam reason") == 1
+    ), f"50 identical rejections printed {out.count('spam reason')} lines"

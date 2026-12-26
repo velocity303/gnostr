@@ -161,6 +161,14 @@ def fetch_metadata(lnurl, settings=None, timeout=_HTTP_TIMEOUT_S, force=False):
     both, no zap receipt can be guaranteed. A mandatory payerData field
     aborts: v1 sends no payer data, and silently leaking name/pubkey is
     worse than refusing. Returns the fields the flow needs, cached ~1h.
+
+    GNOSTR-ZAPLNURL (t_3dee0417) stale-if-error: a transient network
+    failure (ZapHTTPError: timeout, refused, Tor flake) serves the
+    expired cache entry when one exists — over Tor "couldn't reach the
+    endpoint right now" is a network condition, not a fraud signal, and
+    rule 1 still verifies the receipt against the served key. A rotated
+    nostrPubkey is handled by the rule-1 force-refetch path, which
+    deliberately bypasses this branch (force=True never serves stale).
     """
     url = lnurl_to_url(lnurl)
     now = time.time()
@@ -169,7 +177,13 @@ def fetch_metadata(lnurl, settings=None, timeout=_HTTP_TIMEOUT_S, force=False):
         if hit and hit[0] > now:
             return hit[1]
 
-    body = _http_get_json(url, settings=settings, timeout=timeout)
+    try:
+        body = _http_get_json(url, settings=settings, timeout=timeout)
+    except ZapHTTPError:
+        hit = _metadata_cache.get(lnurl)
+        if hit and not force:
+            return hit[1]
+        raise
     if not isinstance(body, dict) or body.get("tag") != "payRequest":
         raise NotZapableError("recipient doesn't support zaps")
     if body.get("allowsNostr") is not True:
