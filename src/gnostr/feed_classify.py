@@ -119,6 +119,14 @@ def _is_short_encoded_blob(body):
         return False
     if "://" in body or body.lower().startswith(_SCHEME_PREFIXES):
         return False
+    # FEED-FILTER3 (Dec 2026): schemeless URLs (livingonlinux.tech/posts/
+    # 2026/12/...) pass the scheme guard and the alphabet test — the dot is
+    # their only non-base64 char and slashes/hyphens ARE base64 chars. A
+    # body containing '.' is a domain/path, never an encoded blob: base64
+    # and hex alphabets have no dot (all known machine samples are
+    # dot-free; JSON payloads fail this rule anyway).
+    if "." in body:
+        return False
     if sum(1 for c in body if c in _ENCODED_CHARS) < len(body) * 0.95:
         return False
     return any(c.isdigit() for c in body) and any(c.isalpha() for c in body)

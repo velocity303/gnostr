@@ -534,6 +534,30 @@ def test_url_only_post_is_human():
     assert is_machine_note(url) is False
 
 
+def test_schemeless_url_post_is_human():
+    # FEED-FILTER3: a schemeless URL has no '://' and no scheme prefix, and
+    # the dot is its only non-base64 char (slashes/hyphens ARE base64
+    # chars), so it used to pass the short-blob rule. The dot exemption
+    # keeps domain/path bodies human.
+    url = (
+        "livingonlinux.tech/posts/2026/12/"
+        "why-i-switched-to-hyprland-and-never-looked-back-ok"
+    )
+    assert len(url) >= 64
+    assert is_machine_note(url) is False
+    # two-dot domain variant (multi-level TLD): same shape, more dots
+    url2 = (
+        "www.example.com/posts/2026/12/"
+        "why-i-switched-to-hyprland-and-never-looked-back"
+    )
+    assert len(url2) >= 64
+    assert is_machine_note(url2) is False
+    # dotted filename with digits and letters both present
+    url3 = "files.example.co.uk/uploads/2026/12/why-i-switched-to-hyprland-final.png"
+    assert len(url3) >= 64
+    assert is_machine_note(url3) is False
+
+
 def test_word_repeat_post_is_human():
     # spaceless repeated word: base64 alphabet, but no digits (the
     # bare-word guard) - stays human.
