@@ -136,6 +136,34 @@ class PulseFeedSource(FeedSource):
         super().__init__("global", _fetch, accepts=_global_accepts)
 
 
+class EngagementFeedSource(FeedSource):
+    """Engagement-max (engfeed-v1): kind-1 posts ordered by the stored
+    post_stats.eng_score (replies×3 + reposts×2 + reactions +
+    zap_weighted, log2-compressed, v1 decay), keyset on
+    (eng_score, created_at, id) exactly like PulseFeedSource. Scoring
+    happens only in the sweep and the zap write path — never at render.
+    rank_meta caches the _rank_* fields for the why-label, including
+    _rank_replies."""
+
+    def __init__(self, db):
+        self.rank_meta = {}
+
+        def _fetch(limit, before=None, after=None):
+            rows = db.get_feed_engagement(
+                limit=limit,
+                before=before,
+                after=after,
+                hide_muted=_shield_hide_muted(),
+            )
+            for ev in rows:
+                self.rank_meta[ev["id"]] = {
+                    k: v for k, v in ev.items() if k.startswith("_rank_")
+                }
+            return rows
+
+        super().__init__("global", _fetch, accepts=_global_accepts)
+
+
 class FilteredFeedSource(FeedSource):
     """Global-filtered (algofeed-v1 §5.5): chronological like the plain
     global feed minus the spam heuristic (bot-flagged authors, and
@@ -252,6 +280,8 @@ def make_source(kind, db, owner_pubkey, ranking=None):
     if kind == "global":
         if ranking == "pulse":
             return PulseFeedSource(db)
+        if ranking == "engage":
+            return EngagementFeedSource(db)
         if ranking == "liked":
             return LikedFeedSource(db)
         if ranking == "circle":

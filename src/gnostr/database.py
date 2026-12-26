@@ -314,12 +314,31 @@ class Database:
                     parent_id TEXT,
                     own_score REAL NOT NULL DEFAULT 0,
                     score REAL NOT NULL DEFAULT 0,
+                    reply_count INTEGER NOT NULL DEFAULT 0,
+                    eng_score REAL NOT NULL DEFAULT 0,
                     updated_at INTEGER NOT NULL
                 )
             """)
+            # engfeed-v1: engagement-max aggregates. ALTER for pre-existing
+            # DBs (same shape as the events column migration above).
+            _ps_cols = {
+                r[1] for r in cursor.execute("PRAGMA table_info(post_stats)")
+            }
+            for _col, _decl in (
+                ("reply_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("eng_score", "REAL NOT NULL DEFAULT 0"),
+            ):
+                if _col not in _ps_cols:
+                    cursor.execute(
+                        f"ALTER TABLE post_stats ADD COLUMN {_col} {_decl}"
+                    )
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_post_stats_score "
                 "ON post_stats(score DESC, created_at DESC)"
+            )
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_post_stats_eng "
+                "ON post_stats(eng_score DESC, created_at DESC)"
             )
             cursor.execute(
                 "CREATE INDEX IF NOT EXISTS idx_post_stats_react "
@@ -727,10 +746,18 @@ class Database:
                                                 WHERE pp.event_id =
                                                       post_stats.parent_id),
                                                0.0),
+                            eng_score = CASE
+                                WHEN ? - created_at > 604800 THEN 0.0
+                                ELSE log(2.718281828459045, 1.0 + MAX(0.0,
+                                     3.0 * reply_count + 2.0 * reposts
+                                     + reactions + zap_weighted))
+                                     * exp(-0.6931471805599453
+                                           * (? - created_at) / 43200.0)
+                            END,
                             updated_at = ?
                         WHERE event_id = ?
                     """,
-                        (now, now, now, now, now, target),
+                        (now, now, now, now, now, now, now, target),
                     )
                 self.conn.commit()
             except Exception as e:
@@ -1699,6 +1726,70 @@ class Database:
             ev["_rank_reposts"] = int(row[base + 5] or 0)
         return events
 
+    def get_feed_engagement(
+        self, limit=50, before=None, after=None, hide_muted=True, hide_machine=None
+    ):
+        """Engagement-max page (engfeed-v1): kind-1 posts ordered by the
+        stored post_stats.eng_score (log2(1 + 3*replies + 2*reposts +
+        reactions + zap_weighted) with the v1 decay constants), keyset on
+        the same (score, created_at, event_id) triple as get_feed_pulse -
+        the tail's stored row is the cursor, no OFFSET, no re-ranking at
+        render time. Mute and machine exclusions are retained: anti-bot
+        posture is a precondition for engagement ranking, not optional.
+        Returned dicts carry _rank_* fields for the why-label, including
+        _rank_replies (the signal this ranking exists for)."""
+        if not self.conn:
+            return []
+        with self.lock:
+            cursor = self.conn.cursor()
+            if before is not None or after is not None:
+                cursor_tuple = before if before is not None else after
+                if cursor_tuple is None:
+                    return []
+                created_at, event_id = cursor_tuple
+                row = cursor.execute(
+                    "SELECT eng_score FROM post_stats WHERE event_id = ?",
+                    (event_id,),
+                ).fetchone()
+                cs = float(row[0]) if row else 0.0
+                bound = (cs, created_at, event_id)
+                op = "<" if before is not None else ">"
+            else:
+                bound = self._RANK_TOP
+                op = "<"
+            mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            machine_sql = _machine_note_sql(hide_machine)
+            cursor.execute(
+                f"""
+                SELECT e.*, ps.eng_score, ps.reply_count, ps.reactions,
+                       ps.reposts, ps.zap_count, ps.zap_sats,
+                       ps.zap_follow_count
+                FROM post_stats ps JOIN events e ON e.id = ps.event_id
+                WHERE e.kind = 1
+                  {mute_sql}
+                  {machine_sql}
+                  AND (ps.eng_score, ps.created_at, ps.event_id) {op} (?, ?, ?)
+                ORDER BY ps.eng_score DESC, ps.created_at DESC,
+                         ps.event_id DESC
+                LIMIT ?
+                """,
+                bound + (limit,),
+            )
+            rows = cursor.fetchall()
+        # Resolve the trailing ps.* columns from the cursor shape (same
+        # lesson as get_feed_pulse: events columns can grow).
+        base = len(cursor.description) - 7
+        events = self._rows_to_events(rows)
+        for ev, row in zip(events, rows):
+            ev["_rank_score"] = float(row[base] or 0.0)
+            ev["_rank_replies"] = int(row[base + 1] or 0)
+            ev["_rank_reactions"] = int(row[base + 2] or 0)
+            ev["_rank_reposts"] = int(row[base + 3] or 0)
+            ev["_rank_zap_count"] = int(row[base + 4] or 0)
+            ev["_rank_zap_sats"] = int(row[base + 5] or 0)
+            ev["_rank_zap_follow_count"] = int(row[base + 6] or 0)
+        return events
+
     def get_feed_filtered(
         self, limit=50, before=None, after=None, hide_muted=True, hide_machine=None
     ):
@@ -2040,12 +2131,50 @@ class Database:
                     """,
                     {"me": me},
                 )
+                # engfeed-v1: reply_count self-heal from parent_id links -
+                # idempotent, same philosophy as zap_weighted above, so no
+                # incremental increment is needed at ingest and historical
+                # replies (live-stamped or §12-backfilled) count alike.
+                # Exclusions: self-replies (reply author == parent author)
+                # and machine-stamped replies (anti engagement farming).
+                cur.execute(
+                    """
+                    UPDATE post_stats SET reply_count = COALESCE((
+                      SELECT COUNT(*) FROM post_stats c
+                        JOIN events ce ON ce.id = c.event_id
+                       WHERE c.parent_id = post_stats.event_id
+                         AND ce.kind = 1
+                         AND COALESCE(ce.machine_note, 0) = 0
+                         AND ce.pubkey <> COALESCE(
+                             (SELECT e2.pubkey FROM events e2
+                              WHERE e2.id = post_stats.event_id), '')), 0)
+                    """
+                )
                 cur.execute(
                     """
                     UPDATE post_stats SET
                       own_score = CASE
                           WHEN :now - created_at > 604800 THEN 0.0
                           ELSE log(2.718281828459045, 1.0 + zap_weighted)
+                               * exp(-0.6931471805599453
+                                     * (:now - created_at) / 43200.0)
+                      END,
+                      updated_at = :now
+                    """,
+                    {"now": now},
+                )
+                # engfeed-v1: engagement-max score - replies weighted
+                # highest (conversation is the stickiness signal), then
+                # reposts, reactions; zap_weighted reused as-is (already
+                # capped + follow-weighted). Same decay constants as v1.
+                cur.execute(
+                    """
+                    UPDATE post_stats SET
+                      eng_score = CASE
+                          WHEN :now - created_at > 604800 THEN 0.0
+                          ELSE log(2.718281828459045, 1.0 + MAX(0.0,
+                               3.0 * reply_count + 2.0 * reposts
+                               + reactions + zap_weighted))
                                * exp(-0.6931471805599453
                                      * (:now - created_at) / 43200.0)
                       END,
@@ -2071,6 +2200,27 @@ class Database:
             import math
 
             with self.lock:
+                # engfeed-v1: reply_count self-heal needs no math functions
+                # but was rolled back with the failed SQL path - run it
+                # standalone (idempotent either way).
+                try:
+                    self.conn.execute(
+                        """
+                        UPDATE post_stats SET reply_count = COALESCE((
+                          SELECT COUNT(*) FROM post_stats c
+                            JOIN events ce ON ce.id = c.event_id
+                           WHERE c.parent_id = post_stats.event_id
+                             AND ce.kind = 1
+                             AND COALESCE(ce.machine_note, 0) = 0
+                             AND ce.pubkey <> COALESCE(
+                                 (SELECT e2.pubkey FROM events e2
+                                  WHERE e2.id = post_stats.event_id), '')), 0)
+                        """
+                    )
+                    self.conn.commit()
+                except Exception as e:
+                    print(f"⚠️ DB rank_sweep fallback reply_count Error: {e}")
+            with self.lock:
                 targets = self.conn.execute(
                     "SELECT event_id FROM post_stats"
                 ).fetchall()
@@ -2080,8 +2230,8 @@ class Database:
                     cur = self.conn.cursor()
                     for eid in chunk_ids:
                         row = cur.execute(
-                            "SELECT created_at FROM post_stats "
-                            "WHERE event_id = ?",
+                            "SELECT created_at, reply_count, reposts, "
+                            "reactions FROM post_stats WHERE event_id = ?",
                             (eid,),
                         ).fetchone()
                         if row is None:
@@ -2103,11 +2253,25 @@ class Database:
                             else math.log(1.0 + weighted)
                             * math.exp(-0.6931471805599453 * age / 43200.0)
                         )
+                        # engfeed-v1: same formula as the SQL path.
+                        eng = (
+                            0.0
+                            if age > 604800
+                            else math.log(
+                                1.0
+                                + max(
+                                    0.0,
+                                    3.0 * row[1] + 2.0 * row[2]
+                                    + row[3] + weighted,
+                                )
+                            )
+                            * math.exp(-0.6931471805599453 * age / 43200.0)
+                        )
                         cur.execute(
                             "UPDATE post_stats SET own_score = ?, "
-                            "zap_weighted = ?, updated_at = ? "
+                            "zap_weighted = ?, eng_score = ?, updated_at = ? "
                             "WHERE event_id = ?",
-                            (own, weighted, now, eid),
+                            (own, weighted, eng, now, eid),
                         )
                     self.conn.commit()
                 time.sleep(0.05)

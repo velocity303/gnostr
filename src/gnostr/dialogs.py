@@ -1521,10 +1521,17 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         )
         g.add(row_machine)
 
-        # algofeed-v1 §10: ordering algorithm picker (all four rows; the
-        # schema already accepts all four values, no migration). The
-        # subtitle shows the SELECTED algorithm's one-liner.
+        # algofeed-v1 §10: ordering algorithm picker. engfeed-v1 added the
+        # 'engage' row (schema already accepts it; unknown values degrade to
+        # chronological). The subtitle shows the SELECTED algorithm's
+        # one-liner.
         self._RANKING_ROWS = [
+            (
+                "engage",
+                "Trending",
+                "Rises with replies, boosts, likes and zaps; fades over "
+                "half a day.",
+            ),
             (
                 "pulse",
                 "Community Pulse",
