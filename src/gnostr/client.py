@@ -2126,6 +2126,11 @@ class NostrClient(GObject.Object):
         self._zap_seen = collections.deque(maxlen=4096)
         self._zap_seen_set = set()
         self._zap_meta_negative = {}  # recipient_pk -> monotonic expiry
+        # GNOSTR-ZAPLNURL (t_3dee0417): recipient_pk -> monotonic expiry of
+        # the SHORT negative for transient LNURL fetch failures (Tor flake).
+        # Kept separate from _zap_meta_negative (definitive not-zapable, 15
+        # min) so a network blip never silences a zapable recipient.
+        self._zap_meta_transient = {}
         self._zap_reject_logged = {}  # reason prefix -> monotonic
         # GNOSTR-ZAPFETCH: 9735s whose recipient kind-0 is missing park here
         # (event_id -> (ev, recipient_pk, monotonic deadline)) instead of a
@@ -3309,15 +3314,30 @@ class NostrClient(GObject.Object):
 
     def _zap_metadata_lookup(self, recipient_pk):
         """Rule 1 helper: LNURL server nostrPubkey for `recipient_pk`.
-        Cached kind-0 -> resolve_target -> lnurl.fetch_metadata (1h TTL
-        cache inside ZAPS-A lnurl module). None when the recipient has no
-        zapable profile — caller treats that as a hard reject."""
-        try:
-            from .zaps import lnurl as _lnurl
 
-            now = time.monotonic()
-            if self._zap_meta_negative.get(recipient_pk, 0) > now:
-                return None
+        Cached kind-0 -> resolve_target -> lnurl.fetch_metadata (1h TTL
+        cache + stale-if-error inside the ZAPS-A lnurl module).
+
+        GNOSTR-ZAPLNURL (t_3dee0417) tri-state: returns the nostrPubkey on
+        success; returns None only when the recipient is DEFINITIVELY not
+        zapable (no profile, no LNURL target, or the endpoint answered and
+        failed the §1.2 gate — caller treats that as a hard reject); and
+        RAISES ZapHTTPError when the fetch failed transiently (timeout,
+        refused, Tor flake). A transient failure is a network condition,
+        not a fraud signal — the caller parks the receipt for re-check
+        instead of dropping it.
+        """
+        from .zaps import lnurl as _lnurl
+
+        now = time.monotonic()
+        if self._zap_meta_negative.get(recipient_pk, 0) > now:
+            return None
+        if self._zap_meta_transient.get(recipient_pk, 0) > now:
+            # Short negative: an outage must not cost a full HTTP timeout
+            # per receipt on the worker thread; the parked-receipt waiter
+            # bypasses this with a forced fetch.
+            raise _lnurl.ZapHTTPError("LNURL metadata fetch in backoff")
+        try:
             prof = self.db.get_profile(recipient_pk)
             if not prof:
                 return None
@@ -3325,20 +3345,36 @@ class NostrClient(GObject.Object):
             if not target:
                 return None
             return _lnurl.fetch_metadata(target)["nostrPubkey"]
-        except Exception:
-            # Negative cache (15 min): an unreachable LNURL server costs
-            # the full 10s HTTP timeout per receipt otherwise — a spam
-            # flood then stalls the worker for minutes at a time.
+        except _lnurl.ZapHTTPError:
+            self._zap_meta_transient[recipient_pk] = (
+                time.monotonic() + self.ZAP_META_TRANSIENT_NEG_S
+            )
+            raise
+        except _lnurl.ZapError:
+            # Definitive not-zapable. Negative cache (15 min): an endpoint
+            # that answers-but-refuses costs the full 10s HTTP timeout per
+            # receipt otherwise — a spam flood then stalls the worker for
+            # minutes at a time.
             self._zap_meta_negative[recipient_pk] = time.monotonic() + 900
             return None
+        except Exception as e:  # unexpected shape — treat as transient
+            self._zap_meta_transient[recipient_pk] = (
+                time.monotonic() + self.ZAP_META_TRANSIENT_NEG_S
+            )
+            raise _lnurl.ZapHTTPError(f"LNURL metadata lookup failed: {e}") from e
 
     ZAP_META_PARK_TTL_S = 300.0  # a parked receipt waits this long for kind-0
     ZAP_META_PARK_MAX = 256  # bounded: a spam flood cannot grow the park
+    ZAP_META_TRANSIENT_NEG_S = 60.0  # short negative during an LNURL outage
+    ZAP_META_RETRY_BACKOFF_S = 1.0  # first metadata retry delay (parked wait)
+    ZAP_META_RETRY_BACKOFF_MAX_S = 8.0  # backoff ceiling
 
     def _process_zap_receipt(self, ev):
         """Off-main-thread §1.4 gate for one 9735 (see _handle_event)."""
         try:
+            from .zaps import lnurl as _lnurl
             from .zaps.receipt import process_9735
+            from .zaps.request import verify_event_sig
 
             recipient = None
             for t in ev.get("tags", []) if isinstance(ev, dict) else []:
@@ -3352,8 +3388,27 @@ class NostrClient(GObject.Object):
             if recipient and not self.db.get_profile(recipient):
                 if self._park_zap_for_profile(ev, recipient):
                     return
+            # GNOSTR-ZAPLNURL (t_3dee0417): resolve rule-1 metadata BEFORE
+            # the gate so a transient LNURL fetch failure parks the receipt
+            # for re-check instead of dropping it. The event sig is checked
+            # first (cheap, local) so a forged flood never pays an HTTP
+            # fetch per receipt; a genuine rule-1 signer mismatch still
+            # rejects (the metadata key itself is the fraud signal there).
+            lnurlp_pk = None
+            if (
+                recipient
+                and isinstance(ev, dict)
+                and ev.get("kind") == 9735
+                and verify_event_sig(ev)
+            ):
+                try:
+                    lnurlp_pk = self._zap_metadata_lookup(recipient)
+                except _lnurl.ZapHTTPError:
+                    if self._park_zap_for_metadata(ev, recipient):
+                        return
+                    lnurlp_pk = None  # park full: fall through to reject
             info, reason = process_9735(
-                ev, self.db, metadata_lookup=self._zap_metadata_lookup
+                ev, self.db, metadata_lookup=lambda pk: lnurlp_pk
             )
             if info is not None:
                 GLib.idle_add(self.emit, "zap-received", json.dumps(info))
@@ -3365,7 +3420,14 @@ class NostrClient(GObject.Object):
             # receipt on the same host). Bust the cache, refetch once, and
             # re-verify before rejecting.
             if reason and reason.startswith("rule 1: signer"):
-                info = self._zap_rule1_retry(ev, recipient)
+                try:
+                    info = self._zap_rule1_retry(ev, recipient)
+                except _lnurl.ZapHTTPError:
+                    # GNOSTR-ZAPLNURL: the forced refetch hit the same
+                    # transient outage — park and let the waiter retry.
+                    if self._park_zap_for_metadata(ev, recipient):
+                        return
+                    info = None
                 if info is not None:
                     GLib.idle_add(self.emit, "zap-received", json.dumps(info))
                     return
@@ -3397,6 +3459,7 @@ class NostrClient(GObject.Object):
                 ev,
                 recipient_pk,
                 time.monotonic() + self.ZAP_META_PARK_TTL_S,
+                "profile",
             )
             start = recipient_pk not in self._zap_meta_fetching
             if start:
@@ -3406,6 +3469,107 @@ class NostrClient(GObject.Object):
                 target=self._zap_meta_fetch_waiter, args=(recipient_pk,), daemon=True
             ).start()
         return True
+
+    def _park_zap_for_metadata(self, ev, recipient_pk):
+        """GNOSTR-ZAPLNURL (t_3dee0417): park one 9735 whose recipient kind-0
+        IS present but whose LNURL metadata fetch failed TRANSIENTLY (Tor
+        flake, timeout, refused connection). Same bounded park as the
+        kind-0 case; a per-recipient waiter retries the metadata fetch with
+        backoff and re-queues the receipts when it resolves. Returns True
+        when parked, False when the park is full (caller rejects)."""
+        eid = ev.get("id") or ""
+        with self._zap_meta_park_lock:
+            if eid in self._zap_meta_park:
+                return True
+            if len(self._zap_meta_park) >= self.ZAP_META_PARK_MAX:
+                return False
+            self._zap_meta_park[eid] = (
+                ev,
+                recipient_pk,
+                time.monotonic() + self.ZAP_META_PARK_TTL_S,
+                "meta",
+            )
+            start = recipient_pk not in self._zap_meta_fetching
+            if start:
+                self._zap_meta_fetching.add(recipient_pk)
+        if start:
+            threading.Thread(
+                target=self._zap_meta_metadata_waiter,
+                args=(recipient_pk,),
+                daemon=True,
+            ).start()
+        return True
+
+    def _zap_meta_metadata_waiter(self, recipient_pk):
+        """GNOSTR-ZAPLNURL (t_3dee0417): one thread per recipient with
+        receipts parked on a TRANSIENT LNURL metadata failure.
+
+        Retries the metadata fetch with exponential backoff (a Tor flake
+        clears in seconds; a genuinely dead endpoint is caught by the
+        bounded park TTL). When the fetch resolves — success OR a
+        definitive gate failure — every parked receipt is re-queued for
+        the normal path, which now has fresh metadata (or a definitive
+        negative) and applies the real §1.4 rules: nothing is ever
+        accepted unverified, only deferred. Expired parks get the
+        attributable rejection log. The fetching flag is cleared under
+        the park lock together with the exit decision (same race rule as
+        _zap_meta_fetch_waiter)."""
+        backoff = self.ZAP_META_RETRY_BACKOFF_S
+        try:
+            while True:
+                time.sleep(backoff)
+                backoff = min(backoff * 2, self.ZAP_META_RETRY_BACKOFF_MAX_S)
+                resolved = False
+                try:
+                    from .zaps import lnurl as _lnurl
+
+                    prof = self.db.get_profile(recipient_pk)
+                    target = _lnurl.resolve_target(prof) if prof else None
+                    if target:
+                        _lnurl.fetch_metadata(target, force=True)
+                    resolved = True
+                except _lnurl.ZapHTTPError:
+                    pass  # still down — retry with backoff
+                except Exception:
+                    resolved = True  # definitive gate failure: normal path rejects
+                requeue = []
+                expired_n = 0
+                done = False
+                with self._zap_meta_park_lock:
+                    mine = {
+                        eid: ent
+                        for eid, ent in self._zap_meta_park.items()
+                        if ent[1] == recipient_pk and ent[3] == "meta"
+                    }
+                    if not mine:
+                        self._zap_meta_fetching.discard(recipient_pk)
+                        return
+                    now = time.monotonic()
+                    expired = [eid for eid, ent in mine.items() if ent[2] <= now]
+                    for eid in expired:
+                        self._zap_meta_park.pop(eid, None)
+                    if resolved:
+                        self._zap_meta_transient.pop(recipient_pk, None)
+                        requeue = [ent[0] for ent in mine.values()]
+                        done = True
+                    elif not (set(mine) - set(expired)):
+                        expired_n = len(expired)
+                        done = True
+                    if done:
+                        self._zap_meta_fetching.discard(recipient_pk)
+                if done:
+                    if expired_n:
+                        print(
+                            f"🚫 zap receipt rejected [{recipient_pk[:8]}]: "
+                            "rule 1: recipient LNURL metadata unavailable "
+                            "(transient fetch failed, retried until TTL)"
+                        )
+                    for ev in requeue:
+                        self._zap_queue.put(ev)
+                    return
+        except Exception:
+            with self._zap_meta_park_lock:
+                self._zap_meta_fetching.discard(recipient_pk)
 
     def _zap_meta_fetch_waiter(self, recipient_pk):
         """One thread per recipient with parked receipts (GNOSTR-ZAPFETCH).
@@ -3466,7 +3630,9 @@ class NostrClient(GObject.Object):
         (busting the 1 h cache) and re-verify once. Returns the verified
         info or None. The provider may have rotated its nostrPubkey since
         the cached fetch — a stale key must not reject a valid receipt
-        forever."""
+        forever. GNOSTR-ZAPLNURL (t_3dee0417): a TRANSIENT refetch failure
+        re-raises ZapHTTPError (the caller parks for retry) — only a
+        completed refetch that still mismatches is a definitive None."""
         try:
             from .zaps import lnurl as _lnurl
             from .zaps.receipt import process_9735
@@ -3478,6 +3644,11 @@ class NostrClient(GObject.Object):
             if not target:
                 return None
             fresh = _lnurl.fetch_metadata(target, force=True)["nostrPubkey"]
+        except _lnurl.ZapHTTPError:
+            raise  # transient — caller parks and retries the refetch
+        except Exception:
+            return None
+        try:
             info, _reason = process_9735(ev, self.db, metadata_lookup=lambda pk: fresh)
             if info is not None:
                 print(

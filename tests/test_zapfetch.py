@@ -13,7 +13,12 @@ the local DB. Fixes under test:
      are active and drains on the next relay CONNECTED edge;
   4. rule-1 signer mismatch busts the 1 h metadata cache and refetches
      once — provider nostrPubkey rotation (blade17 forensics 2026-12-18);
-  5. every rejection log names the recipient pubkey (first 8 hex).
+  5. every rejection log names the recipient pubkey (first 8 hex);
+  6. GNOSTR-ZAPLNURL (t_3dee0417): a TRANSIENT LNURL metadata fetch
+     failure (Tor flake) parks the receipt and retries with backoff
+     instead of hard-rejecting; stale-if-error serves an expired cache
+     entry through an outage; a definitive not-zapable answer still
+     rejects immediately (no park).
 
 House pattern (test_zap_flood_pipeline): ast-extract the client methods
 against a fake self — importing gnostr.client drags in the whole GTK app.
@@ -82,7 +87,9 @@ CLIENT = _extract(
     "_handle_status",
     "_process_zap_receipt",
     "_park_zap_for_profile",
+    "_park_zap_for_metadata",
     "_zap_meta_fetch_waiter",
+    "_zap_meta_metadata_waiter",
     "_zap_rule1_retry",
     "_zap_metadata_lookup",
 )
@@ -122,6 +129,7 @@ def make_client(db=None, relays=None):
     c._zap_queue = queue.Queue()
     c._zap_seen = {}
     c._zap_meta_negative = {}
+    c._zap_meta_transient = {}  # GNOSTR-ZAPLNURL: short transient negative
     c._zap_reject_logged = {}
     c._zap_meta_park = {}
     c._zap_meta_park_lock = threading.Lock()
@@ -129,6 +137,9 @@ def make_client(db=None, relays=None):
     c._profile_fetch_pending = set()
     c.ZAP_META_PARK_TTL_S = 300.0
     c.ZAP_META_PARK_MAX = 256
+    c.ZAP_META_TRANSIENT_NEG_S = 60.0
+    c.ZAP_META_RETRY_BACKOFF_S = 1.0
+    c.ZAP_META_RETRY_BACKOFF_MAX_S = 8.0
     c.emitted = []
     c.status_log = []
     c.relay_status = {}
@@ -149,7 +160,11 @@ def make_client(db=None, relays=None):
     c._zap_metadata_lookup = lambda pk: CLIENT["_zap_metadata_lookup"](c, pk)
     c._process_zap_receipt = lambda ev: CLIENT["_process_zap_receipt"](c, ev)
     c._park_zap_for_profile = lambda ev, pk: CLIENT["_park_zap_for_profile"](c, ev, pk)
+    c._park_zap_for_metadata = lambda ev, pk: CLIENT["_park_zap_for_metadata"](
+        c, ev, pk
+    )
     c._zap_meta_fetch_waiter = lambda pk: CLIENT["_zap_meta_fetch_waiter"](c, pk)
+    c._zap_meta_metadata_waiter = lambda pk: CLIENT["_zap_meta_metadata_waiter"](c, pk)
     c._zap_rule1_retry = lambda ev, pk: CLIENT["_zap_rule1_retry"](c, ev, pk)
     c._handle_status = lambda url, st: CLIENT["_handle_status"](c, url, st)
     # fetch_profile's outbox branch (client.py, NIP-65) reads this; the fake
@@ -385,3 +400,186 @@ def test_fetch_profile_now_returns_existing_profile():
     db.profiles[RECIPIENT] = dict(PROFILE)
     c = make_client(db=db, relays={})
     assert c.fetch_profile_now(RECIPIENT)["lud16"] == "alice@example.com"
+
+
+# ------------------------------------------- transient LNURL metadata (ZAPLNURL)
+
+
+def test_transient_metadata_failure_parks_then_accepts(monkeypatch):
+    """Tor flake on the LNURL metadata fetch parks the receipt (no reject,
+    no drop); when the endpoint answers again the receipt re-verifies and
+    lands — rules 2-7 still enforced on the re-check."""
+    import gnostr.zaps.lnurl as lnurl_mod
+
+    state = {"down": True}
+
+    def fake_fetch(url, force=False, **kw):
+        if state["down"]:
+            raise lnurl_mod.ZapHTTPError("Could not reach LNURL server: timeout")
+        return dict(VECTORS["v1_lnurlp_metadata"])
+
+    monkeypatch.setattr(lnurl_mod, "fetch_metadata", fake_fetch)
+    db = FakeDb()
+    db.profiles[RECIPIENT] = dict(PROFILE)  # kind-0 present: NOT a ZAPFETCH park
+    c = make_client(db=db, relays={})
+
+    c._process_zap_receipt(RECEIPT)
+    assert not c.emitted, "transient failure must not emit"
+    assert not db.saved, "transient failure must not persist"
+    with c._zap_meta_park_lock:
+        assert c._zap_meta_park, "receipt not parked for metadata retry"
+
+    state["down"] = False
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            ev = c._zap_queue.get(timeout=0.2)
+        except queue.Empty:
+            continue
+        c._process_zap_receipt(ev)
+        break
+    assert any(
+        s[0] == "zap-received" for s in c.emitted
+    ), "parked receipt not accepted after the endpoint recovered"
+    assert db.saved
+
+
+def test_transient_metadata_park_expiry_logs_and_clears(capsys, monkeypatch):
+    """Persistent outage: the bounded park expires with an attributable
+    log naming the recipient; nothing is accepted unverified and the park
+    drains."""
+    import gnostr.zaps.lnurl as lnurl_mod
+
+    def always_down(url, force=False, **kw):
+        raise lnurl_mod.ZapHTTPError("Could not reach LNURL server: timeout")
+
+    monkeypatch.setattr(lnurl_mod, "fetch_metadata", always_down)
+    db = FakeDb()
+    db.profiles[RECIPIENT] = dict(PROFILE)
+    c = make_client(db=db, relays={})
+    c.ZAP_META_PARK_TTL_S = 0.3
+    c.ZAP_META_RETRY_BACKOFF_S = 0.1
+    c.ZAP_META_RETRY_BACKOFF_MAX_S = 0.2
+
+    c._process_zap_receipt(RECEIPT)
+    deadline = time.monotonic() + 5
+    out = ""
+    while time.monotonic() < deadline:
+        out += capsys.readouterr().out
+        if "rejected" in out:
+            break
+        time.sleep(0.1)
+    assert f"[{RECIPIENT[:8]}]" in out
+    assert "transient" in out
+    assert not db.saved and not c.emitted
+    with c._zap_meta_park_lock:
+        assert not c._zap_meta_park and not c._zap_meta_fetching
+
+
+def test_transient_negative_cache_bounds_refetch(monkeypatch):
+    """Worker-thread protection: during an outage the lookup raises
+    without re-fetching (short negative), so a flood of receipts to one
+    recipient costs ONE HTTP timeout, not one per receipt."""
+    import gnostr.zaps.lnurl as lnurl_mod
+
+    calls = []
+
+    def down(url, force=False, **kw):
+        calls.append(force)
+        raise lnurl_mod.ZapHTTPError("down")
+
+    monkeypatch.setattr(lnurl_mod, "fetch_metadata", down)
+    db = FakeDb()
+    db.profiles[RECIPIENT] = dict(PROFILE)
+    c = make_client(db=db, relays={})
+    for _ in range(3):
+        with pytest.raises(lnurl_mod.ZapHTTPError):
+            c._zap_metadata_lookup(RECIPIENT)
+    assert calls == [False], "transient negative did not bound the refetch"
+
+
+def test_stale_if_error_serves_expired_metadata(monkeypatch):
+    """lnurl.fetch_metadata stale-if-error: a transient network failure
+    serves the expired cache entry (rule 1 still verifies against it);
+    force=True — the nostrPubkey rotation path — never serves stale."""
+    import gnostr.zaps.lnurl as lnurl_mod
+
+    lnurl_mod.clear_metadata_cache()
+    meta = dict(VECTORS["v1_lnurlp_metadata"])
+    lnurl = lnurl_mod.url_to_lnurl("https://lnurl.example.com/lnurlp/alice")
+    lnurl_mod._metadata_cache[lnurl] = (time.time() - 1.0, meta)
+
+    def boom(*a, **kw):
+        raise lnurl_mod.ZapHTTPError("Could not reach LNURL server: timeout")
+
+    monkeypatch.setattr(lnurl_mod, "_http_get_json", boom)
+    assert lnurl_mod.fetch_metadata(lnurl)["nostrPubkey"] == meta["nostrPubkey"]
+    with pytest.raises(lnurl_mod.ZapHTTPError):
+        lnurl_mod.fetch_metadata(lnurl, force=True)
+    lnurl_mod.clear_metadata_cache()
+
+
+def test_stale_not_served_on_definitive_gate_failure(monkeypatch):
+    """A server that ANSWERS and fails the §1.2 gate is definitive — the
+    stale entry must not mask that signal."""
+    import gnostr.zaps.lnurl as lnurl_mod
+
+    lnurl_mod.clear_metadata_cache()
+    meta = dict(VECTORS["v1_lnurlp_metadata"])
+    lnurl = lnurl_mod.url_to_lnurl("https://lnurl.example.com/lnurlp/alice")
+    lnurl_mod._metadata_cache[lnurl] = (time.time() - 1.0, meta)
+    monkeypatch.setattr(lnurl_mod, "_http_get_json", lambda *a, **kw: {"tag": "error"})
+    with pytest.raises(lnurl_mod.NotZapableError):
+        lnurl_mod.fetch_metadata(lnurl)
+    lnurl_mod.clear_metadata_cache()
+
+
+def test_definitive_not_zapable_not_parked(capsys):
+    """No LNURL target = definitive reject: no park, no waiter — the
+    transient machinery must never defer a real answer."""
+    db = FakeDb()
+    db.profiles[RECIPIENT] = {"pubkey": RECIPIENT}  # profile, but no lud16
+    c = make_client(db=db, relays={})
+    c._process_zap_receipt(RECEIPT)
+    out = capsys.readouterr().out
+    assert f"[{RECIPIENT[:8]}]" in out and "rule 1" in out
+    with c._zap_meta_park_lock:
+        assert not c._zap_meta_park and not c._zap_meta_fetching
+
+
+def test_rule1_mismatch_transient_refetch_parks_then_accepts(monkeypatch):
+    """Stale rotated key + outage on the forced refetch: park, retry with
+    backoff, accept once the endpoint answers with the rotated key."""
+    import gnostr.zaps.lnurl as lnurl_mod
+
+    state = {"calls": 0}
+
+    def flaky(url, force=False, **kw):
+        state["calls"] += 1
+        if not force:
+            return {"nostrPubkey": STALE_PUB}  # cached stale -> rule 1 mismatch
+        if state["calls"] < 3:
+            raise lnurl_mod.ZapHTTPError("down")  # refetch hits the outage
+        return {"nostrPubkey": LNURLP_PUB}
+
+    monkeypatch.setattr(lnurl_mod, "fetch_metadata", flaky)
+    db = FakeDb()
+    db.profiles[RECIPIENT] = dict(PROFILE)
+    c = make_client(db=db, relays={})
+    c.ZAP_META_RETRY_BACKOFF_S = 0.1
+    c.ZAP_META_RETRY_BACKOFF_MAX_S = 0.2
+
+    c._process_zap_receipt(RECEIPT)
+    assert not c.emitted, "parked retry must not emit before metadata resolves"
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            ev = c._zap_queue.get(timeout=0.2)
+        except queue.Empty:
+            continue
+        c._process_zap_receipt(ev)
+        break
+    assert any(
+        s[0] == "zap-received" for s in c.emitted
+    ), "rotated-key receipt not accepted after the refetch recovered"
+    assert db.saved
