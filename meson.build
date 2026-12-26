@@ -276,6 +276,12 @@ if xvfb_run.found() and gtk_python.found()
   test('test_article_width_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_article_width_gtk_real.py'],
     timeout: 120)
+  # Real-GTK nlog blog-card harness (NLOG-BLOGPOST): pending raw-text state +
+  # d-tag fetch, local-hit rich card with reader handoff on real click, and
+  # the arrival-swap contract (raw text drained, card appended).
+  test('test_nlogpost_card_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_nlogpost_card_gtk_real.py'],
+    timeout: 120)
   # Real-GTK mute UX harness (mute-ux-v1): profile pill states + Undo toast
   # restore + muted-list manager rows/empty-state + Unmute-all confirm dialog.
   test('test_mute_ux_gtk_real', xvfb_run,

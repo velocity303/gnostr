@@ -28,6 +28,7 @@ from . import media_resolver
 from . import video_probe
 from . import proxy_env
 from . import proxy_settings
+from . import longform as gnostr_longform
 from .markup import emphasis_to_pango
 
 # GNOSTR-BOLT11: pasted-invoice detection (regex + decode guard, see
@@ -722,13 +723,33 @@ class ContentRenderer:
                             (None, emphasis_to_pango(GLib.markup_escape_text(trailing)))
                         )
                 else:
+                    # NLOG-BLOGPOST: nlog article references (nlogpost:<d>:<title>)
+                    # become blog cards; the raw reference text stays visible
+                    # until the article resolves (see _add_nlogpost_card).
+                    pos = 0
+                    for _s, _e, _d, _np_title in gnostr_longform.parse_nlogpost(part):
+                        text_fragments.append(
+                            (
+                                None,
+                                emphasis_to_pango(GLib.markup_escape_text(part[pos:_s])),
+                            )
+                        )
+                        flush_text()
+                        ContentRenderer._add_nlogpost_card(
+                            box,
+                            part[_s:_e],
+                            _d,
+                            _np_title,
+                            window_ref,
+                            post_widget_ref,
+                        )
+                        pos = _e
                     # GNOSTR-BOLT11: pasted BOLT-11 invoices become payable
                     # cards (display-only; payment needs an explicit confirm
                     # tap on the card — see ui/invoice_card.py). The decode
                     # guard keeps look-alike tokens plain text; the raw lnbc
                     # blob a card replaces never renders as text.
-                    pos = 0
-                    for m in BOLT11_RE.finditer(part):
+                    for m in BOLT11_RE.finditer(part, pos):
                         try:
                             decoded = decode_invoice(m.group(1))
                         except Bolt11Error:
@@ -1063,6 +1084,13 @@ class ContentRenderer:
             kind, pk, d = match_val.split(":", 2)
             event = window.db.get_event_by_a(int(kind), pk, d)
             if event:
+                if int(kind) == gnostr_longform.KIND_ARTICLE:
+                    # NIPW1123-P1-C1 reader, reused for every 30023 handoff
+                    # (naddr card click and nlog blog card alike).
+                    card = gnostr_longform.parse_article_event(event)
+                    if card:
+                        window.show_article_reader(card)
+                        return
                 window.show_thread(event["id"], event["pubkey"], event["content"])
             else:
                 window.client.request_once(
@@ -1072,6 +1100,100 @@ class ContentRenderer:
                 window.add_toast(Adw.Toast(title="Loading article..."))
         except Exception as e:
             print(f"[Renderer] Quote click error: {e}")
+
+    @staticmethod
+    def _add_nlogpost_card(box, raw, d_tag, title, window, post_widget_ref):
+        """NLOG-BLOGPOST: render an ``nlogpost:<d>:<title>`` reference.
+
+        The reference carries no author pubkey (nlog self-references), so the
+        coordinate is resolved against the NOTE's author. Local hit renders
+        the blog card immediately; a miss keeps the raw reference text visible
+        (graceful degradation) while a one-shot REQ fetches the article — the
+        main.py quote-fill loop swaps the card in when it arrives.
+        """
+        author_pk = getattr(post_widget_ref, "pubkey", None) if post_widget_ref else None
+        if not author_pk or not window or not getattr(window, "db", None):
+            ContentRenderer._add_text(box, raw)
+            return
+        event = window.db.get_event_by_a(gnostr_longform.KIND_ARTICLE, author_pk, d_tag)
+        if event:
+            ContentRenderer._append_article_card(box, event, window)
+            return
+        holder = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        ContentRenderer._add_text(holder, raw)
+        box.append(holder)
+        coordinate = f"{gnostr_longform.KIND_ARTICLE}:{author_pk}:{d_tag}"
+        try:
+            window.client.request_once(
+                f"quote_a_{d_tag[:8]}",
+                {
+                    "kinds": [gnostr_longform.KIND_ARTICLE],
+                    "authors": [author_pk],
+                    "#d": [d_tag],
+                    "limit": 1,
+                },
+            )
+            if not hasattr(post_widget_ref, "quote_widgets"):
+                post_widget_ref.quote_widgets = []
+            post_widget_ref.quote_widgets.append((("article", coordinate), holder))
+        except Exception as e:
+            print(f"[Renderer] nlogpost fetch error: {e}")
+
+    @staticmethod
+    def _append_article_card(box, event, window):
+        """NLOG-BLOGPOST: rich blog-post card for a kind-30023 event; a tap
+        opens the NIPW1123-P1-C1 long-form reader. Unparseable events fall
+        back to the generic quote content so nothing renders blank."""
+        card = gnostr_longform.parse_article_event(event)
+        if card is None:
+            ContentRenderer._build_quote_content(box, event, window)
+            return
+        frame = Gtk.Frame(css_classes=["card"], margin_top=8, margin_bottom=8)
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        frame.set_child(content)
+        ContentRenderer._build_article_quote_content(content, event, window)
+        btn = Gtk.Button(css_classes=["flat"])
+        btn.set_child(frame)
+        btn.connect("clicked", lambda b: window.show_article_reader(card))
+        box.append(btn)
+
+    @staticmethod
+    def _build_article_quote_content(container, event, window):
+        """Author line + title + summary preview for a 30023 card (the
+        generic quote dump truncates markdown mid-syntax)."""
+        pubkey = event["pubkey"]
+        prof = window.db.get_profile(pubkey) if getattr(window, "db", None) else None
+        name = pubkey[:8]
+        if prof:
+            name = prof.get("display_name") or prof.get("name") or name
+        h_box = Gtk.Box(spacing=6)
+        av = Adw.Avatar(size=24, show_initials=True, text=name)
+        if prof and prof.get("picture"):
+            ImageLoader.load_avatars(prof["picture"], lambda t: av.set_custom_image(t))
+        h_box.append(av)
+        lbl_name = Gtk.Label(label=name, css_classes=["heading", "caption-heading"])
+        h_box.append(lbl_name)
+        container.append(h_box)
+
+        card = gnostr_longform.parse_article_event(event)
+        title = (card.title if card and card.title else "") or _("Untitled article")
+        lbl_title = Gtk.Label(label=title, xalign=0)
+        lbl_title.add_css_class("heading")
+        lbl_title.set_ellipsize(Pango.EllipsizeMode.END)
+        lbl_title.set_lines(2)
+        container.append(lbl_title)
+
+        preview = (card.summary if card else "") or ""
+        if not preview and card and card.markdown:
+            preview = " ".join(card.markdown.split())
+        preview = preview[:140]
+        if preview:
+            lbl_prev = Gtk.Label(label=preview, xalign=0)
+            lbl_prev.add_css_class("dim-label")
+            lbl_prev.set_wrap(True)
+            lbl_prev.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl_prev.set_lines(3)
+            container.append(lbl_prev)
 
     @staticmethod
     def _build_quote_content(container, event, window):
