@@ -104,14 +104,14 @@
 			<description>Protocol chatter published as notes (JSON heartbeats and telemetry) is skipped on the global feed. Turn off to see the whole firehose, machine posts included. Your own posts are never hidden.</description>
 		</key>
 		<!-- algofeed-v1 §10: Global feed ordering algorithm, local-only.
-		     All four values are live (pulse|liked|circle|filtered);
+		     All values are live (engage|pulse|liked|circle|filtered);
 		     unknown or unset values degrade to chronological.
 		     Never leaves the device: no relay ever sees a ranking
 		     preference. -->
 		<key name="feed-ranking" type="s">
 			<default>'pulse'</default>
 			<summary>Global feed ordering</summary>
-			<description>How the Global feed orders posts: Community Pulse (recent engagement, decays over time), Liked first, Trusted Circle, or Global filtered (chronological, spam hidden). Applies to the Global feed only.</description>
+			<description>How the Global feed orders posts: Trending (engagement-max: replies, boosts, likes, zaps; engfeed-v1), Community Pulse (recent engagement, decays over time), Liked first, Trusted Circle, or Global filtered (chronological, spam hidden). Applies to the Global feed only.</description>
 		</key>
 		<!-- Zaps (spec zaps-payments-v1 §2.5/§3.2): non-secret prefs only.
 		     The NWC connection URI itself is a spending credential and lives

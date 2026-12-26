@@ -2492,7 +2492,7 @@ class MainWindow(Adw.ApplicationWindow):
         from gnostr import shield_settings as cs
 
         ranking = cs.shield_get("feed-ranking")
-        if ranking not in ("pulse", "liked", "circle"):
+        if ranking not in ("pulse", "engage", "liked", "circle"):
             return None
         meta = ev
         if not any(k.startswith("_rank_") for k in meta):
@@ -2508,6 +2508,22 @@ class MainWindow(Adw.ApplicationWindow):
             if zf > 0:
                 return f"{zc} zaps - {zf} from people you follow"
             return f"{zc} zaps"
+        if ranking == "engage":
+            # engfeed-v1: show what the ranking actually saw. Replies lead
+            # (the heaviest weight), then likes, then sats.
+            rp = int(meta.get("_rank_replies", 0) or 0)
+            rx = int(meta.get("_rank_reactions", 0) or 0)
+            zs = int(meta.get("_rank_zap_sats", 0) or 0)
+            parts = []
+            if rp > 0:
+                parts.append(f"{rp} repl{'y' if rp == 1 else 'ies'}")
+            if rx > 0:
+                parts.append(f"{rx} likes")
+            if zs > 0:
+                parts.append(f"{zs} sats")
+            if not parts:
+                return "Fresh - no engagement yet"
+            return ", ".join(parts)
         if ranking == "liked":
             rc = int(meta.get("_rank_reactions", 0) or 0)
             if rc <= 0:

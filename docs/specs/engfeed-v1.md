@@ -1,9 +1,27 @@
-# engfeed-v1 — Engagement-Maximized Global Feed (SCOPE)
+# engfeed-v1 — Engagement-Maximized Global Feed
 
-Status: **scoped, not implemented**. Author: Hermes (agent), 2026-12-25.
+Status: **implemented** (branch `feat/engfeed-v1`, 2026-12-26). Author:
+Hermes (agent), 2026-12-25.
 Driver: sticky-feed requirement — platforms that rank by engagement are
 popular precisely because of it; gnostr should offer an opt-in
 engagement-max feed rather than cede that gravity to Nostr-adjacent apps.
+
+## 0. Implementation notes (deviations from this scope)
+
+- **Base is ln, not log2.** The spec wrote `log2`, but algofeed-v1's
+  shipped SQL is `log(2.718…, x)` — natural log (p1 tests pin
+  `ln(501)`). `eng_score` follows the shipped convention for
+  consistency; the ranking is base-invariant anyway (monotone rescale).
+- **No incremental reply counter.** `reply_count` is derived in
+  `rank_sweep` by a self-heal UPDATE over `parent_id` links (same
+  idempotent philosophy as the `zap_weighted` self-heal), so historical
+  replies need no backfill and ingest stays untouched. Self-replies and
+  machine-stamped replies are excluded in the COUNT.
+- `eng_score` is also recomputed inline in `save_zap` (same immediacy
+  contract as `own_score`) and in the no-math-functions Python fallback.
+- Selector: `engage` surfaces as **"Trending"** in the feed-ordering
+  picker (first row); default remains `pulse` (opt-in per spec).
+- Why-label shows `N replies, N likes, N sats` for engage-ranked posts.
 
 ## 1. Current state (algofeed-v1, shipped)
 
