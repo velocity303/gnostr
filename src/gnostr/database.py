@@ -344,6 +344,15 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS idx_post_stats_react "
                 "ON post_stats(reactions DESC, created_at DESC)"
             )
+            # engfeed-v1 hotfix: the rank_sweep reply_count self-heal runs a
+            # correlated COUNT(*) over c.parent_id for EVERY post_stats row.
+            # Without this index that is a full scan per row - O(N^2); measured
+            # 46 s vs 0.03 s at 30k rows, holding self.lock and freezing the
+            # main thread's first post-login DB read (welcome-screen hang).
+            cursor.execute(
+                "CREATE INDEX IF NOT EXISTS idx_post_stats_parent "
+                "ON post_stats(parent_id)"
+            )
 
             # trust-shield-v1 §5.2: NIP-85 kind-30382 provider ranks.
             # rank_updated = the rank event's created_at (provider's clock,
