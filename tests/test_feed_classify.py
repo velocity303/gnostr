@@ -429,3 +429,119 @@ def test_live_prepend_path_keeps_machine_note_when_off(seeded_db, monkeypatch):
     h = _LiveHarness(make_source("global", seeded_db, "oo" * 32))
     h([seeded_db.get_event_by_id("m" * 64)])
     assert [r["id"] for r in h.prepended] == ["m" * 64]
+
+
+# -- FEED-FILTER2: Dec 2026 FuriPhone global samples -------------------------
+# Seven unique machine signatures all leaked past the v1 rules (verified
+# human against main @ 113abee). Verbatim content below; the classifier
+# v2 rules (short-blob, pure-hex, bridge marker keys/values, presence
+# ping + status pair) must catch every one.
+
+BLOB_992_BASE64 = (
+    "PII/nD9DWDBJJ7OZ49cmu0h/YnHwMejd9Sige/eVFMIfnUFoOv8faewRGon/cH1O"
+    "OA3HxZoetL+uLwLJIazgt2t9+A5qijIHAS9pXgemUjCoXhXLMFXuLzkh4kdeJXzl"
+    "b3UAA0kSrb8iAf/ww5mGYtfsfNmT9s3MTGeocErcOoF4DrFlXezgLI+hTsJ+/qA2"
+    "ugMQ8iVJdVJEF9hVCoRmfHGUL7psypIBvVvBQG1Ob6OP8H+r8zRjhQN0aismu86G"
+    "GncMxUz3B4D6ZvrCmP7RNK7tNPrzqn2E1b4soG84bER7Wa0QTQ5Cb3NtjTGEEuJF"
+    "ry5w3UvLaUbN1h351k9Tr7husVn27IGXZfhyAyh0F9mLYe6DeLRQxdTay3J0z0fM"
+    "tfzuSBkZs1cXJC3rorhsekoMZQADZHwhunlx9lINK4ZFAoljtSdwMnckW2fBXYEX"
+    "TvrTo8oJRqmHM1O3h6m/c0UAfbZCLM2rNekWY1vBva5fRBy4OKpO9yq3pUp4mVam"
+    "tKL8RWgv7N/rYLoXCtHR3c3//WK9wLRUu3uZ27aCvXnXt2eF3/RdkYK7gFfTWik3"
+    "SrIwaCTLk+1IcvGrumj9/B729kLTNljtcCYqLQTxHsk1WpDG3Lm11wCE79eVxDo3"
+    "8+1EiAJuRh6Kt44FVD6EiZmEyQSbdQIICH/7FrjRWcWl1VM/x37qv1tW2PRI202o"
+    "PcuRRuWbH3pfNU28ZG+AUI7DrqwgZBbAyTBO+ac0oJ1GIhgk6OLNkiAeA1zmUZvF"
+    "Qex/xRTzveZPGOJ0RxxajySJ8Npt0cNOxAQTqLXECtWFRV2HuJIvxCRct0ofVxut"
+    "3SNZ6k6P390xkzjZ56z9VaGkYSyH3fMP7l90Gog5uBJNqb/TC+YCr6wvPELSFEYt"
+    "7BWaMhecbJPhq2rBW4dwNZMyif2Bt6cIzLNQyf/DUaPgmPmbxJFC7ZiAsp8znO0o"
+    "nIUx5lRT/LXz3rkSBtjEo9yY8RWLeA=="
+)
+
+BRIDGE_TG_PING = (
+    '{"id":"de026f40-7bd3-4829-83e8-58e5e64bab1d","ts":1798283302430,'
+    '"tp":"TG_PING","c":"BRIDGE","f":0,"st":0,"rk":0,"to":"ALL",'
+    '"rm":"ZONE-PUBLIC","rad":40}'
+)
+
+BRIDGE_SYNC_REQ = (
+    '{"id":"870a1348-c53b-46e2-a5ea-e61ca73d9659","ts":1798283266534,'
+    '"tp":"SYNC_REQ","c":"SHAMAN","f":4,"st":0,"rk":0,"to":"ALL",'
+    '"rm":"ZONE-PUBLIC","m":"Запрос синхронизации","rad":40}'
+)
+
+PRESENCE_PING = (
+    '{"id":"p1798283290226530","n":"محمد","t":"",' '"ts":1798283290226,"ty":"p"}'
+)
+
+PRESENCE_STATUS_ONLINE = '{"username": "jetyusuf", "status": "online"}'
+
+BLOB_128_BASE64 = (
+    "UDJQTQMm+LssXlYAivSwuLc6j3UEqaLH7iy8fPBEvhAd9CvhzQO8e5phWre8e5phka"
+    "+8e5phr5EAAABjay+gGmBZUgcBnXLGz5hYLzEDUziMTVY59wWbsiTgPAIIKYEJ"
+)
+
+HEX_ID_48 = "792d70fb1cae3986e681982ccf7629cbdea93c981695e7ad"
+
+
+def test_blob_992_base64_is_machine():
+    # just UNDER the old _ENCODED_MIN_LEN=1000 floor; the short-blob
+    # rule (len>=64, zero whitespace, base64 alphabet, letters+digits)
+    # catches it.
+    assert len(BLOB_992_BASE64) == 992
+    assert is_machine_note(BLOB_992_BASE64) is True
+
+
+def test_bridge_tg_ping_is_machine():
+    assert is_machine_note(BRIDGE_TG_PING) is True
+
+
+def test_bridge_sync_req_is_machine():
+    # same bridge shape, SYNC_REQ transport + human-readable message
+    # field - marker VALUES (TG_PING/SYNC_REQ/ZONE-PUBLIC) fire even
+    # if the marker-key count ever changes.
+    assert is_machine_note(BRIDGE_SYNC_REQ) is True
+
+
+def test_presence_ping_ty_p_is_machine():
+    assert is_machine_note(PRESENCE_PING) is True
+
+
+def test_presence_status_online_is_machine():
+    assert is_machine_note(PRESENCE_STATUS_ONLINE) is True
+
+
+def test_blob_128_base64_is_machine():
+    # spaceless base64 with repeated 'e5ph' substrings, far under the
+    # 1000 floor.
+    assert len(BLOB_128_BASE64) == 128
+    assert is_machine_note(BLOB_128_BASE64) is True
+
+
+def test_bare_hex_id_is_machine():
+    assert len(HEX_ID_48) == 48
+    assert is_machine_note(HEX_ID_48) is True
+
+
+# -- human regressions for the new short-blob / hex rules ---------------------
+
+
+def test_url_only_post_is_human():
+    # a single long URL (no spaces) must survive the short-blob rule
+    url = (
+        "https://livingonlinux.tech/posts/2026/12/"
+        "why-i-switched-to-hyprland-and-never-looked-back"
+    )
+    assert len(url) >= 64
+    assert is_machine_note(url) is False
+
+
+def test_word_repeat_post_is_human():
+    # spaceless repeated word: base64 alphabet, but no digits (the
+    # bare-word guard) - stays human.
+    assert is_machine_note("ab" * 40) is False
+    # spaced word salad stays human via the whitespace test
+    assert is_machine_note("the quick brown fox jumps over the lazy dog " * 5) is False
+
+
+def test_hex_without_digits_is_human():
+    # pure hex but no digits: same bare-word guard as the blob rule
+    assert is_machine_note("abcdef" * 8) is False
