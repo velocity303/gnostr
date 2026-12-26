@@ -653,6 +653,35 @@ class FeedView(Adw.NavigationPage):
                 mw.event_widgets.pop(eid, None)
 
         # 3. Rebuild the box in model order (sentinel stays last).
+        #    Cross-page guard (FLX1 gtk_box_append CRITICAL, 2026-12-26):
+        #    event_widgets is shared with the thread/profile pages —
+        #    PostWidget.__init__ re-registers the same event id there, so
+        #    the registered widget may be parented on ANOTHER page when
+        #    this rebuild runs (open a thread, return to the feed, scroll
+        #    -> sync). Appending a parented child trips gtk_box_append's
+        #    'gtk_widget_get_parent (child) == NULL' assertion and leaves
+        #    the feed slot empty. Never steal a widget from another parent:
+        #    for a clobbered id the feed's own in-place child is kept as
+        #    the feed copy (the rebuild below would otherwise destroy it).
+        feed_copy = {}
+        child = self.posts_box.get_first_child()
+        while child is not None:
+            ceid = getattr(child, "event_id", None)
+            if ceid is not None and child is not self._sentinel:
+                feed_copy.setdefault(ceid, child)
+            child = child.get_next_sibling()
+        ordered = []
+        for eid in ids:
+            w = mw.event_widgets.get(eid)
+            if w is None:
+                continue
+            parent = w.get_parent()
+            if parent is None or parent is self.posts_box:
+                ordered.append(w)
+            else:
+                fc = feed_copy.get(eid)
+                if fc is not None:
+                    ordered.append(fc)
         #    Walk with get_next_sibling: removing the first child while
         #    re-reading get_first_child() would re-yield a surviving
         #    child (the sentinel) forever.
@@ -662,10 +691,8 @@ class FeedView(Adw.NavigationPage):
             if child is not self._sentinel:
                 self.posts_box.remove(child)
             child = nxt
-        for eid in ids:
-            w = mw.event_widgets.get(eid)
-            if w is not None:
-                self.posts_box.append(w)
+        for w in ordered:
+            self.posts_box.append(w)
         # The sentinel survived in its original slot (index 0); posts are
         # appended AFTER it — push it back to the tail.
         self.posts_box.remove(self._sentinel)

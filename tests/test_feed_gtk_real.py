@@ -92,7 +92,7 @@ class StubMainWindow:
     def __init__(self):
         self.event_widgets = {}
 
-    def make_post_widget(self, event_id):
+    def make_post_widget(self, event_id, event=None, profiles=None):
         w = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         w.append(Gtk.Label(label=event_id[-8:]))
         w.set_size_request(-1, 60)
@@ -291,6 +291,47 @@ def main():
     check(
         len(set(m.event_ids)) == len(m.event_ids), "no duplicate ids in window"
     )
+
+    print("[7] cross-page clobber: thread-page widget must not be stolen")
+    # FLX1 2026-12-26 gtk_box_append CRITICAL: PostWidget.__init__ on the
+    # thread/profile page re-registers the same event id in the shared
+    # event_widgets dict, so the registered widget can be parented on
+    # another page when _sync_window rebuilds posts_box. The old blind
+    # append tripped gtk_box_append's parent assertion and emptied the
+    # feed slot.
+    criticals = []
+
+    def _crit_handler(*args):
+        try:
+            domain, priority, message = args[0], args[1], args[2]
+            if int(priority) & int(GLib.LogLevelFlags.LEVEL_CRITICAL):
+                criticals.append("%s: %s" % (domain, str(message).strip()))
+        except Exception:
+            pass
+        return False  # not handled: keep default printing too
+
+    GLib.log_set_handler(
+        "Gtk", GLib.LogLevelFlags.LEVEL_CRITICAL, _crit_handler, None
+    )
+    victim = m.event_ids[min(3, len(m.event_ids) - 1)]
+    feed_widget = mw.event_widgets[victim]
+    thread_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    thread_widget = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    thread_widget.event_id = victim
+    thread_box.append(thread_widget)
+    mw.event_widgets[victim] = thread_widget  # thread page clobbers
+    view.sync_window()
+    pump(50)
+    check(not criticals, "no Gtk-CRITICAL during clobbered sync: %s" % criticals[:2])
+    check(
+        thread_widget.get_parent() is thread_box,
+        "thread-page widget keeps its own parent",
+    )
+    check(
+        feed_widget.get_parent() is view.posts_box,
+        "feed copy retained in posts_box (slot not emptied)",
+    )
+    check(box_ids() == m.event_ids, "box order still matches model after clobber sync")
 
     win.destroy()
     if FAILURES:

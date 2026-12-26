@@ -52,7 +52,8 @@ def test_no_gtk3_clipboard_class():
             ):
                 offenders.append(f"{py.relative_to(SRC.parent)}:{node.lineno}")
     assert not offenders, (
-        "Gtk.Clipboard is GTK3-only and absent from GTK4; use "
-        "Gdk.Display.get_default().get_clipboard() + set_content().\n"
-        + "\n".join(offenders)
+        "house idiom: use Gdk.Display.get_default().get_clipboard() + "
+        "set_content() (the FLX1 runtime's Gtk namespace lacks "
+        "Gtk.Clipboard entirely; the GTK3 form caused a swallowed "
+        "AttributeError).\n" + "\n".join(offenders)
     )
