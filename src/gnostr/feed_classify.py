@@ -38,8 +38,24 @@ _MARKER_KEYS = frozenset(
         "senderId",
         "msgStatus",
         "isTyping",
+        # FEED-FILTER2 (Dec 2026 FuriPhone samples): bridge/telemetry
+        # protocol JSON (TG_PING / SYNC_REQ heartbeats). Short protocol
+        # keys no human note uses: tp=transport type, rm=room, rad=radius.
+        "tp",
+        "rm",
+        "rad",
     }
 )
+
+# Exact string values only machine protocols emit (bridge transport
+# types / room names). Any top-level string value matching => machine,
+# checked BEFORE the prose guard: a bridge message field can be long
+# without making the note human.
+_MARKER_VALUES = frozenset({"TG_PING", "SYNC_REQ", "ZONE-PUBLIC"})
+
+# Exact key: value pairs that identify machine chatter (presence
+# broadcasts: {"username": "...", "status": "online"}).
+_MARKER_PAIRS = (("status", "online"),)
 
 # Any string value longer than this reads as human prose (NIP-01 notes
 # cap at 280 chars of text). One such value anywhere => human note, keep.
@@ -69,6 +85,60 @@ def _is_encoded_blob(text):
     return sum(1 for c in body if c in _ENCODED_CHARS) >= len(body) * 0.95
 
 
+# FEED-FILTER2 (Dec 2026 FuriPhone samples): the 1000-char floor let a
+# 992-char base64 payload and a 128-char one leak into Global. A note of
+# 64+ chars with ZERO whitespace, a (near-)pure base64 alphabet, and a
+# mix of letters AND digits is an encoded payload, not a human note.
+# The letter+digit requirement is the "bare word" guard: repeated words
+# ("a" * 999, "ab" * 40) carry no digits and stay human; URL-only posts
+# are excluded by the scheme guard (and URL punctuation fails the
+# alphabet test anyway).
+_SHORT_BLOB_MIN_LEN = 64
+_SCHEME_PREFIXES = (
+    "http:",
+    "https:",
+    "ftp:",
+    "ftps:",
+    "magnet:",
+    "nostr:",
+    "mailto:",
+)
+
+# Bare hex ids (relay/event ids pasted as notes): pure hex of 32+ chars
+# is machine chatter. Same bare-word guard as the blob rule (digits AND
+# a-f letters must both appear).
+_HEX_ID_MIN_LEN = 32
+_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
+_HEX_LETTERS = frozenset("abcdefABCDEF")
+
+
+def _is_short_encoded_blob(body):
+    if len(body) < _SHORT_BLOB_MIN_LEN:
+        return False
+    if any(c.isspace() for c in body):
+        return False
+    if "://" in body or body.lower().startswith(_SCHEME_PREFIXES):
+        return False
+    if sum(1 for c in body if c in _ENCODED_CHARS) < len(body) * 0.95:
+        return False
+    return any(c.isdigit() for c in body) and any(c.isalpha() for c in body)
+
+
+def _is_hex_id(body):
+    if len(body) < _HEX_ID_MIN_LEN:
+        return False
+    if not all(c in _HEX_CHARS for c in body):
+        return False
+    return any(c.isdigit() for c in body) and any(c in _HEX_LETTERS for c in body)
+
+
+def _has_marker_value(data):
+    """True when a top-level value matches a machine-only signature."""
+    if any(isinstance(v, str) and v in _MARKER_VALUES for v in data.values()):
+        return True
+    return any(data.get(key) == value for key, value in _MARKER_PAIRS)
+
+
 def _has_long_text(value):
     """True when any string inside a JSON value exceeds _PROSE_LEN."""
     if isinstance(value, str):
@@ -94,6 +164,8 @@ def is_machine_note(content):
     text = content.strip()
     if _is_encoded_blob(text):
         return True
+    if _is_short_encoded_blob(text) or _is_hex_id(text):
+        return True
     if not text.startswith("{"):
         return False
     try:
@@ -102,6 +174,14 @@ def is_machine_note(content):
         return False
     if not isinstance(data, dict):
         return False
+    # FEED-FILTER2 strong signatures (bridge TG_PING/SYNC_REQ payloads,
+    # presence pings {"ty":"p","t":""}, status broadcasts) run BEFORE
+    # the prose guard: a protocol message field can be long without
+    # making the note human.
+    if _has_marker_value(data):
+        return True
+    if data.get("ty") == "p" and not data.get("t"):
+        return True
     if any(_has_long_text(v) for v in data.values()):
         return False
     if isinstance(data.get("type"), str):
