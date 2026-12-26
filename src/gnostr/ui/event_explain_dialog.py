@@ -16,6 +16,7 @@ from gi.repository import Adw, Gtk  # noqa: E402
 
 from .. import vocab
 from ..event_explain import VERDICT_OK, explain_event
+from .peer_actions import copy_to_clipboard
 
 
 class EventExplainDialog(Adw.Dialog):
@@ -142,7 +143,7 @@ class EventExplainDialog(Adw.Dialog):
         outer.append(copy_btn)
 
     def _on_copy(self, _btn, payload):
-        display = self.get_display()
-        Gtk.Clipboard.get_default(display).set_text(payload)
-        if hasattr(self._parent, "add_toast"):
-            self._parent.add_toast(Adw.Toast.new("Copied post"))
+        # GTK3's Gtk.Clipboard does not exist under GTK4 (AttributeError,
+        # swallowed by the signal handler - the button silently did nothing).
+        # House idiom: Gdk.ContentProvider via peer_actions (issue #33).
+        copy_to_clipboard(self._parent, payload, "Copied post")

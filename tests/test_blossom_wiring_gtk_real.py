@@ -249,6 +249,55 @@ def check_video_double_delivery():
     print("PASS: video on_ready double delivery left exactly one player")
 
 
+def check_video_double_tap_delivery():
+    # FLX1 review round 1 (task t_07ec7d89): a second load_and_play on the
+    # SAME container (double tap before the first build lands) creates a
+    # SECOND on_ready closure whose `delivered` list is blind to what the
+    # first closure appended. The video.get_parent() reparent guard in
+    # on_ready is what keeps the second append from tripping
+    # gtk_box_append's parent assertion — pin it with two real closures.
+    captured = []
+
+    class StubPlayer:
+        @staticmethod
+        def _fetch_player(
+            url, callback, original_url=None, autoplay=False, author_pk=None
+        ):
+            captured.append(callback)
+
+        @staticmethod
+        def _start_position_timer(container, video):
+            pass
+
+    load = _extract_func("renderer.py", "load_and_play", cls="VideoPlayer")
+    ns = load.__globals__
+    ns["VideoPlayer"] = StubPlayer
+    StubPlayer.load_and_play = staticmethod(load)
+
+    box = Gtk.Box()
+    s1 = Gtk.Spinner()
+    s2 = Gtk.Spinner()
+    box.append(s1)
+    box.append(s2)
+    load("https://dead.example/two-a.mp4", box, s1)
+    load("https://dead.example/two-b.mp4", box, s2)
+    assert len(captured) == 2, "expected two queued builds, got %d" % len(captured)
+
+    video = Gtk.Box()  # same stand-in player widget both builds deliver
+    captured[0](video)  # closure 1 appends it
+    captured[1](video)  # closure 2 must reparent, not double-append
+    kids = _children(box)
+    assert kids.count(video) == 1, (
+        "video present %d times after two-closure delivery: %r"
+        % (kids.count(video), kids)
+    )
+    assert video.get_parent() is box, "video not parented to the container"
+    assert s1.get_parent() is None and s2.get_parent() is None, (
+        "a spinner survived delivery: %r" % _children(box)
+    )
+    print("PASS: two load_and_play closures on one container delivered one player")
+
+
 def main():
     GLib.log_set_handler(
         None,
@@ -260,6 +309,7 @@ def main():
         check_signal_reaches_resolver,
         check_image_double_delivery,
         check_video_double_delivery,
+        check_video_double_tap_delivery,
     ]
     failed = 0
     for check in checks:

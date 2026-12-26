@@ -237,7 +237,12 @@ class TestBatchPrefetch:
 
             def make_post_widget(self, eid, event=None, profiles=None):
                 built.append((eid, event, profiles))
-                self.event_widgets[eid] = object()
+                # _sync_window's cross-page guard reads get_parent(); the
+                # fake widget reports "unparented" so it takes the append
+                # path exactly like a real freshly-built PostWidget.
+                self.event_widgets[eid] = types.SimpleNamespace(
+                    get_parent=lambda: None
+                )
 
         box = types.SimpleNamespace(
             get_first_child=lambda: None,
