@@ -1388,6 +1388,9 @@ class MainWindow(Adw.ApplicationWindow):
                     matched = True
                 elif mtype == "a" and coordinate and mval == coordinate:
                     matched = True
+                elif mtype == "article" and coordinate and mval == coordinate:
+                    # NLOG-BLOGPOST: pending nlog reference (raw text holder).
+                    matched = True
                 if not matched:
                     continue
                 # Clear the "Loading Quoted Event..." label, then render content.
@@ -1395,7 +1398,16 @@ class MainWindow(Adw.ApplicationWindow):
                 while child is not None:
                     quote_box.remove(child)
                     child = quote_box.get_first_child()
-                ContentRenderer._build_quote_content(quote_box, ev, self)
+                if mtype == "article":
+                    # NLOG-BLOGPOST: swap the raw nlog reference text for the
+                    # full blog card (frame + reader handoff).
+                    ContentRenderer._append_article_card(quote_box, ev, self)
+                elif kind == 30023:
+                    # naddr long-form: article-aware fill (author/title/summary)
+                    # instead of the generic 140-char content dump.
+                    ContentRenderer._build_article_quote_content(quote_box, ev, self)
+                else:
+                    ContentRenderer._build_quote_content(quote_box, ev, self)
 
     def on_status_changed(self, client, status):
         # §C trim: the sidebar footer carries state as a themed symbolic

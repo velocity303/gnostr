@@ -139,6 +139,39 @@ def article_address(ev) -> str | None:
         return None
 
 
+# --- nlog cross-references (NLOG-BLOGPOST) ----------------------------------
+#
+# nlog (a Nostr blog CLI) writes references to kind-30023 articles into
+# kind-1 notes as:
+#
+#     nlogpost:<d-tag>:<title>
+#
+# The d-tag is the article's d-tag (nlog uses the publish timestamp) and the
+# title is wrapped in nlog's [[[[...]]]] title markers. The reference carries
+# no author pubkey — nlog publishes the article and the referencing note
+# under the same key — so the renderer resolves the coordinate against the
+# NOTE's author (see renderer._add_nlogpost_card).
+NLOGPOST_RE = re.compile(r"nlogpost:(\d+):(\[\[\[\[.+?\]\]\]\]|[^\n]+)")
+
+
+def parse_nlogpost(text):
+    """Find nlog article references in note text.
+
+    Returns a list of (start, end, d_tag, title) tuples ordered by position.
+    ``title`` has nlog's [[[[...]]]] wrapper stripped when present; a
+    reference whose title is empty after stripping is NOT a match, so the
+    caller leaves the raw text alone (graceful degradation).
+    """
+    out = []
+    for m in NLOGPOST_RE.finditer(text or ""):
+        title = m.group(2).strip()
+        if title.startswith("[[[[") and title.endswith("]]]]"):
+            title = title[4:-4].strip()
+        if title:
+            out.append((m.start(), m.end(), m.group(1), title))
+    return out
+
+
 def article_feed_filter(limit: int = ARTICLE_FEED_LIMIT) -> dict:
     """Opt-in article-section subscription filter (spec: 30 first). The
     caller opens this as its OWN live REQ — the main kind-1 feed is never
