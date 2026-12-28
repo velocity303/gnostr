@@ -1,0 +1,129 @@
+{
+ "gypsy": {
+  "reason": "Same-concept derivations (gypsydom/gypsyish family); contain the word itself.",
+  "words": [
+   "gypsy-like",
+   "gypsydom",
+   "gypsydoms",
+   "gypsyesque",
+   "gypsyfy",
+   "gypsyhead",
+   "gypsyhood",
+   "gypsyish",
+   "gypsyism",
+   "gypsyisms",
+   "gypsylike",
+   "gypsyry",
+   "gypsyweed",
+   "gypsywise",
+   "gypsywort",
+   "non-gypsy",
+   "nongypsy",
+   "progypsy",
+   "she-gypsy",
+   "ungypsylike"
+  ]
+ },
+ "incest": {
+  "reason": "Same-concept derivations (incestuous family); hiding them is intended.",
+  "words": [
+   "incestuous",
+   "incestuously",
+   "incestuousness",
+   "nonincestuous",
+   "nonincestuously",
+   "nonincestuousness",
+   "unincestuous",
+   "unincestuously"
+  ]
+ },
+ "nigga": {
+  "reason": "niggard* = archaic 'miser', etymologically unrelated; negligible modern frequency; FP cost accepted.",
+  "words": [
+   "niggard",
+   "niggarded",
+   "niggarding",
+   "niggardise",
+   "niggardised",
+   "niggardising",
+   "niggardize",
+   "niggardized",
+   "niggardizing",
+   "niggardliness",
+   "niggardlinesses",
+   "niggardling",
+   "niggardly",
+   "niggardness",
+   "niggards",
+   "unniggard",
+   "unniggardly"
+  ]
+ },
+ "nigger": {
+  "reason": "nigger*/twenty-nigger contain the slur itself (hiding intended); snigger* = rare British 'stifle a laugh', coincidental overlap accepted.",
+  "words": [
+   "niggerdom",
+   "niggerfish",
+   "niggerfishes",
+   "niggergoose",
+   "niggerhead",
+   "niggerish",
+   "niggerism",
+   "niggerling",
+   "niggertoe",
+   "niggerweed",
+   "snigger",
+   "sniggered",
+   "sniggerer",
+   "sniggering",
+   "sniggeringly",
+   "sniggers",
+   "twenty-nigger"
+  ]
+ },
+ "pussy": {
+  "reason": "All hits are cat-derived (pussycat/pussyfoot/pussytoe); no sexual overlap, rare words; FP cost accepted.",
+  "words": [
+   "pussy-foot",
+   "pussycat",
+   "pussycats",
+   "pussyfoot",
+   "pussyfooted",
+   "pussyfooter",
+   "pussyfooting",
+   "pussyfootism",
+   "pussyfoots",
+   "pussytoe"
+  ]
+ },
+ "sissy": {
+  "reason": "Same-concept derivations (sissyish/sissyism family); contain the word itself.",
+  "words": [
+   "sissy-pants",
+   "sissyish",
+   "sissyism"
+  ]
+ },
+ "whore": {
+  "reason": "Same-concept derivations (whorehouse/whoredom family); contain the term itself.",
+  "words": [
+   "bewhore",
+   "whoredom",
+   "whoredoms",
+   "whorehouse",
+   "whorehouses",
+   "whoreishly",
+   "whoreishness",
+   "whorelike",
+   "whoremaster",
+   "whoremasterly",
+   "whoremastery",
+   "whoremonger",
+   "whoremongering",
+   "whoremonging",
+   "whoreship",
+   "whoreson",
+   "whoresons"
+  ]
+ }
+}
