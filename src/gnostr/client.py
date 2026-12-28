@@ -1087,7 +1087,16 @@ class NostrRelay(GObject.Object):
             return False
         self._idle_closed = True
         if self.ws:
-            self.ws.close()
+            # FREEZE-LEGION: WebSocket.close() defaults to timeout=3 — it
+            # sends our close frame then BLOCKS in recv() up to 3 s waiting
+            # for the server's reply. check_connections runs on the GTK main
+            # thread and sweeps every idle relay, so a fleet of half-open
+            # relays (dead Tor circuit: TLS socket, no pending data) froze
+            # the Legion UI for 13 s+ in a row of identical handshakes.
+            # timeout=0 keeps the hygiene (the close frame still goes out,
+            # relays free the slot cleanly) but skips the recv entirely —
+            # the reply of a connection we are discarding buys nothing.
+            self.ws.close(timeout=0)
         return True
 
     # Thin delegators to the module-level guard (kept for call-site clarity;
@@ -1948,7 +1957,10 @@ class NostrRelay(GObject.Object):
 
     def close(self):
         if self.ws:
-            self.ws.close()
+            # FREEZE-LEGION (same class as close_if_idle): callers are all
+            # main-thread (relay removal, Tor-DOWN onion teardown, shutdown)
+            # — never wait 3 s per half-open relay for a close reply.
+            self.ws.close(timeout=0)
 
 
 class NostrClient(GObject.Object):
