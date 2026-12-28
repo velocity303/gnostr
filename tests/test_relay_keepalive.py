@@ -264,7 +264,7 @@ class _SpyWS:
     def run_forever(self, **kwargs):
         self.rf_kwargs = kwargs
 
-    def close(self):
+    def close(self, **kwargs):
         pass
 
     def fire_ping_timeout(self):

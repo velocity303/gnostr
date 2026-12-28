@@ -151,7 +151,7 @@ class _FakeWS:
     def send(self, data):
         self.sent.append(json.loads(data))
 
-    def close(self):
+    def close(self, **kwargs):
         self.closed = True
         if self._cb["close"]:
             self._cb["close"](self, None, None)
