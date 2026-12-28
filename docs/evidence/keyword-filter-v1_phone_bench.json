@@ -1,0 +1,64 @@
+{
+ "avg_content_len": 173.1,
+ "n_events": 200,
+ "python": "3.14.7",
+ "results": {
+  "words_100": {
+   "shipped_per_event_ms": 0.155,
+   "shipped_hits": 294,
+   "shipped_prewarm_per_event_ms": 0.105,
+   "regex_alt_per_event_ms": 0.253,
+   "regex_wb_per_event_ms": 1.419,
+   "aho_py_per_event_ms": 0.064
+  },
+  "words_500": {
+   "shipped_per_event_ms": 0.569,
+   "shipped_hits": 294,
+   "shipped_prewarm_per_event_ms": 0.411,
+   "regex_alt_per_event_ms": 1.131,
+   "regex_wb_per_event_ms": 6.918,
+   "aho_py_per_event_ms": 0.064
+  },
+  "words_1500": {
+   "shipped_per_event_ms": 10.17,
+   "shipped_hits": 294,
+   "shipped_prewarm_per_event_ms": 1.105,
+   "regex_alt_per_event_ms": 3.681,
+   "regex_wb_per_event_ms": 20.715,
+   "aho_py_per_event_ms": 0.064
+  }
+ },
+ "normalize_only_per_event_ms": 0.016,
+ "vectors": [
+  {
+   "text": "هذا منشور يحتوي على كلمة مُثابر مع التشك",
+   "word": "مثابر",
+   "expect": true,
+   "got": true
+  },
+  {
+   "text": "المثابر على العمل مفتاح النجاح",
+   "word": "مثابر",
+   "expect": true,
+   "got": true
+  },
+  {
+   "text": "وبالمثابر تصل إلى الهدف",
+   "word": "مثابر",
+   "expect": true,
+   "got": true
+  },
+  {
+   "text": "منشور عن الاحتيال المالي",
+   "word": "احتيال",
+   "expect": true,
+   "got": true
+  },
+  {
+   "text": "class pass assessment for ass hell",
+   "word": "ass",
+   "expect": true,
+   "got": true
+  }
+ ]
+}
