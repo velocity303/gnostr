@@ -2125,7 +2125,13 @@ class MainWindow(Adw.ApplicationWindow):
         if friends:
             ordered += [friends[lid] for lid in sorted(friends)]
         active, _dropped, _total = nip51.overlay_sets(ordered, disabled)
-        return active
+        # KWV1 pre-warm: normalize each active set's word list once here
+        # (the result is memoized with the overlay signature) instead of
+        # once per event per word in the feed filter / verdict stamping.
+        return [
+            dict(r, state=nip51.state_with_word_snapshot(r.get("state") or {}))
+            for r in active
+        ]
 
     def _shield_compute_state(self):
         """Full recompute as (state, signature) — or (None, None) when both
@@ -2137,7 +2143,13 @@ class MainWindow(Adw.ApplicationWindow):
         coords, records, disabled, friends = raw
         signature = self._shield_signature_of(coords, records, disabled, friends)
         active = self._shield_overlay_of(coords, records, disabled, friends)
-        state = (self.db.get_mute_state(), active) if active else None
+        from gnostr import nip51
+
+        state = (
+            (nip51.state_with_word_snapshot(self.db.get_mute_state()), active)
+            if active
+            else None
+        )
         return state, signature
 
     def _mute_snapshot_for_worker(self):
@@ -2149,7 +2161,9 @@ class MainWindow(Adw.ApplicationWindow):
         mute-version counter: rows stamped at an older version are
         re-evaluated lazily after every mute-set change."""
         state, _sig = self._shield_compute_state()
-        own = self.db.get_mute_state()
+        from gnostr import nip51
+
+        own = nip51.state_with_word_snapshot(self.db.get_mute_state())
         active = state[1] if state else None
         return (self.db.get_mute_version(), own, active)
 
@@ -2176,8 +2190,14 @@ class MainWindow(Adw.ApplicationWindow):
         signature = self._shield_signature_of(coords, records, disabled, friends)
         if signature != self._shield_signature:
             active = self._shield_overlay_of(coords, records, disabled, friends)
+            from gnostr import nip51
+
             self._shield_signature = signature
-            self._shield_state = (self.db.get_mute_state(), active) if active else None
+            self._shield_state = (
+                (nip51.state_with_word_snapshot(self.db.get_mute_state()), active)
+                if active
+                else None
+            )
         return self._shield_state
 
     def shield_feed_filter(self, feed_type=None):
@@ -2210,6 +2230,18 @@ class MainWindow(Adw.ApplicationWindow):
 
         own = self.db.get_mute_state()
         own_has = any(own.get(k) for k in ("p", "word", "t", "e"))
+        # KWV1 pre-warm, LAZY: the WordSnapshot is built on the first row
+        # that actually falls through to live matching, then reused for the
+        # rest of the closure's life. Rows stamped with a fresh verdict
+        # never trigger it — the FLX3 zero-normalize read path is pinned by
+        # tests/test_flx3_mute_verdicts.py::test_flag_read_path_zero_normalize_calls.
+        _own_snap = [None]
+
+        def _own_snapped():
+            if _own_snap[0] is None:
+                _own_snap[0] = nip51.state_with_word_snapshot(own)
+            return _own_snap[0]
+
         state = self._shield_active_sets()
         if state is None:
             if not own_has:
@@ -2240,11 +2272,15 @@ class MainWindow(Adw.ApplicationWindow):
                 pass
             if active is None:
                 return (
-                    nip51.mute_state_match(own, nip51.event_from_feed_row(row))
+                    nip51.mute_state_match(
+                        _own_snapped(), nip51.event_from_feed_row(row)
+                    )
                     is not None
                 )
             return (
-                nip51.mute_set_match(own, active, nip51.event_from_feed_row(row))
+                nip51.mute_set_match(
+                    _own_snapped(), active, nip51.event_from_feed_row(row)
+                )
                 is not None
             )
 
