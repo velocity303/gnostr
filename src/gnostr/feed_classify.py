@@ -44,6 +44,12 @@ _MARKER_KEYS = frozenset(
         "tp",
         "rm",
         "rad",
+        # FEED-FILTER4 (Dec 2026 samples): Telegram-bridge SYNC_PACKET
+        # envelope (fromId/fromAlias/roomCode/action/payload). Second
+        # layer behind the SYNC_PACKET value signature: two of these
+        # together never occur in a human note.
+        "roomCode",
+        "fromAlias",
     }
 )
 
@@ -51,7 +57,11 @@ _MARKER_KEYS = frozenset(
 # types / room names). Any top-level string value matching => machine,
 # checked BEFORE the prose guard: a bridge message field can be long
 # without making the note human.
-_MARKER_VALUES = frozenset({"TG_PING", "SYNC_REQ", "ZONE-PUBLIC"})
+# FEED-FILTER4: SYNC_PACKET = Telegram-bridge sync envelope
+# ({action:"SYNC_PACKET", payload:{type:"msg", msg:{...}}} — the inner
+# type is NESTED, so the v1 top-level string-type rule never fires, and
+# the inner text is short human Arabic, so the prose guard never helps).
+_MARKER_VALUES = frozenset({"TG_PING", "SYNC_REQ", "ZONE-PUBLIC", "SYNC_PACKET"})
 
 # Exact key: value pairs that identify machine chatter (presence
 # broadcasts: {"username": "...", "status": "online"}).
@@ -147,6 +157,38 @@ def _has_marker_value(data):
     return any(data.get(key) == value for key, value in _MARKER_PAIRS)
 
 
+# FEED-FILTER4 (Dec 2026 samples): WhatsApp-style JWK handshake published
+# as a kind-1 note: {"k":"h","from":"+201...","pub":{JWK},"name":...}.
+# Two protocol VALUE signatures, each machine-only:
+#  - JWK fingerprint: crv + kty + key_ops together in one dict (at any
+#    depth) — nobody posts a JSON Web Key as a note;
+#  - handshake short-code k:"h", trusted ONLY beside a from/pub key (a
+#    bare {"k":"h"} is too generic to flag on its own).
+# A phone-number signature was deliberately NOT added: the raw capture
+# carries a FULL E.164 number in "from" (the **** masking seen in
+# captures is a display-redaction artifact), and humans write full
+# phone numbers in notes — no safe regex there. The two signatures
+# above already fire on every handshake sample.
+_JWK_KEYS = frozenset({"crv", "kty", "key_ops"})
+
+
+def _has_jwk(obj):
+    """True when obj or any nested dict is a JWK (crv+kty+key_ops together)."""
+    if isinstance(obj, dict):
+        if _JWK_KEYS <= obj.keys():
+            return True
+        return any(_has_jwk(v) for v in obj.values())
+    if isinstance(obj, (list, tuple)):
+        return any(_has_jwk(v) for v in obj)
+    return False
+
+
+def _is_jwk_handshake(data):
+    if _has_jwk(data):
+        return True
+    return data.get("k") == "h" and ("from" in data or "pub" in data)
+
+
 def _has_long_text(value):
     """True when any string inside a JSON value exceeds _PROSE_LEN."""
     if isinstance(value, str):
@@ -185,8 +227,11 @@ def is_machine_note(content):
     # FEED-FILTER2 strong signatures (bridge TG_PING/SYNC_REQ payloads,
     # presence pings {"ty":"p","t":""}, status broadcasts) run BEFORE
     # the prose guard: a protocol message field can be long without
-    # making the note human.
+    # making the note human. FEED-FILTER4 adds the SYNC_PACKET value
+    # signature (via _MARKER_VALUES) and the JWK handshake signatures.
     if _has_marker_value(data):
+        return True
+    if _is_jwk_handshake(data):
         return True
     if data.get("ty") == "p" and not data.get("t"):
         return True

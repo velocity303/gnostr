@@ -569,3 +569,105 @@ def test_word_repeat_post_is_human():
 def test_hex_without_digits_is_human():
     # pure hex but no digits: same bare-word guard as the blob rule
     assert is_machine_note("abcdef" * 8) is False
+
+
+# -- FEED-FILTER4: Dec 2026 Telegram-bridge + JWK handshake samples ----------
+# Two new machine families leaked past v2 (all six verified to return
+# False against main @ 1c907e2). Constants below are VERBATIM raw bytes
+# from the global-feed capture (output.txt lines 1030-1041), generated
+# programmatically — do not hand-edit (phone digits render masked in
+# terminal output but are full E.164 numbers in the raw notes).
+
+SYNC_PACKET_AR_1 = (
+    '{"fromId":"7970937355","fromAlias":"مُثابر مجهول #930","roomCode":"CXP-6287","action":"SYNC_PACKET",'
+    '"payload":{"type":"msg","msg":{"id":"m-1798390541450-0nvr","ts":1798390541450,"kind":"text",'
+    '"text":"فهمت هالفقرة تماماً ✅"}}}'
+)
+SYNC_PACKET_AR_2 = (
+    '{"fromId":"7970937355","fromAlias":"مُثابر مجهول #930","roomCode":"CXP-6287","action":"SYNC_PACKET",'
+    '"payload":{"type":"msg","msg":{"id":"m-1798390536059-l9vh","ts":1798390536059,"kind":"text",'
+    '"text":"فهمت هالفقرة تماماً ✅"}}}'
+)
+SYNC_PACKET_AR_3 = (
+    '{"fromId":"7970937355","fromAlias":"مُثابر مجهول #930","roomCode":"CXP-6287","action":"SYNC_PACKET",'
+    '"payload":{"type":"msg","msg":{"id":"m-1798390533622-won0","ts":1798390533622,"kind":"text",'
+    '"text":"فهمت هالفقرة تماماً ✅"}}}'
+)
+SYNC_PACKET_AR_4 = (
+    '{"fromId":"7970937355","fromAlias":"مُثابر مجهول #930","roomCode":"CXP-6287","action":"SYNC_PACKET",'
+    '"payload":{"type":"msg","msg":{"id":"m-1798390532907-qajf","ts":1798390532907,"kind":"text",'
+    '"text":"فهمت هالفقرة تماماً ✅"}}}'
+)
+JWK_HANDSHAKE_MANA = (
+    '{"k":"h","from":"+201000000002","pub":{"crv":"P-256","ext":true,"key_ops":[],"kty":"EC",'
+    '"x":"3wCmoxmtFX7qVKvkT1lll7v8i6ex_hGtIAThmryrj44",'
+    '"y":"EsrxFgfu5SyLKUgJ1SQfBHPRfaeVXWYrHJ_wCfOUawI"},"name":"منى","avatar":""}'
+)
+JWK_HANDSHAKE_AHMED = (
+    '{"k":"h","from":"+201000000001","pub":{"crv":"P-256","ext":true,"key_ops":[],"kty":"EC",'
+    '"x":"3wCmoxmtFX7qVKvkT1lll7v8i6ex_hGtIAThmryrj44",'
+    '"y":"EsrxFgfu5SyLKUgJ1SQfBHPRfaeVXWYrHJ_wCfOUawI"},"name":"أحمد","avatar":""}'
+)
+
+
+def test_sync_packet_verbatim_is_machine():
+    # Telegram-bridge sync envelope: the "type" is NESTED inside payload
+    # (the v1 rule wants a top-level string type) and the inner text is
+    # short human Arabic (prose guard never fires) — the
+    # action=="SYNC_PACKET" value signature is what catches it.
+    for text in (
+        SYNC_PACKET_AR_1,
+        SYNC_PACKET_AR_2,
+        SYNC_PACKET_AR_3,
+        SYNC_PACKET_AR_4,
+    ):
+        assert is_machine_note(text)
+
+
+def test_sync_packet_long_arabic_still_machine():
+    # The value signature runs BEFORE the prose guard: a bridge message
+    # over the prose threshold must still classify as machine.
+    long_ar = "كلام طويل " * 40  # > 280 chars of human-looking Arabic
+    text = json.dumps(
+        {
+            "fromId": "7970937355",
+            "fromAlias": "مُثابر مجهول #930",
+            "roomCode": "CXP-6287",
+            "action": "SYNC_PACKET",
+            "payload": {"type": "msg", "msg": {"kind": "text", "text": long_ar}},
+        },
+        ensure_ascii=False,
+    )
+    assert is_machine_note(text)
+
+
+def test_jwk_handshake_verbatim_is_machine():
+    # WhatsApp-style JWK handshake: JWK fingerprint (crv+kty+key_ops
+    # together) and the k:"h" short code beside from/pub.
+    assert is_machine_note(JWK_HANDSHAKE_MANA)
+    assert is_machine_note(JWK_HANDSHAKE_AHMED)
+
+
+def test_jwk_handshake_signatures_individually():
+    # Each value signature alone is machine-only.
+    assert is_machine_note(
+        '{"pub":{"crv":"P-256","kty":"EC","key_ops":[],"x":"AAA","y":"BBB"}}'
+    )  # JWK fingerprint
+    assert is_machine_note('{"k":"h","from":"+201012346789"}')  # k:"h" + from
+
+
+def test_feed_filter4_human_guards_stay_human():
+    # The bridge relays HUMAN Arabic text — the text alone, or human
+    # JSON that merely mentions a full phone number, must stay visible
+    # (no phone-based signature exists on purpose: humans post numbers).
+    assert is_machine_note("فهمت هالفقرة تماماً ✅") is False
+    assert (
+        is_machine_note(
+            '{"name": "Ahmed", "phone": "+201012346789", "note": "call me back please"}'
+        )
+        is False
+    )
+    # A bare k:"h" (no from/pub companion) is too generic to flag.
+    assert is_machine_note('{"k":"h"}') is False
+    # One bridge-ish key alone stays human (quantified-keys rule).
+    assert is_machine_note('{"roomCode": "CXP-6287", "note": "great room!"}') is False
