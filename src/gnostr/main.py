@@ -1245,7 +1245,11 @@ class MainWindow(Adw.ApplicationWindow):
         self.created_this_launch = True
         self._welcome_pending = False
         try:
-            from .ui.welcome import welcome_get, welcome_set, wizard_should_show
+            from .ui.welcome import (
+                welcome_get,
+                welcome_set,
+                wizard_should_show,
+            )
 
             stage_before = welcome_get("welcome-stage")
             enabled = welcome_get("welcome-wizard-enabled")
@@ -2206,6 +2210,17 @@ class MainWindow(Adw.ApplicationWindow):
         # set_keys, so the saved-key startup path must too or publish_* (like,
         # repost, reply, follow) silently no-ops with "No private key loaded".
         self.client.set_keys(self.pub_key, self.priv_key)
+        # curator-key-ops-v1 §1: first-run defaults — slurs-v1 and
+        # sexual-content-v1 auto-enable exactly once (local-only flag; never
+        # re-enables after the user disables them; shock stays off). Runs
+        # before the mute recheck so the new words are stamped immediately.
+        try:
+            from . import keyword_presets as _kp
+
+            if _kp.apply_first_run_defaults(self.db):
+                GLib.idle_add(self.client.emit, "mute-sets-updated", "")
+        except Exception:
+            pass
         # GNOSTR-FLX3 A: the verify worker stamps precomputed mute verdicts
         # at ingest (off-thread); it needs the mute-snapshot hook plus a
         # rebind callback for the bounded recheck loop. Installed per login

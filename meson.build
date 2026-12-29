@@ -32,12 +32,12 @@ subdir('src')
 install_data('docs/tor-setup.md', install_dir: pkgdatadir / 'gnostr' / 'docs')
 # GNOSTR-AGT (gn-15): the agent contract ships beside the CLI it documents.
 install_data('docs/agent-contract.md', install_dir: pkgdatadir / 'gnostr' / 'docs')
-# Keyword Filter v1 (spec keyword-filter-v1 §6.1): curated preset wordlists +
-# manifest, read at runtime (wizard/shield integration). fp-allowlist.json is
-# curator/CI review data and is deliberately NOT installed.
+# Keyword Filter v1 (spec keyword-filter-v1 §6.1) + curator-key-ops-v1 §7:
+# only the metadata-only manifest is committed; the word files are generated
+# at build time (flatpak gnostr-wordlists module / `make wordlists`) and
+# installed to the same dir by that module. fp-allowlist.json is curator/CI
+# review data and is deliberately NOT installed.
 install_data('data/wordlists/presets.json',
-             'data/wordlists/sexual-content-v1.json',
-             'data/wordlists/slurs-v1.json',
              install_dir: pkgdatadir / 'gnostr' / 'wordlists')
 
 # VER-SYNC (release-pipeline-v1 §2.3 amendment): a build-generated VERSION
@@ -94,6 +94,9 @@ if pytest_prog.found()
   # KWV1-PRESETS (keyword-filter-v1 §6.1/§10): preset data integrity (V7),
   # §3.4 curation policy, FP probe over shipped presets, mute-wizard-seen key.
   test('test_keyword_presets', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_keyword_presets.py'], env: test_env, timeout: 120)
+  # CURATOR-OPS (curator-key-ops-v1 §1/§2/§7): generator mapping/gates/cap
+  # against a synthetic fake-upstream fixture (no network, no real words).
+  test('test_build_wordlists', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_build_wordlists.py'], env: test_env, timeout: 120)
   test('test_mute_carrier_bridge', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_mute_carrier_bridge.py'], env: test_env, timeout: 120)
   test('test_uploader', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_uploader.py'], env: test_env, timeout: 120)
   # VID-1: mobile video buffering — prefill props, threshold-gated play,

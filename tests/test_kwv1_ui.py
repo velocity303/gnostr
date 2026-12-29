@@ -1,12 +1,19 @@
-"""KWV1-UI (keyword-filter-v1 §6.2/§8/§9): wizard storage round-trip,
-reveal-toggle query semantics (FILTER-ICON: sidebar icon, was a feed
-status-bar chip), and the B4 cap refusal.
+"""KWV1-UI (keyword-filter-v1 §6.2/§8/§9 + curator-key-ops-v1 §1): first-run
+auto-enable round-trip, reveal-toggle query semantics (FILTER-ICON: sidebar
+icon, was a feed status-bar chip), and the B4 cap refusal.
+
+The wizard mute page was REMOVED by curator-key-ops-v1 §1 — first-run
+defaults are applied silently by keyword_presets.apply_first_run_defaults.
+All preset fixtures here are SYNTHETIC (fake words only; §7 forbids real
+profanity in tests).
 
 Tier-1 (mock gi): widget-class methods are ast-extracted and bound to
 fake selves (house pattern, cf. tests/test_onboarding_wizard.py).
 """
 
 import ast
+import hashlib
+import json
 import pathlib
 import types
 from unittest.mock import MagicMock, Mock
@@ -74,117 +81,77 @@ def shield_store(monkeypatch):
     return store
 
 
-def _fake_wizard(db, switches):
-    return types.SimpleNamespace(
-        client=MagicMock(db=db),
-        _mute_switches=switches,
-        _mute_error=Mock(),
-        finished=[],
-        _finish=lambda: None,
-    )
-
-
-def _apply_wizard(db, switches):
-    fake = _fake_wizard(db, switches)
-    fn = _class_method(
-        SRC / "ui/onboarding.py",
-        "CreateAccountWindow",
-        "_apply_mute_choices",
-        package="gnostr.ui",
-    )
-    finished = []
-    fake._finish = lambda: finished.append(True)
-    fn(fake)
-    fake.finished = finished
-    return fake
-
-
-# ---------------------------------------------------------------------------
-# 1. Wizard storage round-trip (skip vs enable)
-# ---------------------------------------------------------------------------
-
-
-def test_wizard_skip_stores_only_seen(db, shield_store):
-    presets = kp.load_presets()
-    assert presets, "bundled presets must load in the test env"
-    switches = {
-        p["d"]: (types.SimpleNamespace(get_active=lambda: False), p) for p in presets
+def _write_fake_presets(tmp_path, monkeypatch, n=2):
+    """Synthetic preset tree (fake words only) via GNOSTR_WORDLISTS_DIR."""
+    words = {
+        "slurs-v1": [f"fakebadword{i:03d}" for i in range(n)],
+        "sexual-content-v1": [f"naughtyfake{i:03d}" for i in range(n)],
+        "shock-content-v1": [f"shockfakegibberish{i:03d}" for i in range(n)],
     }
-    fake = _apply_wizard(db, switches)
-    assert fake.finished == [True]
-    # byte-for-byte pre-feature behavior: nothing mute-related stored...
-    assert db.get_subscribed_mute_sets() == []
-    assert db.get_mute_sets() == {}
-    assert "community-shield" not in shield_store
-    # ...except the seen flag
-    assert shield_store.get("mute-wizard-seen") is True
-
-
-def test_wizard_enable_stores_preset_record(db, shield_store):
-    presets = kp.load_presets()
-    target = presets[0]
-    switches = {
-        p["d"]: (
-            types.SimpleNamespace(get_active=lambda p=p: p is target),
-            p,
+    manifest = []
+    for slug, ws in words.items():
+        payload = json.dumps(sorted(ws)).encode()
+        (tmp_path / f"{slug}.json").write_bytes(payload)
+        manifest.append(
+            {
+                "slug": slug,
+                "title": slug.replace("-", " ").title(),
+                "plain_language_desc": "Synthetic test list.",
+                "curator_pubkey_hex": "0" * 64,
+                "d": slug,
+                "words_file": f"{slug}.json",
+                "words_sha256": hashlib.sha256(payload).hexdigest(),
+            }
         )
-        for p in presets
-    }
-    fake = _apply_wizard(db, switches)
-    coord = kp.preset_coord(target)
-    assert coord in db.get_subscribed_mute_sets()
-    rec = db.get_mute_sets()[coord]
-    assert rec["source"] == "preset"
-    assert set(rec["state"]["word"]) == set(target["words"])
-    assert coord not in db.get_disabled_mute_sets()
-    assert shield_store.get("community-shield") is True
+    (tmp_path / "presets.json").write_text(json.dumps(manifest))
+    monkeypatch.setenv("GNOSTR_WORDLISTS_DIR", str(tmp_path))
+    return words
+
+
+# ---------------------------------------------------------------------------
+# 1. First-run auto-enable (curator-key-ops-v1 §1)
+# ---------------------------------------------------------------------------
+
+
+def test_first_run_enables_defaults_once(db, shield_store, tmp_path, monkeypatch):
+    _write_fake_presets(tmp_path, monkeypatch)
+    enabled = kp.apply_first_run_defaults(db)
+    assert enabled == ["slurs-v1", "sexual-content-v1"]
+    presets = {p["d"]: p for p in kp.load_presets()}
+    assert kp.preset_enabled(db, presets["slurs-v1"]) is True
+    assert kp.preset_enabled(db, presets["sexual-content-v1"]) is True
+    # shock stays OFF
+    assert kp.preset_enabled(db, presets["shock-content-v1"]) is False
     assert shield_store.get("mute-wizard-seen") is True
-    # local-first: the wizard never publishes 10026/10000
-    fake.client.publish_mute_list.assert_not_called()
-    for attr in dir(fake.client):
-        assert not attr.startswith("publish") or not getattr(fake.client, attr).called
-
-    # round-trip: preset_enabled reflects the store, disable flips it back
-    assert kp.preset_enabled(db, target) is True
-    assert kp.disable_preset(db, target) is True
-    assert kp.preset_enabled(db, target) is False
+    assert shield_store.get("community-shield") is True
 
 
-def test_goto_mute_skips_when_seen(shield_store):
-    shield_store["mute-wizard-seen"] = True
-    calls = []
-    fake = types.SimpleNamespace(
-        _mute_page=object(),
-        view_stack=Mock(),
-        _build_mute=lambda: calls.append("build"),
-        _finish=lambda: calls.append("finish"),
-    )
-    _class_method(
-        SRC / "ui/onboarding.py",
-        "CreateAccountWindow",
-        "_goto_mute",
-        package="gnostr.ui",
-    )(fake)
-    assert calls == ["finish"]
+def test_first_run_idempotent_never_reenables(db, shield_store, tmp_path, monkeypatch):
+    _write_fake_presets(tmp_path, monkeypatch)
+    assert kp.apply_first_run_defaults(db)
+    presets = {p["d"]: p for p in kp.load_presets()}
+    # user disables both
+    assert kp.disable_preset(db, presets["slurs-v1"]) is True
+    assert kp.disable_preset(db, presets["sexual-content-v1"]) is True
+    # a later login must NOT re-enable (flag set)
+    assert kp.apply_first_run_defaults(db) == []
+    assert kp.preset_enabled(db, presets["slurs-v1"]) is False
+    assert kp.preset_enabled(db, presets["sexual-content-v1"]) is False
 
 
-def test_goto_mute_shows_page_when_unseen(shield_store):
-    shown = []
-    fake = types.SimpleNamespace(
-        _mute_page=object(),
-        view_stack=types.SimpleNamespace(
-            set_visible_child_name=lambda name: shown.append(name),
-        ),
-        _build_mute=lambda: None,
-        _finish=lambda: None,
-    )
-    _class_method(
-        SRC / "ui/onboarding.py",
-        "CreateAccountWindow",
-        "_goto_mute",
-        package="gnostr.ui",
-    )(fake)
-    assert shown == ["mute"]
+def test_first_run_without_presets_leaves_flag(db, shield_store, tmp_path, monkeypatch):
+    """Fresh clone without generated lists: nothing to enable, flag stays
+    unset so a later `make wordlists` install still gets the defaults."""
+    monkeypatch.setenv("GNOSTR_WORDLISTS_DIR", str(tmp_path / "nonexistent"))
+    assert kp.apply_first_run_defaults(db) == []
+    assert "mute-wizard-seen" not in shield_store
+
+
+def test_wizard_has_no_mute_page():
+    """curator-key-ops-v1 §1: the filter step is gone from the wizard."""
+    src = (SRC / "ui/onboarding.py").read_text()
+    for gone in ("_build_mute", "_goto_mute", "_skip_mute", "_apply_mute_choices"):
+        assert gone not in src, f"{gone} must be removed from onboarding.py"
 
 
 # ---------------------------------------------------------------------------
@@ -192,7 +159,8 @@ def test_goto_mute_shows_page_when_unseen(shield_store):
 # ---------------------------------------------------------------------------
 
 
-def test_b4_cap_refusal_at_enable(db, monkeypatch, shield_store):
+def test_b4_cap_refusal_at_enable(db, monkeypatch, shield_store, tmp_path):
+    _write_fake_presets(tmp_path, monkeypatch, n=30)
     monkeypatch.setattr(kp, "WORD_CAP_B4", 50)
     state = db.get_mute_state()
     state["word"] = [f"longword{i:02d}" for i in range(40)]
@@ -211,7 +179,10 @@ def test_b4_cap_refusal_at_enable(db, monkeypatch, shield_store):
     assert kp.preset_enabled(db, presets[0]) is True
 
 
-def test_settings_preset_toggle_refusal_flips_row_back(db, monkeypatch, shield_store):
+def test_settings_preset_toggle_refusal_flips_row_back(
+    db, monkeypatch, shield_store, tmp_path
+):
+    _write_fake_presets(tmp_path, monkeypatch, n=30)
     monkeypatch.setattr(kp, "WORD_CAP_B4", 10)
     state = db.get_mute_state()
     state["word"] = [f"longword{i:02d}" for i in range(5)]

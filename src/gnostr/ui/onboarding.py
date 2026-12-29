@@ -4,13 +4,18 @@ Flow: intro (generate) -> gate (un-skippable nsec type-back confirm) ->
 wrap (optional NIP-49 password encryption of the backup) -> done (commit to
 libsecret + login + bootstrap profile). Closing before 'done' discards the
 key — nothing is persisted until the gate is passed and the wrap choice made.
+
+curator-key-ops-v1 §1: the keyword-filter page (PR #260) is REMOVED from this
+flow — first-run filter defaults are applied silently by
+keyword_presets.apply_first_run_defaults at login, and Settings -> Content
+filters is the only toggle surface.
 """
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk, Pango
+from gi.repository import Adw, Gtk, Pango
 
 from .. import nostr_utils, vocab
 from ..key_manager import KeyManager
@@ -63,7 +68,6 @@ class CreateAccountWindow(Adw.Window):
         self._build_intro()
         self._build_gate()
         self._build_wrap()
-        self._build_mute()
 
     # ---- page: intro ----------------------------------------------------
     def _build_intro(self):
@@ -169,119 +173,10 @@ class CreateAccountWindow(Adw.Window):
         skip = Gtk.Button(
             label="Skip — my written copy is enough", css_classes=["flat"]
         )
-        skip.connect("clicked", lambda b: self._goto_mute())
+        skip.connect("clicked", lambda b: self._finish())
         page.append(skip)
         self._wrap_box = page
         self.view_stack.add_named(_scrolled(page), "wrap")
-
-    # ---- page: mute (keyword-filter-v1 §6.2, last page before handoff) ----
-    def _build_mute(self):
-        """One SwitchRow per bundled preset, default OFF. Skip stores
-        nothing except mute-wizard-seen (byte-for-byte pre-feature);
-        enabling writes the local subscribed-set store only — never
-        publishes (§6.3)."""
-        from .. import keyword_presets as kp
-
-        page = _page()
-        page.append(
-            Gtk.Label(
-                label="Content filters",
-                css_classes=["title-2"],
-                wrap=True,
-                xalign=0,
-            )
-        )
-        page.append(
-            Gtk.Label(
-                label=(
-                    "Optional word lists hide posts with sexual language "
-                    "or hate slurs. Filters stay on this device — nothing "
-                    "you choose here is published."
-                ),
-                wrap=True,
-                xalign=0,
-            )
-        )
-        self._mute_switches = {}
-        presets = kp.load_presets()
-        if presets:
-            box = Gtk.ListBox(css_classes=["boxed-list"])
-            box.set_selection_mode(Gtk.SelectionMode.NONE)
-            for preset in presets:
-                row = Adw.SwitchRow()
-                row.set_title(str(preset.get("title") or preset.get("d") or ""))
-                row.set_subtitle(
-                    f"{preset.get('plain_language_desc', '')} "
-                    f"({preset.get('word_count', 0)} words)"
-                )
-                row.set_active(False)
-                box.append(row)
-                self._mute_switches[str(preset.get("d"))] = (row, preset)
-            page.append(box)
-        self._mute_error = Gtk.Label(label="", css_classes=["error-label"])
-        self._mute_error.set_visible(False)
-        page.append(self._mute_error)
-        apply_btn = Gtk.Button(
-            label="Start with selected filters",
-            css_classes=["pill", "suggested-action"],
-        )
-        apply_btn.connect("clicked", self._apply_mute_choices)
-        page.append(apply_btn)
-        skip = Gtk.Button(label="Skip", css_classes=["flat"])
-        skip.connect("clicked", self._skip_mute)
-        page.append(skip)
-        # No usable presets (missing/corrupt bundled files) => no page at
-        # all: _goto_mute falls straight through to _finish (pre-feature).
-        self._mute_page = page if presets else None
-        if presets:
-            self.view_stack.add_named(_scrolled(page), "mute")
-
-    def _goto_mute(self):
-        """Route the wrap/blob terminal buttons through the mute page.
-        A user who already answered (or an install with no usable presets)
-        goes straight to _finish — the exact pre-feature path."""
-        from .. import shield_settings as cs
-
-        if self._mute_page is None or cs.shield_get("mute-wizard-seen"):
-            self._finish()
-            return
-        self.view_stack.set_visible_child_name("mute")
-
-    def _skip_mute(self, *_):
-        """Skip = stores untouched except the seen flag (§6.3)."""
-        from .. import shield_settings as cs
-
-        cs.shield_set("mute-wizard-seen", True)
-        self._finish()
-
-    def _apply_mute_choices(self, *_):
-        """Enable the checked presets locally, then hand off. A preset
-        refused by the B4 word budget is reported inline but never blocks
-        account creation."""
-        from .. import keyword_presets as kp
-        from .. import shield_settings as cs
-
-        db = getattr(self.client, "db", None)
-        refused = []
-        if db is not None:
-            for _d, (row, preset) in self._mute_switches.items():
-                if not row.get_active():
-                    continue
-                ok, notice = kp.enable_preset(db, preset)
-                if not ok:
-                    refused.append(notice)
-        if refused:
-            self._mute_error.set_text(refused[0])
-            self._mute_error.set_visible(True)
-        if any(row.get_active() for row, _p in self._mute_switches.values()):
-            # MainWindow's handler bumps mute_ver and rebinds the feed once
-            # the wizard hands off (idle_add keeps emission off this stack).
-            try:
-                GLib.idle_add(self.client.emit, "mute-sets-updated", "")
-            except Exception:
-                pass
-        cs.shield_set("mute-wizard-seen", True)
-        self._finish()
 
     def _on_encrypt_backup(self, btn):
         p1 = self._pw1.get_text()
@@ -323,7 +218,7 @@ class CreateAccountWindow(Adw.Window):
         done = Gtk.Button(
             label="I stored it — finish", css_classes=["pill", "suggested-action"]
         )
-        done.connect("clicked", lambda b: self._goto_mute())
+        done.connect("clicked", lambda b: self._finish())
         page.append(done)
         self.view_stack.add_named(_scrolled(page), "blob")
         self.view_stack.set_visible_child_name("blob")

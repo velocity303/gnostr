@@ -265,6 +265,30 @@
             "post-install": [
                 "glib-compile-schemas /app/share/glib-2.0/schemas"
             ]
+        },
+        {
+            "name": "gnostr-wordlists",
+            "comment": "curator-key-ops-v1 §7: wordlists are generated at build time from the pinned upstream (no offensive words in the git tree). Runs after the gnostr module so the generated presets.json (with words_sha256) replaces the metadata-only committed one.",
+            "buildsystem": "simple",
+            "build-commands": [
+                "python3 build_wordlists.py --upstream en.json --manifest presets.json --skip-pin-check --out %{buildroot}/app/share/gnostr/wordlists"
+            ],
+            "sources": [
+                {
+                    "type": "file",
+                    "path": "scripts/build_wordlists.py"
+                },
+                {
+                    "type": "file",
+                    "path": "data/wordlists/presets.json"
+                },
+                {
+                    "type": "file",
+                    "dest-filename": "en.json",
+                    "url": "https://raw.githubusercontent.com/dsojevic/profanity-list/c27924319aa9bd6f917e3782b4f4b6604a50b652/en.json",
+                    "sha256": "bcf8bfc09dd3f7480972cb041a4cba291a6ff16a6fbf29022d5d679e3c39502c"
+                }
+            ]
         }
     ],
     "appstream-compose": false

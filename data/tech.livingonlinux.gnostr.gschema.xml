@@ -160,15 +160,16 @@
 			<summary>Enable friend lists (mute carrier bridge)</summary>
 			<description>When true, the public mute lists of friends you follow also hide matching posts in your feeds, on top of your own mute list. Your own list always wins. Off by default.</description>
 		</key>
-		<!-- Keyword Filter v1 (spec keyword-filter-v1 §6.3): first-run mute
-		     wizard gate. Local-only state — NEVER broadcast (spec §6.3: a
-		     broadcast "this user ran the wizard" event is a metadata leak).
-		     mute-wizard-seen defaults FALSE; set true when the wizard is
-		     completed or skipped. -->
+		<!-- Keyword Filter v1 (spec keyword-filter-v1 §6.3) + curator-key-ops-v1
+		     §1: first-run content-filter defaults gate. Local-only state —
+		     NEVER broadcast (spec §6.3: a broadcast "this user ran the wizard"
+		     event is a metadata leak). mute-wizard-seen defaults FALSE; set
+		     true once the first-run auto-enable has run (formerly the mute
+		     wizard page, removed by curator-key-ops-v1 §1). -->
 		<key name="mute-wizard-seen" type="b">
 			<default>false</default>
-			<summary>Mute wizard has been completed or skipped</summary>
-			<description>Set once the first-run keyword-filter wizard has been completed or skipped. Local-only; never published to relays.</description>
+			<summary>First-run content-filter defaults have been applied</summary>
+			<description>Set once the first-run filter presets have been auto-enabled (formerly the keyword-filter wizard). Local-only; never published to relays.</description>
 		</key>
 		<key name="trust-shield-provider" type="s">
 			<default>''</default>

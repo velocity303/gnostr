@@ -1,9 +1,11 @@
 """Curated keyword-filter presets (spec keyword-filter-v1 §6).
 
-Shared by the first-run wizard (ui/onboarding.py) and Settings -> Content
-filters (dialogs.py). The bundled manifest (data/wordlists/presets.json)
-names each preset's curator key, d tag and word file; the file's sha256
-must match the manifest or the preset is skipped (never half-trusted).
+Shared by the first-run auto-enable (main.py perform_login) and Settings ->
+Content filters (dialogs.py) — the ONLY toggle surface since
+curator-key-ops-v1 §1 removed the wizard step. The bundled manifest
+(data/wordlists/presets.json) names each preset's curator key, d tag and
+word file; when it carries a words_sha256 (generated build manifest) the
+file's hash must match or the preset is skipped (never half-trusted).
 
 Local-first (§6.3): enabling a preset writes ONLY the local subscribed-set
 store (record + coord + enabled toggle) and flips community-shield. This
@@ -50,9 +52,12 @@ def wordlist_dir():
 def load_presets():
     """Manifest entries with words loaded and sha256-verified.
 
-    A manifest entry whose word file is missing, unparseable, empty or
-    hash-mismatched is skipped entirely — a corrupt list must never be
-    half-applied. Each returned dict is the manifest entry plus
+    A manifest entry whose word file is missing, unparseable or empty is
+    skipped entirely — a corrupt list must never be half-applied. An entry
+    WITHOUT words_sha256 is unpinned-but-valid when its file exists (the
+    committed repo manifest is metadata-only per curator-key-ops-v1 §7; the
+    generated build manifest carries the hashes). A hash MISMATCH still
+    fails closed (skip). Each returned dict is the manifest entry plus
     'words' (sorted lowercase list) and 'word_count'.
     """
     d = wordlist_dir()
@@ -67,7 +72,8 @@ def load_presets():
             words = json.loads(raw)
         except Exception:
             continue
-        if hashlib.sha256(raw).hexdigest() != entry.get("words_sha256"):
+        expected = entry.get("words_sha256")
+        if expected is not None and hashlib.sha256(raw).hexdigest() != str(expected):
             continue
         if not isinstance(words, list) or not words:
             continue
@@ -191,3 +197,37 @@ def is_short_latin(word):
     if not word or len(word) > 4:
         return False
     return all(ch.isascii() and (ch.isalnum() or ch in "-'") for ch in word)
+
+
+# curator-key-ops-v1 §1 (James, 2026-12-29): first-run defaults. Shock
+# content deliberately stays OFF — it targets non-group-attack profanity.
+FIRST_RUN_AUTO_ENABLE = ("slurs-v1", "sexual-content-v1")
+
+
+def apply_first_run_defaults(db):
+    """Auto-enable the first-run presets exactly once (§1).
+
+    Guarded by the local-only mute-wizard-seen flag (never published, §6.3):
+    idempotent, and NEVER re-enables after the user disables a preset. When
+    no preset word files are installed (fresh clone without `make wordlists`)
+    the flag stays unset so a later install still gets the defaults.
+    Returns the list of slugs enabled this run.
+    """
+    from gnostr import shield_settings
+
+    try:
+        if shield_settings.shield_get("mute-wizard-seen"):
+            return []
+    except Exception:
+        return []
+    presets = {str(p.get("d")): p for p in load_presets()}
+    found = [presets[d] for d in FIRST_RUN_AUTO_ENABLE if d in presets]
+    if not found:
+        return []
+    enabled = []
+    for preset in found:
+        ok, _notice = enable_preset(db, preset)
+        if ok:
+            enabled.append(str(preset.get("d")))
+    shield_settings.shield_set("mute-wizard-seen", True)
+    return enabled

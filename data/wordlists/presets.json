@@ -5,8 +5,7 @@
   "plain_language_desc": "Blocks posts with explicit sexual words. Teen-safety list; does not block nudity-free romance.",
   "curator_pubkey_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "d": "sexual-content-v1",
-  "words_file": "sexual-content-v1.json",
-  "words_sha256": "4d56052963ebacb32864434e8fa8597446a9b72a2abab8abf3e2285efce227cd"
+  "words_file": "sexual-content-v1.json"
  },
  {
   "slug": "slurs-v1",
@@ -14,7 +13,14 @@
   "plain_language_desc": "Blocks hate slurs. Written words only — it cannot catch every insult.",
   "curator_pubkey_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "d": "slurs-v1",
-  "words_file": "slurs-v1.json",
-  "words_sha256": "ddda0ac627c2e9a772bda96bcb3b529ed78cd63d2cc730d012a8c61f304fca48"
+  "words_file": "slurs-v1.json"
+ },
+ {
+  "slug": "shock-content-v1",
+  "title": "Shock content",
+  "plain_language_desc": "Blocks other strong profanity that is not a slur or sexual. Off by default; most people leave this off.",
+  "curator_pubkey_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "d": "shock-content-v1",
+  "words_file": "shock-content-v1.json"
  }
 ]
