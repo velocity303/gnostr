@@ -189,6 +189,27 @@ def _is_jwk_handshake(data):
     return data.get("k") == "h" and ("from" in data or "pub" in data)
 
 
+# FEED-FILTER5 (Dec 2026 samples): the Druns chat bridge publishes its
+# encrypted DMs as PUBLIC kind-1 notes: {"t":"druns_v3/<net>/chat/dm/
+# <uid_a>/<uid_b>", "b":"<stringified JWE>"} where the inner JSON carries
+# {e, f, t, iv, c, pk:{kty,crv,x,y}}. The inner JSON is a STRING value, so
+# every existing structural rule (marker keys, JWK handshake — the inner
+# pk lacks key_ops) is blind to it, and the spaceless ciphertext keeps the
+# prose guard off. Signature: a top-level string value that parses to a
+# dict holding BOTH 'iv' and 'c' (init vector + ciphertext = JWE
+# envelope). No human note embeds a stringified JWE.
+def _has_nested_jwe(data):
+    for v in data.values():
+        if isinstance(v, str) and v.strip().startswith("{"):
+            try:
+                inner = json.loads(v)
+            except (ValueError, TypeError):
+                continue
+            if isinstance(inner, dict) and "iv" in inner and "c" in inner:
+                return True
+    return False
+
+
 def _has_long_text(value):
     """True when any string inside a JSON value exceeds _PROSE_LEN."""
     if isinstance(value, str):
@@ -232,6 +253,8 @@ def is_machine_note(content):
     if _has_marker_value(data):
         return True
     if _is_jwk_handshake(data):
+        return True
+    if _has_nested_jwe(data):
         return True
     if data.get("ty") == "p" and not data.get("t"):
         return True

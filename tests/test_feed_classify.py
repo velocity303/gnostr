@@ -671,3 +671,51 @@ def test_feed_filter4_human_guards_stay_human():
     assert is_machine_note('{"k":"h"}') is False
     # One bridge-ish key alone stays human (quantified-keys rule).
     assert is_machine_note('{"roomCode": "CXP-6287", "note": "great room!"}') is False
+
+
+# --- FEED-FILTER5: Druns bridge encrypted DMs published as public notes ---
+
+# Real capture shape (~/Briefcase/output.txt, Dec 2026): the bridge topic
+# in "t", the stringified JWE in "b" (inner {e,f,t,iv,c,pk:{JWK}}).
+_DRUNS_SAMPLE = (
+    '{"t":"druns_v3/druns-global-network-v2/chat/dm/uid_11c0629a904b39aa'
+    '/uid_jzmpc40toolw","b":"{\\"e\\":1,\\"f\\":\\"uid_jzmpc40toolw\\",'
+    '\\"t\\":\\"uid_11c0629a904b39aa\\",\\"iv\\":\\"sU5zwLeaxZDl2PTk\\",'
+    '\\"c\\":\\"AkoJO78p5s+nuH7RxI03wou1Yy6GST5OZF8NeS0Nj2KL3OI5w7F3K5An'
+    'i+kARFuedfZLtZMX63k49Ia6ybs3m12Wc63/XixeNqHF41LbdQdvOQbuCdJN+VyQKUE'
+    '1yTl0Dzw6/d4d0N0yaiv93Kc/4sqt0PwWV4zPKX8YClEWRnJPcA2IDt0OjDtUDhBLDo'
+    'vOPcLun2eJX1C9iUhO4h0EA0wGp/VDpI3MayqYLMMAsGouKMUnStak9p+2VRwB54KXr'
+    'cKxYr6OLbm0mqszPqLjCgDOGt/MgSTZUETAb/TNn24DCzEGiDs17GMI4EqTyD7noAFU'
+    'tfsQt6buEdt+QLsGbUJvI2OaM37CUpz8GMfR0HoNHXztBLpbRBK1CGNAVArjMr6SucO'
+    '+q6XXUA1jCjZJCwxeRV8csTJUxPhn3FAAu5ALxqMP2bdmBqLm7Ydeq+fEbev1MRxofm'
+    'XbZwdtBxco2gde2xY7SP8Yn5pIPOvHdL1SOIRfKKA15AFzUqO+KG+2h50GEm27yzJ9v'
+    'wpW4OgsnRMTlUYAFoQVgVzFphsOT6YCaU96HudZFsy8vrRDKTh2E6tTqcN/WSKVskie'
+    '+1volUffNNkZrd1oTu2K6nwZFNVhVxZIL2OyzffAB+SSrPAPemdwMMWKwf6Cn3tcDgIv'
+    '4KrC5IvaHfPp2j0PigLz7FUEogEZ0z5I/eiX2zP0s2jdTzRgpWN5N7yhGVX3k264x0uR'
+    'Fp5Msw6fyr6DCxwFQjY1uopJBTUXhPXVIa9CfBGNx378TpYij429IfTX18CF41EjqZWm'
+    'G0Zf8/QaKd8MZy1NsDjTMDpXjCUy4Efh2kMr8mW0tj6HRGdV1RY8mozIkdFwDoNzmhfN'
+    'O/2FOiBkvW8nMhiu5EdBIjKhRpQJwrrXvXMfOlZPoAx4wg/5n/QHsK8kxr1k7IfgkvJC'
+    '4NIDc5Szb4IHDzdgreDfvjevp+C9uiJaeBz2FEUi3kO0nkkL51zUW2g5D5nC7fNprcR+m'
+    'wYh8e26MdwXo++j3/1WHXDI0//iSCtKy/b6UJy0H4gfihRbOS7id1EDECxvAoywfvWaZ3I=\\",'
+    '\\"pk\\":{\\"kty\\":\\"EC\\",\\"crv\\":\\"P-256\\",\\"x\\":\\"QZRIbZs1'
+    '7ZM1UToPHB06FvWkuDuCN9_MJIz6xTY6a08\\",\\"y\\":\\"VxwnYLM2EomkGvecEjKn'
+    'EMWZRt1oM0mu5-50q2PY3-o\\"}}"}'
+)
+
+
+def test_feed_filter5_druns_jwe_envelopes_are_machine():
+    assert is_machine_note(_DRUNS_SAMPLE) is True
+    # Minimal shape: any top-level string value that parses to a dict
+    # with iv+c is a JWE envelope.
+    assert is_machine_note('{"x":"{\\"iv\\":\\"a\\",\\"c\\":\\"b\\"}"}') is True
+
+
+def test_feed_filter5_human_guards_stay_human():
+    # A human note merely mentioning iv/c keys as prose stays visible.
+    assert is_machine_note('{"note": "iv and c are my favorite letters"}') is False
+    # Stringified JSON WITHOUT the JWE pair (no 'c') stays human.
+    assert is_machine_note('{"share": "{\\"mood\\": \\"great day\\"}"}') is False
+    # A dict value (not stringified) with iv+c alone is one marker key
+    # short of any rule and no long prose: the {type:...} rule governs,
+    # not the nested-JWE rule — shape must not over-fire on plain nesting.
+    assert is_machine_note('{"payload": {"iv": "a", "note": "hi"}}') is False
