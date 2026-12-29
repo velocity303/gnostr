@@ -462,6 +462,56 @@ class ShieldMatch(NamedTuple):
     set_title: str = ""
 
 
+# --- keyword-filter-v1: WordSnapshot (migration step 1, pre-warm) ----------
+# normalize_text(word) per event per word is the dominant cost of a large
+# mute list (bench: 1500 words = 10.17 ms/event on the phone; the words are
+# constant between mute_ver bumps, so normalize them ONCE and reuse). The
+# snapshot travels inside the state dict under the reserved key below —
+# every other consumer (merge_mute_states, mute_list_build,
+# Database.set_mute_state) reads only the MUTE_TAG_ORDER keys, so the
+# snapshot can never leak into a published 10000 or the db JSON round-trip.
+
+WORD_SNAPSHOT_KEY = "_word_snapshot"
+
+
+class WordSnapshot(NamedTuple):
+    """Pre-normalized word cache for the word rung (keyword-filter-v1 §5).
+
+    `words` mirrors the source container verbatim (same elements, same
+    iteration order); `norm_pairs` holds (word, normalize_text(word)) for
+    the truthy words in that same order. Order preservation is load-bearing:
+    the word rung returns the FIRST match and a freshly-parsed state's word
+    container is a set whose iteration order the shipped loop already
+    follows — sorting here would change which word is reported (V6)."""
+
+    words: tuple
+    norm_pairs: tuple
+
+
+def word_snapshot(words) -> WordSnapshot:
+    """Build the pre-normalized (word, normalize_text(word)) pairs once.
+
+    Pure. Callers rebuild ONLY on a mute_ver bump (the FLX3 A contract:
+    every own-list edit / overlay change bumps the version) and attach the
+    result via state_with_word_snapshot()."""
+    words = tuple(words or ())
+    return WordSnapshot(words, tuple((w, normalize_text(w)) for w in words if w))
+
+
+def state_with_word_snapshot(state):
+    """`state` with a WordSnapshot attached (a shallow copy when it has
+    words and no snapshot yet; the same dict otherwise). The word rung of
+    mute_state_match consumes the snapshot when present and falls back to
+    the shipped per-event normalize_text loop when absent — output is
+    byte-identical either way (V6)."""
+    state = state or {}
+    if WORD_SNAPSHOT_KEY in state or not state.get("word"):
+        return state
+    out = dict(state)
+    out[WORD_SNAPSHOT_KEY] = word_snapshot(state["word"])
+    return out
+
+
 def mute_state_match(state, ev):
     """(tag_type, value) of the first rule in `state` that hides `ev`, or
     None. Order is the frozen guard order: p > e(root) > t > word.
@@ -469,7 +519,12 @@ def mute_state_match(state, ev):
     `state` values may be sets (freshly parsed) or sorted lists (a record
     round-tripped through the db's JSON store) — every branch tolerates both
     (the `t` intersection re-sets explicitly; a set & list is a TypeError
-    that would kill the feed filter)."""
+    that would kill the feed filter).
+
+    When the state carries a WordSnapshot (see state_with_word_snapshot)
+    the word rung reuses its pre-normalized pairs instead of calling
+    normalize_text per word per event — byte-identical output, the
+    keyword-filter-v1 §5 pre-warm."""
     state = state or {}
     if ev.get("pubkey") in (state.get("p") or ()):
         return ("p", ev.get("pubkey"))
@@ -491,6 +546,17 @@ def mute_state_match(state, ev):
     # additive, the locked substring decision is untouched. Catches "frеe"
     # (Cyrillic ie U+0435) evading a "free" mute. BOTH sides normalize: a
     # mute word typed with homoglyphs still catches plain content.
+    snapshot = state.get(WORD_SNAPSHOT_KEY)
+    if snapshot is not None:
+        # keyword-filter-v1 §5 pre-warm: words were normalized once at
+        # snapshot build; same filtered set, same order as the shipped loop
+        # below, so the first reported word is identical (V6).
+        if snapshot.norm_pairs:
+            norm_content = normalize_text(ev.get("content") or "")
+            for word, nword in snapshot.norm_pairs:
+                if nword and nword in norm_content:
+                    return ("word", word)
+        return None
     words = [w for w in (state.get("word") or ()) if w]
     if words:
         norm_content = normalize_text(ev.get("content") or "")
