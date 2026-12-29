@@ -315,16 +315,12 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
     # -- Relays page (spec §B.2) ---------------------------------------------
 
     def _build_relay_page(self):
-        # multi-account-switching-v1 §E: device-level relays shared by every
-        # account. The never-disabled-on-switch guarantee lives in
-        # relay_entries (global entries live outside the account buckets);
-        # this section surfaces that flag. Hidden while no global entries.
-        self.global_relay_group = Adw.PreferencesGroup(
-            title="Global relays",
-            description="Shared by every account on this device.",
-        )
-        self.global_relay_group.set_visible(False)
-        self.relays_page.add(self.global_relay_group)
+        # RELAY-GLOBAL-FIX: global relays render INLINE in the single relay
+        # list with a 'Global' indicator (they used to move to a separate
+        # section and vanish entirely — the row builder never fed it). The
+        # never-disabled-on-switch guarantee lives in relay_entries (global
+        # entries live outside the account buckets); the per-row Global
+        # switch is the surface for that flag.
         self.relay_group = Adw.PreferencesGroup(title=vocab.text("relays_page_title"))
         vocab.attach(self.relay_group, "relays_page_title")
         self.relays_page.add(self.relay_group)
@@ -459,11 +455,18 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             if getattr(w["row"], "get_expanded", lambda: False)()
         }
         for w in self.relay_rows.values():
-            w.get("group", self.relay_group).remove(w["row"])
+            self.relay_group.remove(w["row"])
         self.relay_rows.clear()
         # lift the Add row out; it goes back last
         self.relay_group.remove(self.add_relay_row)
-        entries = getattr(self.client, "relay_entries", None) or []
+        # RELAY-GLOBAL-FIX: render the EFFECTIVE set (account ∪ global) in
+        # one list — a global relay stays visible and manageable with a
+        # 'Global' indicator instead of disappearing from the account list.
+        eff = getattr(self.client, "effective_relay_entries", None)
+        if callable(eff):
+            entries = eff()
+        else:
+            entries = getattr(self.client, "relay_entries", None) or []
         proxy_enabled = ps.proxy_get("proxy-enabled")
         tor_reachable = getattr(self.client, "tor_state", None) == TorState.REACHABLE
         items = entries or [
@@ -475,12 +478,8 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             row = self._build_relay_row(url, entry, proxy_enabled, tor_reachable)
             if url in open_urls:
                 row.set_expanded(True)
-            # §E: global entries render in their own clearly-marked section.
-            grp = self.global_relay_group if entry.get("global") else self.relay_group
-            self.relay_rows[url]["group"] = grp
-            grp.add(row)
+            self.relay_group.add(row)
         self.relay_group.add(self.add_relay_row)
-        self.global_relay_group.set_visible(any(bool(e.get("global")) for e in items))
         self._refresh_seed_rows()
 
     def _refresh_seed_rows(self):
@@ -493,9 +492,15 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             return
         if not hasattr(self, "_seed_rows"):
             self._seed_rows = {}
-        existing = {
-            e["url"] for e in (getattr(self.client, "relay_entries", None) or [])
-        }
+        # RELAY-GLOBAL-FIX: check the EFFECTIVE set so a global seed relay
+        # doesn't offer a duplicate + row.
+        eff = getattr(self.client, "effective_relay_entries", None)
+        entries = (
+            eff()
+            if callable(eff)
+            else (getattr(self.client, "relay_entries", None) or [])
+        )
+        existing = {e["url"] for e in entries}
         for url in list(self._seed_rows):
             if url in existing:
                 g.remove(self._seed_rows.pop(url))
@@ -605,6 +610,14 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             self._fill_details(url)
 
         # Suffixes: up / down / remove only (tux change 1), >=44px targets.
+        # RELAY-GLOBAL-FIX: global entries carry a clear inline 'Global'
+        # pill (leftmost suffix) — same row, same affordances as any other.
+        if entry.get("global"):
+            pill = Gtk.Label(label="Global")
+            pill.add_css_class("caption")
+            pill.add_css_class("accent-bg")
+            pill.add_css_class("pills")
+            row.add_suffix(pill)
         up = Gtk.Button(icon_name="pan-up-symbolic", valign=Gtk.Align.CENTER)
         up.set_size_request(44, 44)
         up.connect("clicked", lambda b, u=url: self.client.move_relay_entry(u, -1))
@@ -676,10 +689,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.client.set_relay_enabled(url, switch.get_active())
 
     def _on_global_toggled(self, switch, _pspec, url):
-        # multi-account-switching-v1 §E: flip the device-level flag. The
-        # client moves the entry between the global list and the account
-        # bucket and re-schedules the account's kind-10002 (global entries
-        # are never advertised in it).
+        # RELAY-GLOBAL-FIX: flip the device-level flag. The client moves the
+        # entry between the global list and the account bucket; the row
+        # stays in the list either way (rendered from the effective set),
+        # and the published 10002 keeps the relay either way.
         self.client.set_relay_global(url, switch.get_active())
 
     def _on_publish_result(self, *_a):

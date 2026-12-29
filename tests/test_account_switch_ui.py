@@ -459,14 +459,181 @@ def test_relay_row_exposes_global_switchrow():
     assert "_on_global_toggled" in src  # wired to the client API
 
 
-def test_relay_page_has_global_section_and_refresh_routes_it():
+def test_relay_page_renders_global_rows_inline():
+    # RELAY-GLOBAL-FIX: the separate (never-populated) Global section is gone;
+    # refresh renders the EFFECTIVE set (account ∪ global) into the single
+    # list, and the row builder carries a clear 'Global' indicator.
     page = _dialogs_src_of("RelayPreferencesWindow", "_build_relay_page")
-    assert "global_relay_group" in page
-    assert "Global relays" in page
+    assert "global_relay_group" not in page
     refresh = _dialogs_src_of("RelayPreferencesWindow", "refresh")
-    assert "global_relay_group" in refresh
-    assert "entry.get('global')" in refresh  # routing decision
-    assert "set_visible" in refresh  # section only shown when populated
+    assert "global_relay_group" not in refresh
+    assert "effective_relay_entries" in refresh  # merged account ∪ global
+    row = _dialogs_src_of("RelayPreferencesWindow", "_build_relay_row")
+    assert "entry.get('global')" in row  # indicator decision
+    assert "'Global'" in row  # the pill label
+
+
+# ------------------------------------------- RELAY-GLOBAL-FIX regression
+
+
+class _RecWidget:
+    """Records children/suffixes so tests can assert on built rows."""
+
+    def __init__(self, **kw):
+        self.kw = kw
+        self.rows = []
+        self.suffixes = []
+
+    def add_row(self, r):
+        self.rows.append(r)
+
+    def add_suffix(self, s):
+        self.suffixes.append(s)
+
+    def set_subtitle(self, s):
+        self.subtitle = s
+
+    def set_size_request(self, *a):
+        pass
+
+    def set_valign(self, *a):
+        pass
+
+    def set_sensitive(self, *a):
+        pass
+
+    def set_activatable(self, *a):
+        pass
+
+    def set_active(self, v):
+        self.active = v
+
+    def set_can_focus(self, *a):
+        pass
+
+    def add_css_class(self, c):
+        pass
+
+    def connect(self, *a):
+        pass
+
+    def get_expanded(self):
+        return False
+
+    def set_expanded(self, v):
+        pass
+
+
+class _RecordingGroup:
+    def __init__(self):
+        self.rows = []
+
+    def add(self, r):
+        self.rows.append(r)
+
+    def remove(self, r):
+        if r in self.rows:
+            self.rows.remove(r)
+
+
+def _bind_relay_win_method(win, name, ns):
+    tree = ast.parse(_DIALOGS_SRC)
+    cls = next(
+        n
+        for n in tree.body
+        if isinstance(n, ast.ClassDef) and n.name == "RelayPreferencesWindow"
+    )
+    fn = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    fn.decorator_list.clear()
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), _DIALOGS_PATH, "exec"), ns)
+    setattr(win, name, types.MethodType(ns[name], win))
+
+
+def test_global_toggle_keeps_row_in_list():
+    # RELAY-GLOBAL-FIX regression: toggling 'global' used to drop the row
+    # from the relay list entirely — refresh only iterated the account
+    # bucket, so the entry (and its edit/remove affordances) vanished.
+    from types import SimpleNamespace
+
+    from test_relay_settings_ui import FakeClient
+
+    ns = {
+        "__package__": "gnostr",
+        "Adw": SimpleNamespace(
+            ExpanderRow=_RecWidget, SwitchRow=_RecWidget, ActionRow=_RecWidget
+        ),
+        "Gtk": SimpleNamespace(
+            Button=_RecWidget,
+            Box=_RecWidget,
+            Label=_RecWidget,
+            Align=SimpleNamespace(CENTER=0),
+            Orientation=SimpleNamespace(HORIZONTAL=0),
+        ),
+        "vocab": SimpleNamespace(text=lambda k: k),
+    }
+
+    class Win:
+        def __init__(self, client):
+            self.client = client
+            self.relay_rows = {}
+            self.relay_group = _RecordingGroup()
+            self.add_relay_row = object()
+
+        def _role_summary(self, roles):
+            return "roles"
+
+        def _fill_details(self, url):
+            pass
+
+        def _set_row_badges(self, url, box):
+            pass
+
+        def _refresh_seed_rows(self):
+            pass
+
+        def _on_enabled_toggled(self, *a):
+            pass
+
+        def _on_role_toggled(self, *a):
+            pass
+
+        def _on_global_toggled(self, *a):
+            pass
+
+        def _on_add_search_seed(self, *a):
+            pass
+
+    c = FakeClient(
+        entries=[{"url": "wss://relay.x", "roles": ["read", "write"], "enabled": True}]
+    )
+    c.global_relay_entries = []
+    win = Win(c)
+    for m in ("refresh", "_build_relay_row"):
+        _bind_relay_win_method(win, m, ns)
+
+    win.refresh()
+    assert "wss://relay.x" in win.relay_rows
+
+    assert c.set_relay_global("wss://relay.x", True) is True
+    win.refresh()
+    # the row survives the toggle ...
+    assert "wss://relay.x" in win.relay_rows
+    assert (
+        c.global_relay_entries and c.global_relay_entries[0]["url"] == "wss://relay.x"
+    )
+    # ... carries the Global indicator ...
+    row = win.relay_rows["wss://relay.x"]["row"]
+    assert any(getattr(s, "kw", {}).get("label") == "Global" for s in row.suffixes)
+    # ... and stays manageable: global switch + remove button are wired.
+    assert "global" in win.relay_rows["wss://relay.x"]["switches"]
+    assert any(
+        getattr(s, "kw", {}).get("icon_name") == "user-trash-symbolic"
+        for s in row.suffixes
+    )
+
+    assert c.set_relay_global("wss://relay.x", False) is True
+    win.refresh()
+    assert "wss://relay.x" in win.relay_rows
 
 
 # ------------------------------------------------------ sidebar switcher (§E)

@@ -127,9 +127,10 @@ def test_relay_row_suffixes_are_up_down_remove_plus_badges():
     assert "pan-up-symbolic" in body
     assert "pan-down-symbolic" in body
     assert "user-trash-symbolic" in body
-    # the suffixes are the three buttons + the §5 refusal-badge box
-    # (relay-roles-v2 §5: Blocked / Sign-in needed / Payment / PoW needed)
-    assert body.count("row.add_suffix") == 4
+    # tux change 1: the three buttons + the §5 refusal-badge box
+    # (relay-roles-v2 §5: Blocked / Sign-in needed / Payment / PoW needed).
+    # RELAY-GLOBAL-FIX adds a fifth, conditional suffix: the 'Global' pill.
+    assert body.count("row.add_suffix") == 5
     assert "_set_row_badges" in body
 
 
