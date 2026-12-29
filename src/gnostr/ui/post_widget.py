@@ -750,6 +750,22 @@ class PostWidget(Adw.Bin):
         self.lbl_reactions.set_label("  ".join(f"{em} {n}" for em, n in top))
         self.lbl_reactions.set_visible(True)
 
+    def set_filtered_note(self, text):
+        """keyword-filter-v1 §8: thin 'filtered' marker strip for revealed
+        word-hit rows. The reveal chip relaxes the word rung only; the
+        marker keeps the provenance visible ('Filtered — <set title>').
+        Prepended above the post header; caption+dim-label = the house
+        'thin' idiom."""
+        note = getattr(self, "_filtered_note", None)
+        if note is not None:
+            note.set_text(text)
+            return
+        note = Gtk.Label(label=text, xalign=0.0)
+        note.add_css_class("caption")
+        note.add_css_class("dim-label")
+        self._filtered_note = note
+        self.main_box.prepend(note)
+
     def set_rank_why(self, text):
         """algofeed-v1 §11: show the transparency line for this post in the
         metrics row ("5 zaps - 2 from people you follow"). main.py builds

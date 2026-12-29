@@ -1999,11 +1999,23 @@ class MainWindow(Adw.ApplicationWindow):
         self.feed_view.set_raw_mode(self._global_raw)
         self.feed_view.refilter()
 
+    def on_word_reveal_toggle(self):
+        """keyword-filter-v1 §8: the reveal chip was tapped. The flag already
+        flipped in shield_settings (session-only, never persisted); rebind
+        the current feed so word-hit rows page back in under the relaxed
+        query (p/e/t hits stay excluded). switch_feed re-reads
+        _shield_hide_muted() per page, so no source plumbing is needed."""
+        feed_type = getattr(self, "active_feed_type", None)
+        if feed_type:
+            self.switch_feed(feed_type)
+
     def switch_feed(self, feed_type):
         self.active_feed_type = feed_type
         # GNOSTR-CURATE-P1: the raw/filtered pill only applies to the Global
         # Feed with scoring active (label mirrors the session flag).
         self.feed_view.update_raw_pill()
+        # keyword-filter-v1 §8: reveal chip counts are per-feed-scope.
+        self.feed_view.update_filter_chip()
         # Every feed is model-driven (infinite-scroll phase 1): FeedModel
         # owns the window, keyset cursors, and live buffer for following,
         # global and me alike — the FeedSource picks the DB query per kind.
@@ -2263,26 +2275,39 @@ class MainWindow(Adw.ApplicationWindow):
         # path. getattr guard: ast-bound fakes lack the version counter.
         _get_ver = getattr(self.db, "get_mute_version", None)
         ver = _get_ver() if callable(_get_ver) else None
+        # keyword-filter-v1 §8: session reveal (feed chip). Read ONCE per
+        # closure — toggling the chip restarts the feed, so a fresh closure
+        # always sees the new value; rows inside one closure are consistent.
+        try:
+            from gnostr import shield_settings as _cs
+
+            _reveal = bool(_cs.get_word_reveal())
+        except Exception:
+            _reveal = False
 
         def _filter(row):
             try:
                 if row.get("mute_ver") == ver and row.get("mute_flag") is not None:
-                    return bool(row["mute_flag"])
+                    if not row["mute_flag"]:
+                        return False
+                    if _reveal and str(row.get("mute_reason") or "").endswith(":word"):
+                        return False
+                    return True
             except Exception:
                 pass
             if active is None:
-                return (
-                    nip51.mute_state_match(
-                        _own_snapped(), nip51.event_from_feed_row(row)
-                    )
-                    is not None
+                match = nip51.mute_state_match(
+                    _own_snapped(), nip51.event_from_feed_row(row)
                 )
-            return (
-                nip51.mute_set_match(
+            else:
+                match = nip51.mute_set_match(
                     _own_snapped(), active, nip51.event_from_feed_row(row)
                 )
-                is not None
-            )
+            if match is None:
+                return False
+            if _reveal and getattr(match, "tag_type", "") == "word":
+                return False
+            return True
 
         return _filter
 
@@ -2518,6 +2543,30 @@ class MainWindow(Adw.ApplicationWindow):
             collapse_cap=collapse_util.collapse_chars(),
             profile=prof,
         )
+        # keyword-filter-v1 §8: a revealed word-hit row carries a thin
+        # 'filtered' marker naming the matching list (ShieldMatch.set_title).
+        # Only reachable while the reveal chip is on — mute_flag=1 rows are
+        # otherwise never rendered here. Re-match through the same snapshot
+        # the verdict worker uses so the title cannot drift from the hit.
+        if ev.get("mute_flag") and str(ev.get("mute_reason") or "").endswith(":word"):
+            try:
+                from gnostr import nip51 as _nip51
+                from gnostr import shield_settings as _cs
+
+                if _cs.get_word_reveal():
+                    _fn = getattr(self, "_mute_snapshot_for_worker", None)
+                    snap = _fn() if callable(_fn) else None
+                    title = ""
+                    if snap:
+                        _ver, _own, _active = snap
+                        m = _nip51.mute_set_match(
+                            _own, _active or [], _nip51.event_from_feed_row(ev)
+                        )
+                        if m is not None and getattr(m, "tag_type", "") == "word":
+                            title = m.set_title or ""
+                    w.set_filtered_note(f"Filtered — {title or 'your word list'}")
+            except Exception:
+                pass
         # algofeed-v1 §11: transparency line for ranked feeds, built from
         # the _rank_* aggregates the page query already read (no scoring
         # at render, §13). None for chronological feeds and for live-

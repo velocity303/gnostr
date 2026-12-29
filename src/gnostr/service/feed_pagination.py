@@ -65,11 +65,17 @@ def backfill_filter(kind, owner_pubkey, cursor, page_size, db):
 
 def _shield_hide_muted():
     """§9.1 mute hard-exclusion switch, read at page time (a toggle takes
-    effect on the next page/rebind, no source rebuild needed)."""
-    try:
-        from ..shield_settings import shield_get
+    effect on the next page/rebind, no source rebuild needed).
 
-        return bool(shield_get("feed-hide-muted"))
+    keyword-filter-v1 §8: while the session reveal chip is on this returns
+    'reveal-word' — database._mute_sql relaxes ONLY word hits; pubkey/
+    word-domain/hashtag hits stay hard-excluded."""
+    try:
+        from ..shield_settings import get_word_reveal, shield_get
+
+        if not shield_get("feed-hide-muted"):
+            return False
+        return "reveal-word" if get_word_reveal() else True
     except Exception:
         return True
 
