@@ -24,6 +24,8 @@ import ast
 import os
 import types
 
+import pytest
+
 from gnostr import key_health
 
 from test_relay_settings_ui import FakeClient
@@ -36,6 +38,17 @@ _DIALOGS = os.path.join(_SRC, "gnostr", "dialogs.py")
 
 PK_A = "aa" * 32
 PK_B = "bb" * 32
+
+
+@pytest.fixture
+def health_store(tmp_path, monkeypatch):
+    """Point key_health's state file at a temp dir (GLib is mocked in
+    conftest and CI's mock lacks get_user_data_dir — same fixture as
+    test_sidebar_trim)."""
+    monkeypatch.setattr(
+        key_health.GLib, "get_user_data_dir", lambda: str(tmp_path), raising=False
+    )
+    return tmp_path
 
 
 # -- suppression predicate -----------------------------------------------------
@@ -142,19 +155,19 @@ class FakeWindow:
         self.key_banner = _Banner()
 
 
-def test_banner_shows_by_default():
+def test_banner_shows_by_default(health_store):
     win = FakeWindow("pk", False)
     _extract_main_method("_refresh_key_banner")(win)
     assert win.key_banner.revealed is True
 
 
-def test_banner_suppressed_when_flag_set():
+def test_banner_suppressed_when_flag_set(health_store):
     win = FakeWindow("pk", True)
     _extract_main_method("_refresh_key_banner")(win)
     assert win.key_banner.revealed is False
 
 
-def test_banner_hidden_without_local_key():
+def test_banner_hidden_without_local_key(health_store):
     win = FakeWindow(None, False)
     _extract_main_method("_refresh_key_banner")(win)
     assert win.key_banner.revealed is False
