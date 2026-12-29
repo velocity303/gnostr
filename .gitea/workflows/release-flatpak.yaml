@@ -90,6 +90,11 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           ARCH="${{ matrix.arch }}"
+          # VER-SYNC (t_072729e9): the bundle carries the exact tag — meson
+          # installs this as /app/share/gnostr/VERSION and dialogs.app_version()
+          # reads it first, so a tagged release's About shows exactly X.Y.Z
+          # (the §3.1 gate above keeps __version__ in agreement).
+          echo "$VERSION" > VERSION
           flatpak remote-add --if-not-exists flathub \
             https://flathub.org/repo/flathub.flatpakrepo
           flatpak install -y flathub \

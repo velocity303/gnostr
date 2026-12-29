@@ -316,3 +316,111 @@ def test_about_dialog_reads_the_version_helper():
     about = src[src.index("def on_about_clicked") :]
     assert "Adw.AboutDialog(" in about
     assert "version=app_version()" in about
+
+
+# ---------------------------------------------------------------------------
+# VER-SYNC (t_072729e9, §2.3 amendment): the version baked into the build
+# artifact takes precedence over the application object and the in-repo
+# mirror, so Settings always shows the version of the build actually running.
+# ---------------------------------------------------------------------------
+
+
+def _stamp(tmp_path, content):
+    f = tmp_path / "VERSION"
+    f.write_text(content)
+    return str(f)
+
+
+def test_app_version_prefers_the_bundled_version_file(tmp_path):
+    app_version, _App, _Gio = _extract_app_version()
+    # beats even a surfaced get_application_version(): the artifact wins
+    got = app_version(
+        _App("0.9.9"),
+        version_file=_stamp(tmp_path, "v0.3.0-497-gabd16a1-dirty\n"),
+    )
+    assert got == "v0.3.0-497-gabd16a1-dirty"
+
+
+def test_app_version_strips_the_bundled_version_file(tmp_path):
+    app_version, _App, _Gio = _extract_app_version()
+    assert (
+        app_version(None, version_file=_stamp(tmp_path, "  v0.3.0  \n\n")) == "v0.3.0"
+    )
+
+
+def test_app_version_empty_bundled_file_falls_through(tmp_path):
+    app_version, _App, _Gio = _extract_app_version()
+    assert app_version(_App("0.4.1"), version_file=_stamp(tmp_path, "")) == "0.4.1"
+
+
+def test_app_version_whitespace_only_bundled_file_falls_through(tmp_path):
+    app_version, _App, _Gio = _extract_app_version()
+    # whitespace-only == malformed == falls through, never a blank version
+    _Gio.default = None
+    assert app_version(None, version_file=_stamp(tmp_path, " \n\t ")) == "0.4.0"
+
+
+def test_app_version_missing_bundled_file_falls_through(tmp_path):
+    app_version, _App, _Gio = _extract_app_version()
+    assert app_version(_App(""), version_file=str(tmp_path / "absent")) == "0.4.0"
+
+
+def test_app_version_unreadable_bundled_path_falls_through(tmp_path):
+    app_version, _App, _Gio = _extract_app_version()
+    # a directory at the path is an OSError on open(): must fall through
+    assert app_version(_App(""), version_file=str(tmp_path)) == "0.4.0"
+
+
+def test_app_version_default_read_path_is_the_bundle_location():
+    # production reads exactly where meson installs the stamp
+    src = open(DIALOGS, encoding="utf-8").read()
+    assert 'def app_version(app=None, version_file="/app/share/gnostr/VERSION"):' in src
+
+
+def test_meson_installs_the_version_stamp_next_to_the_modules():
+    src = open(os.path.join(REPO, "meson.build"), encoding="utf-8").read()
+    assert "install_data('VERSION', install_dir: pkgdatadir / 'gnostr')" in src
+    # install_data must stay guarded: meson errors on a missing source, and a
+    # dev checkout with no deploy run must still configure cleanly
+    idx = src.index("install_data('VERSION'")
+    assert "fs.exists" in src[max(0, idx - 400) : idx]
+
+
+def test_version_stamp_is_build_output_never_committed():
+    ignore = open(os.path.join(REPO, ".gitignore"), encoding="utf-8").read()
+    assert "VERSION" in [line.strip() for line in ignore.splitlines()]
+
+
+def test_deploy_script_stamps_version_from_git_describe():
+    script = open(
+        os.path.join(REPO, "scripts", "deploy_gnostr.sh"), encoding="utf-8"
+    ).read()
+    assert "git describe --tags --always --dirty > VERSION" in script
+    # git describe degrades to a bare sha against a stale tag list — the
+    # deploy fetch must bring tags
+    assert "git fetch --tags" in script
+    # and the deploy must prove the stamp actually landed in the bundle
+    assert "share/gnostr/VERSION" in script
+
+
+def test_release_workflow_bakes_the_exact_tag_into_the_bundle():
+    block = _run_block("Build flatpak bundle")
+    assert 'echo "$VERSION" > VERSION' in block
+    # the stamp must exist before flatpak-builder copies the source tree
+    assert block.index('echo "$VERSION" > VERSION') < block.index("flatpak-builder")
+
+
+def test_git_describe_produces_the_acceptance_shape(tmp_path):
+    # behavioral check behind the acceptance example "v0.3.0-245-gabd16a1":
+    # tag + 1 commit describes as v9.9.9-1-g<sha> (no -dirty on a clean tree)
+    git = "git -c user.email=ci@example.com -c user.name=ci"
+    r = _bash(
+        f"cd {tmp_path} && {git} init -q repo && cd repo && echo a > a.txt && {git} add a.txt && "
+        f"{git} commit -qm base && {git} tag v9.9.9 && echo b > b.txt && {git} add b.txt && "
+        f"{git} commit -qm work && git describe --tags --always --dirty",
+        cwd=str(tmp_path),
+    )
+    assert r.returncode == 0, r.stderr
+    out = r.stdout.strip()
+    assert out.startswith("v9.9.9-1-g"), out
+    assert not out.endswith("-dirty"), out
