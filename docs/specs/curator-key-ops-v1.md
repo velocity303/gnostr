@@ -104,3 +104,34 @@ interactive, human-signed act (same consent posture as payments).
 Cadence: once per release + a quarterly review even with no release
 (language drift). Steps live in the notebook; this spec is the contract,
 the notebook is the how-to.
+
+## 7. No offensive words in the git tree (James, 2026-12-29)
+
+Goal: the gnostr repo — and its public GitHub mirror — contains ZERO
+offensive words; word content lives only in the upstream data source and
+in build artifacts. (Words already in git history stay there; the goal is
+a clean tree going forward.)
+
+- DELETE `data/wordlists/sexual-content-v1.json` and `data/wordlists/slurs-v1.json`
+  from the tree. `presets.json` keeps metadata only (title, desc, curator
+  key, d, words_file) — no `words_sha256` and no word files in-repo.
+- `scripts/build_wordlists.py --upstream <en.json> [--local-additions <file>]
+  --out <dir>`: applies §1 mapping + gates, writes the word JSONs AND a
+  build-time manifest carrying `words_sha256` into `<dir>`. Fails the build
+  on any gate violation (length rule, fp_probe, WORD_CAP_B4).
+- Flatpak: upstream `en.json` declared as a build source (sha256-pinned via
+  `upstream-pin.json`); a build step runs the generator; output installs to
+  `/app/share/gnostr/wordlists` (wordlist_dir() already resolves there).
+- Dev builds: `make wordlists` generates locally into `data/wordlists/`
+  (gitignored). Fresh clones without generated lists show no presets
+  (loader already skips missing files fail-closed).
+- First run: auto-enable slurs-v1 + sexual-content-v1 when present;
+  shock-content-v1 OFF. Wizard filter step (PR #260) removed.
+- Tests: synthetic fixtures only (fake words like `fakebadword`); no real
+  words in tests/ or fixtures.
+- `fp-allowlist.json` stays in-repo (innocuous reviewed words only).
+- `local-additions.json` lives OUTSIDE this repo (LoL curation source);
+  the generator takes a path so builds can supply it from wherever it is
+  kept.
+
+
