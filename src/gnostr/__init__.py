@@ -15,6 +15,10 @@ from . import profile_nips
 # ast-extraction test harness (their namespace carries `gnostr` only).
 from . import relay_entries
 
+# RELAY-AUTOSYNC: pure two-way drift merge rule (stdlib-only, gi-free);
+# package attribute for the same ast-extraction-harness reason as above.
+from . import relay_autosync
+
 # GNOSTR-OUTBOX: the NIP-65 outbox read model is stdlib-only (gi-free at
 # import time) and must be a package attribute before client.py's outbox
 # seams run — including under the ast-extraction harness, whose namespace
@@ -85,6 +89,7 @@ __all__ = [
     "main",
     "nostr_utils",
     "relay_entries",
+    "relay_autosync",
     "outbox",
     "renderer",
     "window",

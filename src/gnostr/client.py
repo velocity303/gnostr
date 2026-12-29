@@ -1963,6 +1963,23 @@ class NostrRelay(GObject.Object):
             self.ws.close(timeout=0)
 
 
+def _stamp_map(raw):
+    """Sanitize a persisted {url: epoch} stamp map (RELAY-AUTOSYNC). A
+    corrupt config value must never crash the account swap: non-dict -> {},
+    non-int values dropped, urls kept as stripped strings."""
+    out = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            try:
+                url = str(k or "").strip()
+                ts = int(v)
+            except (TypeError, ValueError):
+                continue
+            if url and ts > 0:
+                out[url] = ts
+    return out
+
+
 class NostrClient(GObject.Object):
     __gsignals__ = {
         "event-received": (GObject.SignalFlags.RUN_FIRST, None, (str, str, str, str)),
@@ -2007,6 +2024,12 @@ class NostrClient(GObject.Object):
         # (spec gnostr-tor-onion-support-v1 §A.2.1).
         "tor-state-changed": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "relay-list-updated": (GObject.SignalFlags.RUN_FIRST, None, ()),
+        # RELAY-AUTOSYNC: periodic reconcile HELD BACK at least one
+        # destructive change (flag-strip or remote removal of a
+        # custom-flagged relay) — carries a one-line human summary. The main
+        # window shows at most one toast per distinct conflict set; the user
+        # decides via the manual Import override, we never guess.
+        "relay-sync-conflicts": (GObject.SignalFlags.RUN_FIRST, None, (str,)),
         "metrics-updated": (GObject.SignalFlags.RUN_FIRST, None, (str, int, int, int)),
         # reactions-updated: (event_id:str, reactions_json:str) — a kind-7
         # EMOJI-bucket reaction landed (EMOJI-TALLY, audit t_f330cafe item 3);
@@ -2236,6 +2259,16 @@ class NostrClient(GObject.Object):
         self._longform_article_relays = {}
         self._longform_draft_relays = {}
         self._dm_poll_source = None  # GLib source id for the DM freshness poll
+        # RELAY-AUTOSYNC: periodic two-way drift sync state. _relay_ts /
+        # _relay_tombstones are per-account {url: epoch} stamps written by
+        # the entry mutations (the local clock of the LWW merge); the timer
+        # is armed by set_keys and must die with the session (account
+        # switch teardown — no timer leaks).
+        self._relay_ts = {}
+        self._relay_tombstones = {}
+        self._relay_autosync_source = None
+        self._autosync_pending = False
+        self._autosync_conflict_sig = None
         # P5 throttle: timestamps (time.time()) of new-conversation
         # initiations in the rolling hour. In-memory only by design — a
         # persisted counter would punish the user after a restart for sends
@@ -2377,6 +2410,8 @@ class NostrClient(GObject.Object):
             self.settings_page = legacy.get("settings_page")
             # Pre-login view: the nag default (OFF) always applies logged out.
             self.ignore_backup_warning = False
+            self._relay_ts = {}
+            self._relay_tombstones = {}
             return
         sec = accounts.get(pub)
         if sec is None:
@@ -2394,6 +2429,10 @@ class NostrClient(GObject.Object):
         self.relay_entries = re_ or gnostr.relay_entries.entries_from_legacy(
             DEFAULT_RELAYS
         )
+        # RELAY-AUTOSYNC: the LWW clocks are account state like the relay
+        # set itself — account B must never inherit account A's stamps.
+        self._relay_ts = _stamp_map(sec.get("relay_entry_ts"))
+        self._relay_tombstones = _stamp_map(sec.get("relay_deleted_ts"))
         page = sec.get("settings_page")
         self.settings_page = page if isinstance(page, str) and page else None
         # BACKUP-DISMISS: the opt-out is account state — switching accounts
@@ -2476,6 +2515,12 @@ class NostrClient(GObject.Object):
                     "ignore_backup_warning": bool(
                         getattr(self, "ignore_backup_warning", False)
                     ),
+                    # RELAY-AUTOSYNC LWW clocks (per-url change stamps and
+                    # deletion tombstones) travel with the account bucket.
+                    "relay_entry_ts": dict(getattr(self, "_relay_ts", None) or {}),
+                    "relay_deleted_ts": dict(
+                        getattr(self, "_relay_tombstones", None) or {}
+                    ),
                 }
                 payload["accounts"] = accounts
             else:
@@ -2504,6 +2549,12 @@ class NostrClient(GObject.Object):
             payload["global_relay_entries"] = (
                 getattr(self, "global_relay_entries", None) or []
             )
+            # RELAY-AUTOSYNC device knob (sync interval minutes): the payload
+            # is rebuilt from scratch each save, so carry the knob over or a
+            # user-set interval would vanish on the first mutation.
+            _prev = getattr(self, "_config_payload", {}) or {}
+            if "relay_sync_interval_min" in _prev:
+                payload["relay_sync_interval_min"] = _prev["relay_sync_interval_min"]
             with open(self.config_file, "w") as f:
                 json.dump(payload, f)
             self._config_payload = payload
@@ -2733,6 +2784,25 @@ class NostrClient(GObject.Object):
         else:
             self.__dict__["_relay_urls_fallback"] = urls
 
+    def _stamp_relay_change(self, url, deleted=False):
+        """RELAY-AUTOSYNC local clock: stamp the per-url change time the
+        LWW merge compares against the remote 10002 created_at. A delete
+        becomes a tombstone (so a remote copy newer than the delete is not
+        resurrected, and an unpublished delete still wins). No-op without
+        the entry model (legacy fakes)."""
+        url = str(url or "").strip().rstrip("/")
+        if not url:
+            return
+        ts = int(time.time())
+        stamps = self.__dict__.setdefault("_relay_ts", {})
+        tombs = self.__dict__.setdefault("_relay_tombstones", {})
+        if deleted:
+            tombs[url] = ts
+            stamps.pop(url, None)
+        else:
+            stamps[url] = ts
+            tombs.pop(url, None)
+
     def add_relay_entry(self, url, roles=None):
         """Append an entry (list order = preference; new relays go last).
         Default roles [read, write]. Connects + re-publishes 10002."""
@@ -2744,6 +2814,7 @@ class NostrClient(GObject.Object):
         if re_.entry_for(glob, entry["url"]):
             return False  # already present as a global entry
         self.relay_entries.append(entry)
+        self._stamp_relay_change(entry["url"])
         self.save_config()
         if host_is_onion(entry["url"]) and self.tor_state != TorState.REACHABLE:
             self.probe_tor()
@@ -2757,14 +2828,20 @@ class NostrClient(GObject.Object):
         # RELAY-GLOBAL-FIX: a global entry lives in the device-level list —
         # remove from BOTH lists so the row's trash button works for it.
         removed = False
+        account = self.relay_entries or []
         for store in (
-            self.relay_entries or [],
+            account,
             getattr(self, "global_relay_entries", None) or [],
         ):
             entry = gnostr.relay_entries.entry_for(store, url)
             if entry is not None:
                 store.remove(entry)
                 removed = True
+                # RELAY-AUTOSYNC: only the account bucket participates in
+                # the LWW merge (global entries are preserved device state)
+                # — tombstone exactly what left the account list.
+                if store is account:
+                    self._stamp_relay_change(url, deleted=True)
         if not removed:
             return False
         self.save_config()
@@ -2782,6 +2859,7 @@ class NostrClient(GObject.Object):
         if entry is None:
             return False
         entry["roles"] = gnostr.relay_entries.normalize_roles(roles)
+        self._stamp_relay_change(url)
         self.save_config()
         # relay-roles-v2 §5: granting Write again IS the user re-enabling the
         # relay — lift the automatic quiet suspensions (blocked/PoW/kind).
@@ -3071,6 +3149,7 @@ class NostrClient(GObject.Object):
         if entry is None:
             return False
         entry["enabled"] = bool(enabled)
+        self._stamp_relay_change(url)
         self.save_config()
         if entry["enabled"]:
             # §5: unparking an entry re-enables it — lift quiet suspensions.
@@ -3191,6 +3270,150 @@ class NostrClient(GObject.Object):
         self.publish_relay_list()
         return True
 
+    # --- RELAY-AUTOSYNC: periodic two-way drift sync ------------------------
+    #
+    # Timer lifecycle contract (acceptance: no leaks on account switch):
+    # set_keys(pub) arms, set_keys(None, None) disarms — and switch_to_account
+    # always passes through the unbind, so every switch tears the old timer
+    # down before the new one arms. start is idempotent (replaces any live
+    # source). The tick is a one-shot chain: each tick re-arms the next, so
+    # the stored source id is always the ONLY live autosync timer.
+
+    def _relay_sync_interval_s(self):
+        """Interval from config.json top-level ``relay_sync_interval_min``
+        (device setting; 0 disables). Default 15 min, clamped to
+        [1, 1440] minutes so a typo can't DoS the relays."""
+        try:
+            raw = (getattr(self, "_config_payload", {}) or {}).get(
+                "relay_sync_interval_min"
+            )
+            n = (
+                int(raw)
+                if raw is not None
+                else gnostr.relay_autosync.DEFAULT_SYNC_INTERVAL_MIN
+            )
+        except (TypeError, ValueError):
+            n = gnostr.relay_autosync.DEFAULT_SYNC_INTERVAL_MIN
+        if n <= 0:
+            return 0
+        return max(1, min(n, 1440)) * 60
+
+    def start_relay_autosync(self):
+        """Arm the drift-sync timer (login / account switch in). First tick
+        lands after FIRST_TICK_DELAY_S so the login replace-pull settles
+        first, then every interval. No-op when signed out or disabled."""
+        self.stop_relay_autosync()
+        if not self.my_pubkey:
+            return
+        interval = self._relay_sync_interval_s()
+        if interval <= 0:
+            return
+        delay = min(gnostr.relay_autosync.FIRST_TICK_DELAY_S, interval)
+        try:
+            self._relay_autosync_source = GLib.timeout_add_seconds(
+                delay, self._relay_autosync_tick
+            )
+        except Exception:
+            self._relay_autosync_source = None
+
+    def stop_relay_autosync(self):
+        """Disarm the timer and drop any in-flight pull flag (logout / switch
+        out). Idempotent."""
+        if getattr(self, "_relay_autosync_source", None) is not None:
+            try:
+                GLib.source_remove(self._relay_autosync_source)
+            except Exception:
+                pass
+            self._relay_autosync_source = None
+        self._autosync_pending = False
+
+    def _relay_autosync_tick(self):
+        """One drift-check REQ: newest own kind-10002 (same filter as the
+        Import pull, distinct sub_id so the two never cross-talk). The
+        answer lands in _handle_event's own-10002 branch while
+        _autosync_pending is set. Re-arms the next tick; returns False so
+        exactly one source is ever live (and dies with stop/logout)."""
+        self._relay_autosync_source = None
+        if not self.my_pubkey:
+            return False
+        if self.active_relays:
+            self._autosync_pending = True
+            sub_id = f"relaysync_{self.my_pubkey[:8]}_{int(time.time())}"
+            filt = {"kinds": [10002], "authors": [self.my_pubkey], "limit": 1}
+            for r in list(self.active_relays.values()):
+                r.request_once(sub_id, filt)
+        interval = self._relay_sync_interval_s()
+        if interval > 0:
+            try:
+                self._relay_autosync_source = GLib.timeout_add_seconds(
+                    interval, self._relay_autosync_tick
+                )
+            except Exception:
+                self._relay_autosync_source = None
+        return False
+
+    def _autosync_reconcile(self, remote_entries, remote_ts):
+        """Apply the LWW plan for a freshly fetched own kind-10002. Adds
+        open connections, removals close them; conflicts are held back and
+        surfaced once via relay-sync-conflicts (never silently). Returns the
+        plan (tests assert on it)."""
+        _eff = getattr(self, "_effective_relay_entries", None)
+        eff = _eff() if callable(_eff) else (getattr(self, "relay_entries", None) or [])
+        plan = gnostr.relay_autosync.reconcile(
+            eff,
+            remote_entries or [],
+            remote_ts,
+            getattr(self, "_relay_ts", None) or {},
+            getattr(self, "_relay_tombstones", None) or {},
+        )
+        changed = False
+        for entry in plan["add"]:
+            if getattr(self, "relay_entries", None) is None:
+                break  # legacy no-entry-model client: nothing to merge into
+            self.relay_entries.append(gnostr.relay_entries.normalize_entry(entry))
+            self.__dict__.setdefault("_relay_ts", {})[entry["url"]] = int(
+                remote_ts or 0
+            )
+            self.add_relay_connection(entry["url"])
+            changed = True
+        for upd in plan["update"]:
+            _store, entry = self._entry_store(upd["url"])
+            if entry is None:
+                continue
+            entry["roles"] = gnostr.relay_entries.normalize_roles(upd["roles"])
+            entry["enabled"] = bool(upd.get("enabled", True))
+            self.__dict__.setdefault("_relay_ts", {})[upd["url"]] = int(remote_ts or 0)
+            changed = True
+        for url in plan["remove"]:
+            entry = gnostr.relay_entries.entry_for(self.relay_entries or [], url)
+            if entry is not None:
+                self.relay_entries.remove(entry)
+                if url in self.active_relays:
+                    self.active_relays[url].close()
+                    del self.active_relays[url]
+                changed = True
+        for url in plan["prune_tombstones"]:
+            if (getattr(self, "_relay_tombstones", None) or {}).pop(
+                url, None
+            ) is not None:
+                changed = True
+        if changed:
+            self.save_config()
+            self.emit("relay-list-updated")
+        if plan["publish"]:
+            self._schedule_relay_list_publish()
+        if plan["conflicts"]:
+            sig = f"{int(remote_ts or 0)}:" + ",".join(
+                sorted(c["url"] for c in plan["conflicts"])
+            )
+            if sig != getattr(self, "_autosync_conflict_sig", None):
+                self._autosync_conflict_sig = sig
+                self.emit(
+                    "relay-sync-conflicts",
+                    gnostr.relay_autosync.conflict_summary(plan["conflicts"]),
+                )
+        return plan
+
     def set_keys(self, pub, priv):
         self.my_pubkey = pub
         self.my_privkey = priv
@@ -3226,8 +3449,12 @@ class NostrClient(GObject.Object):
                 self.add_account(pub)
                 self.set_current_account(pub)
                 self._relay_pull_pending = True
+                # RELAY-AUTOSYNC: arm the periodic drift sync (login and
+                # every account switch-in; the unbind below disarms it).
+                self.start_relay_autosync()
             else:
                 self._relay_pull_pending = False
+                self.stop_relay_autosync()
         except Exception:
             traceback.print_exc()
         # P2 (#15): signing goes through a SignerBackend. A local key wraps
@@ -5924,7 +6151,18 @@ class NostrClient(GObject.Object):
             # a peer's list is stored marker-parsed for outbox routing.
             parsed = gnostr.relay_entries.parse_10002_tags(tags)
             if pubkey == self.my_pubkey:
-                if parsed:
+                # RELAY-AUTOSYNC routing: an answer to the periodic drift
+                # REQ (and NOT a user Import in flight — Import/replace is
+                # the explicit override and wins when both flags are set)
+                # goes through the two-way LWW reconcile instead of the
+                # one-way additive merge. Empty parsed still reconciles:
+                # "remote list is empty" is itself drift (all removed).
+                if getattr(self, "_autosync_pending", False) and not getattr(
+                    self, "_import_replace", False
+                ):
+                    self._autosync_pending = False
+                    self._autosync_reconcile(parsed, ev.get("created_at"))
+                elif parsed:
                     self._merge_relays(parsed)
             elif parsed:
                 # getattr guard: tier-1 harnesses ast-bind _handle_event onto
