@@ -34,6 +34,8 @@ install_data(
     'relay_quiet.py',
     'auth42.py',
     'relay_entries.py',
+    # RELAY-AUTOSYNC: pure two-way drift merge rule (gi-free)
+    'relay_autosync.py',
     'outbox.py',
     'groups.py',
     'longform.py',

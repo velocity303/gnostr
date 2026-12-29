@@ -108,6 +108,10 @@ class MainWindow(Adw.ApplicationWindow):
         # relay-roles-v2 §5: repeated blocked refusals => suggest removing the
         # relay from Write (client emits once per relay per session).
         self.client.connect("relay-write-suggest", self.on_relay_write_suggest)
+        # RELAY-AUTOSYNC: the periodic drift reconcile held back at least
+        # one destructive merge (it never guesses) — one toast per distinct
+        # conflict set, the manual Import stays the user's override.
+        self.client.connect("relay-sync-conflicts", self.on_relay_sync_conflicts)
         # NIPW-P1 (NIP-B7/BUD-03): read-side Blossom recovery for dead
         # content-addressed media. The resolver is fed by the client's
         # kind-10063 relay traffic and consulted from the media loaders'
@@ -2094,6 +2098,14 @@ class MainWindow(Adw.ApplicationWindow):
                 timeout=6,
             )
         )
+
+    def on_relay_sync_conflicts(self, _client, summary):
+        """RELAY-AUTOSYNC: the periodic reconcile refused to guess on at
+        least one relay (kept local). The client emits once per distinct
+        conflict set, so this stays at most one toast."""
+        if not summary:
+            return
+        self.add_toast(Adw.Toast(title=summary, timeout=6))
 
     def _on_failure_retry(self):
         # The card's "Retry now" (spec §3/§4): re-fire every queued event
