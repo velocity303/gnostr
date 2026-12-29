@@ -184,6 +184,10 @@ def test_live_path_treats_dash_as_unlike():
 def test_feed_view_triggers_engagement_backfill():
     src = (SRC / "ui" / "feed_view.py").read_text()
     assert "def _maybe_engagement_backfill(" in src
-    # It is wired into the window sync (every feed render re-arms it).
+    # FEED-WHEEL re-pin: the call moved into _update_chrome (shared by
+    # the full rebuild AND the incremental scroll-delta path), so every
+    # feed render — full or incremental — still re-arms it.
+    chrome = src.split("def _update_chrome(", 1)[1].split("def ", 1)[0]
+    assert "_maybe_engagement_backfill(" in chrome
     sync = src.split("def _sync_window(", 1)[1].split("def ", 1)[0]
-    assert "_maybe_engagement_backfill(ids)" in sync
+    assert "self._update_chrome(backfill=backfill)" in sync
