@@ -498,13 +498,17 @@ class MainWindow(Adw.ApplicationWindow):
     def _refresh_key_banner(self):
         """Key-health banner (tux Q5): shown whenever a LOCAL key is loaded
         and no backup has ever been verified. Replaces the sidebar key-health
-        label the §C trim removed; 'Back up' opens Settings → Account."""
+        label the §C trim removed; 'Back up' opens Settings → Account.
+        BACKUP-DISMISS: the per-account 'Ignore backup warning' opt-out
+        silences this nag (never the manual Back Up Key action)."""
         from . import key_health
 
-        degraded = bool(self.pub_key) and key_health.last_backup_verified() is None
-        self.key_banner.set_revealed(degraded)
-        if not degraded:
-            return
+        ignore = bool(getattr(self.client, "ignore_backup_warning", False))
+        self.key_banner.set_revealed(
+            key_health.backup_warning_needed(
+                self.pub_key, key_health.last_backup_verified(), ignore
+            )
+        )
 
     def _on_key_banner_backup(self, _banner):
         win = RelayPreferencesWindow(self.client, self)

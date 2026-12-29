@@ -219,6 +219,9 @@ def test_key_banner_hidden_for_remote_signer_and_shown_for_unbacked_local(
     ns = _extract(_MAIN_PATH, "MainWindow", "_refresh_key_banner")
     fake = Mock()
     fake.pub_key = "ab" * 32
+    # BACKUP-DISMISS: the gate reads the per-account opt-out flag; a bare
+    # Mock attribute is truthy and would silently suppress the nag.
+    fake.client.ignore_backup_warning = False
     ns["_refresh_key_banner"](fake)
     assert (
         fake.key_banner.set_revealed.call_args[0][0] is True
@@ -230,5 +233,6 @@ def test_key_banner_hidden_for_remote_signer_and_shown_for_unbacked_local(
 
     fake2 = Mock()
     fake2.pub_key = None  # bunker session: pub_key set only for local flow
+    fake2.client.ignore_backup_warning = False
     ns["_refresh_key_banner"](fake2)
     assert fake2.key_banner.set_revealed.call_args[0][0] is False

@@ -219,7 +219,29 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         bb.connect("clicked", self.on_backup_key_clicked)
         self.key_health_row.add_suffix(bb)
         gk.add(self.key_health_row)
+        # BACKUP-DISMISS: opt-out for users who already keep an encrypted
+        # backup elsewhere. Per-account (config.json accounts bucket);
+        # silences the banner nag only — the Back Up Key action above stays.
+        self.ignore_backup_row = Adw.SwitchRow(
+            title="Ignore backup warning",
+            subtitle="I keep my key backed up elsewhere — don't warn on this device",
+        )
+        self.ignore_backup_row.set_active(
+            bool(getattr(self.client, "ignore_backup_warning", False))
+        )
+        # notify:: emits (object, GParamSpec) — a 1-arg handler silently
+        # never runs (FLX1 lesson).
+        self.ignore_backup_row.connect("notify::active", self._on_ignore_backup_toggled)
+        gk.add(self.ignore_backup_row)
         self._refresh_key_health()
+
+    def _on_ignore_backup_toggled(self, row, _pspec):
+        """Persist the per-account opt-out and re-evaluate the banner now
+        (the Settings window floats over the main window's banner)."""
+        self.client.set_ignore_backup_warning(row.get_active())
+        refresh = getattr(self.parent_window, "_refresh_key_banner", None)
+        if callable(refresh):
+            refresh()
 
     def _build_about_group(self):
         """Release-pipeline-v1 §2.3: the About surface. The row shows the
