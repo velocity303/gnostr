@@ -1050,7 +1050,8 @@ class TrustStubWidget(Adw.Bin):
         hb.append(self.avatar)
         nb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         nb.set_hexpand(True)
-        nb.append(Gtk.Label(label=name, xalign=0, css_classes=["heading"]))
+        self.lbl_name = Gtk.Label(label=name, xalign=0, css_classes=["heading"])
+        nb.append(self.lbl_name)
         hb.append(nb)
         hb.append(
             Gtk.Label(label="Low rank", css_classes=["caption", "pill-low-trust"])
@@ -1143,7 +1144,8 @@ class CWStubWidget(Adw.Bin):
         hb.append(self.avatar)
         nb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         nb.set_hexpand(True)
-        nb.append(Gtk.Label(label=name, xalign=0, css_classes=["heading"]))
+        self.lbl_name = Gtk.Label(label=name, xalign=0, css_classes=["heading"])
+        nb.append(self.lbl_name)
         hb.append(nb)
         hb.append(
             Gtk.Label(

@@ -330,6 +330,19 @@ def main():
         "stub registered in event_widgets",
         stub is not None and getattr(stub, "is_cw_stub", False),
     )
+    # Regression (device crash 2026-12-29): main.on_profile_updated refreshes
+    # every event_widget matching a pubkey via w.lbl_name/w.avatar — the
+    # collapsed stub must satisfy that contract or the signal handler dies
+    # with AttributeError the first time a kind-0 arrives for a CW author.
+    check(
+        "stub satisfies on_profile_updated contract (lbl_name + avatar)",
+        stub is not None
+        and hasattr(stub, "lbl_name")
+        and hasattr(stub, "avatar"),
+    )
+    if stub is not None and hasattr(stub, "lbl_name"):
+        stub.lbl_name.set_label("Fresh Name")
+        check("stub name label updates", stub.lbl_name.get_label() == "Fresh Name")
     tree = _label_text(feed)
     check(
         "collapsed card shows the tag warning text", "graphic gore description" in tree
