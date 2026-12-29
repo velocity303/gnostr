@@ -394,6 +394,13 @@ if xvfb_run.found() and gtk_python.found()
   test('test_edit_profile_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_edit_profile_gtk_real.py'],
     timeout: 120)
+  # Real-GTK sidebar account-switcher harness: popover rebuild is the
+  # regression — mocked gi hid both the MenuButton "toggled" crash (GTK 4.20
+  # dropped the ToggleButton parent) and Adw.ActionRow set_prefix (no such
+  # method; the popover rendered blank on the phone).
+  test('test_sidebar_account_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_sidebar_account_gtk_real.py'],
+    timeout: 120)
   # Real-GTK IMGZOOM harness: the fullscreen ImageViewStage opens on a real
   # tap, pinch-zooms about the focal point, clamps pan to the image edges,
   # pages a multi-image gallery on horizontal swipe, and closes on tap/Esc.
