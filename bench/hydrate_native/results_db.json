@@ -1,0 +1,71 @@
+{
+  "build_s": 20.8,
+  "db_shape": {
+    "events": 54416,
+    "post_stats": 37962,
+    "zaps": 8000,
+    "kind6_7": 10012
+  },
+  "Q1_tallies_single_30widgets": {
+    "calls": 30,
+    "burst_ms": 33416.4,
+    "ms_per_call": 1113.879,
+    "rows_returned": 30
+  },
+  "Q1b_tallies_single_30cold": {
+    "calls": 30,
+    "burst_ms": 33357.5,
+    "ms_per_call": 1111.917,
+    "rows_returned": 30
+  },
+  "Q2_tallies_batched_30": {
+    "calls": 1,
+    "burst_ms": 29042.5,
+    "ms_per_call": 29042.494,
+    "rows_returned": 30
+  },
+  "event_targets_populate_s": 2.2,
+  "event_targets_rows": 10012,
+  "Q3_event_targets_single_30": {
+    "calls": 30,
+    "burst_ms": 10.8,
+    "ms_per_call": 0.359,
+    "rows_returned": 30
+  },
+  "Q4_event_targets_batched_30": {
+    "calls": 1,
+    "burst_ms": 6.9,
+    "ms_per_call": 6.88,
+    "rows_returned": 491
+  },
+  "Q5_feed_pulse_10_pages": {
+    "calls": 10,
+    "burst_ms": 48.7,
+    "ms_per_page": 4.868,
+    "rows_returned": 500
+  },
+  "Q6_has_events_256": {
+    "calls": 1,
+    "burst_ms": 2.7,
+    "ms_per_call": 2.656,
+    "rows_returned": 256
+  },
+  "Q7_save_events_512": {
+    "calls": 1,
+    "burst_ms": 52.1,
+    "ms_per_call": 52.138,
+    "rows_returned": null
+  },
+  "explain": {
+    "engagement_tallies": [
+      "SCAN events"
+    ],
+    "feed_pulse": [
+      "SCAN ps USING INDEX idx_post_stats_score",
+      "SEARCH e USING INDEX sqlite_autoindex_events_1 (id=?)"
+    ],
+    "event_targets": [
+      "SEARCH event_targets USING INDEX idx_event_targets_target (target_id=? AND kind=?)"
+    ]
+  }
+}
