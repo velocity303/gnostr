@@ -10,7 +10,7 @@ ever live in the git tree. What is committed here is metadata only.
 | --- | --- |
 | `presets.json` | Metadata-only manifest: `{slug, title, plain_language_desc, curator_pubkey_hex, d, words_file}` (spec §6.1). No `words_sha256` — the generated build manifest (flatpak module / `make wordlists`) adds hashes of the generated files. |
 | `upstream-pin.json` | `{repo, commit, file, sha256, fetched}` — the exact upstream `en.json` the build fetches (dsojevic/profanity-list, MIT). |
-| `fp-allowlist.json` | Curator review record for accidental-substring overlaps. Curator/CI data — NOT installed at runtime. |
+| `fp-allowlist.json` | Curator review record for accidental-substring overlaps. Curator data — NOT committed (§7: keys are real words), fetched alongside `make fp-corpus`. |
 | `*-v1.json` | GENERATED (gitignored). Sorted JSON arrays of lowercase unique words, produced by `scripts/build_wordlists.py`. |
 
 ## Generation (spec §1/§2)

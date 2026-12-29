@@ -129,7 +129,8 @@ a clean tree going forward.)
   shock-content-v1 OFF. Wizard filter step (PR #260) removed.
 - Tests: synthetic fixtures only (fake words like `fakebadword`); no real
   words in tests/ or fixtures.
-- `fp-allowlist.json` stays in-repo (innocuous reviewed words only).
+- `fp-allowlist.json` lives OUTSIDE the repo too (its keys are real words);
+  `make fp-corpus`-style curator fetch, same class as `local-additions.json`.
 - `local-additions.json` lives OUTSIDE this repo (LoL curation source);
   the generator takes a path so builds can supply it from wherever it is
   kept.

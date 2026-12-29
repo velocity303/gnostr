@@ -227,8 +227,12 @@ def test_allowlist_is_a_justified_review_record():
     """Structural review-record guard. The old 'key must be a preset word'
     check is gone with §7: word files no longer live in the tree, so the
     allowlist is validated on its own shape (reason + sorted+unique hits
-    that are strict superstrings of the key)."""
+    that are strict superstrings of the key). The allowlist itself is
+    curator data (its keys are real words) — fetched like the corpora, so
+    CI skips when it is absent."""
     path = os.path.join(WL_DIR, "fp-allowlist.json")
+    if not os.path.isfile(path):
+        pytest.skip("fp-allowlist.json is curator data, not committed (§7)")
     with open(path, encoding="utf-8") as fh:
         allow = json.load(fh)
     for word, rec in allow.items():
