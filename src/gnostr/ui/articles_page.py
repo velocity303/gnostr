@@ -62,6 +62,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk, Pango
 
 from .. import goals, longform, markup, nostr_utils, vocab
+from ..util import bididir
 from ..util import blocks as blocks_util
 from ..util import collapse as collapse_util
 
@@ -309,6 +310,17 @@ class ArticlesPage(Gtk.Box):
         box.set_margin_bottom(10)
         box.set_margin_start(12)
         box.set_margin_end(12)
+        # RTL base direction (mobile-articles-v1 §2.4): the SAME rule as the
+        # reader — title + '\n' + markdown — so the list matches the reader.
+        # GTK4 has no direction inheritance (gtkwidget.c: only set_direction
+        # assigns priv->direction), so the resolved direction is applied
+        # explicitly to the row box AND its title/meta/summary labels.
+        doc_dir = (
+            Gtk.TextDirection.RTL
+            if bididir.detect_base_direction((card.title or "") + "\n" + card.markdown) == "rtl"
+            else Gtk.TextDirection.LTR
+        )
+        box.set_direction(doc_dir)
 
         # G13 wrap contract (AW-G13, ui/AGENTS.md): WORD_CHAR breaks a
         # single over-long word (bare URL), max_width_chars=1 keeps the
@@ -322,6 +334,7 @@ class ArticlesPage(Gtk.Box):
         )
         title.add_css_class("heading")
         title.set_xalign(0)
+        title.set_direction(doc_dir)  # follows the document (no GTK4 inheritance)
         box.append(title)
 
         prof = self.db.get_profile(card.pubkey) or {}
@@ -334,6 +347,7 @@ class ArticlesPage(Gtk.Box):
         meta = Gtk.Label(label=meta_text)
         meta.add_css_class("dim-label")
         meta.set_xalign(0)
+        meta.set_direction(doc_dir)
         box.append(meta)
 
         # https-only cover policy is enforced in the parser; None -> skip.
@@ -359,6 +373,7 @@ class ArticlesPage(Gtk.Box):
             )
             summ.set_xalign(0)
             summ.add_css_class("dim-label")
+            summ.set_direction(doc_dir)
             box.append(summ)
 
         row = Gtk.ListBoxRow()
@@ -469,6 +484,23 @@ class ArticleReaderPage(Gtk.Box):
         body.set_margin_bottom(24)
         body.set_margin_start(12)
         body.set_margin_end(12)
+        # RTL base direction (mobile-articles-v1 §2.4): first strong bidi
+        # character (L vs R/AL; AN/EN digits keep scanning) of title + '\n'
+        # + markdown decides the document direction. GTK4 has NO direction
+        # INHERITANCE (gtkwidget.c 4.20: only set_direction ever assigns
+        # priv->direction; get_direction on an unset widget falls back to
+        # the GLOBAL default) — so the resolved direction is applied
+        # explicitly, both ways, to the content box AND to every label of
+        # the document built below (each widget flips its own xalign and
+        # Pango base direction); code labels stay pinned LTR in
+        # _build_blocks (code is code in any document).
+        doc_dir = (
+            Gtk.TextDirection.RTL
+            if bididir.detect_base_direction((card.title or "") + "\n" + card.markdown) == "rtl"
+            else Gtk.TextDirection.LTR
+        )
+        body.set_direction(doc_dir)
+        self._doc_direction = doc_dir  # _build_blocks / expand rebuild read this
         clamp.set_child(body)
         scroll.set_child(clamp)
         self.append(scroll)
@@ -477,6 +509,7 @@ class ArticleReaderPage(Gtk.Box):
         title.add_css_class("title-1")
         title.set_wrap(True)
         title.set_xalign(0)
+        title.set_direction(doc_dir)  # follows the document (no GTK4 inheritance)
         body.append(title)
 
         if getattr(self, "_draft", False) is True:
@@ -500,10 +533,12 @@ class ArticleReaderPage(Gtk.Box):
         # the button always carries something a human can read.
         byline = Gtk.Box(spacing=6)
         byline.set_halign(Gtk.Align.START)
+        byline.set_direction(doc_dir)  # follows the document (no GTK4 inheritance)
         self.byline_btn = Gtk.Button(label=name)
         self.byline_btn.add_css_class("flat")
         self.byline_btn.add_css_class("dim-label")
         self.byline_btn.set_halign(Gtk.Align.START)
+        self.byline_btn.set_direction(doc_dir)
         self.byline_btn.connect("clicked", self._on_open_author)
         byline.append(self.byline_btn)
         rest = Gtk.Label(label=f"· {_ago(updated)} · {_short_pk(card.pubkey)}")
@@ -511,6 +546,7 @@ class ArticleReaderPage(Gtk.Box):
         rest.set_wrap(True)
         rest.set_xalign(0)
         rest.set_valign(Gtk.Align.CENTER)
+        rest.set_direction(doc_dir)
         byline.append(rest)
         body.append(byline)
 
@@ -590,6 +626,7 @@ class ArticleReaderPage(Gtk.Box):
             summ.set_wrap(True)
             summ.set_xalign(0)
             summ.add_css_class("dim-label")
+            summ.set_direction(doc_dir)
             body.append(summ)
 
         # Cover (brief §2.2.5 delta): the reader cover spans the FULL clamped
@@ -968,6 +1005,10 @@ class ArticleReaderPage(Gtk.Box):
                 content.set_selectable(True)
                 content.set_xalign(0)
                 content.set_yalign(0)
+                # Prose follows the document direction (no GTK4 inheritance
+                # — see _render_page); the code branch below stays pinned.
+                content.set_direction(
+                    getattr(self, "_doc_direction", Gtk.TextDirection.LTR))
                 # markdown-as-plaintext: escape, then map **bold** / _italic_
                 # to Pango markup (house markup module) and hand it over via
                 # set_markup — a bare set_text does NOT parse Pango markup in
@@ -987,6 +1028,9 @@ class ArticleReaderPage(Gtk.Box):
                 code.set_xalign(0)
                 code.set_yalign(0)
                 code.set_hexpand(True)
+                # Code stays LTR inside an RTL document (mobile-articles-v1
+                # §2.4): pin it explicitly so the body's RTL never flips it.
+                code.set_direction(Gtk.TextDirection.LTR)
                 scroll.set_child(code)
                 self._blocks_box.append(scroll)
             else:  # blocks_util.IMAGE — text is the http(s) URL

@@ -4,6 +4,7 @@ install_data(
     'connection_state.py',
     'cache_manager.py',
     'blocks.py',
+    'bididir.py',
     'collapse.py',
     'scroll_gate.py',
     'width_audit.py',
