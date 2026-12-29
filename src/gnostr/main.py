@@ -600,6 +600,59 @@ class MainWindow(Adw.ApplicationWindow):
         title = getattr(card, "title", None) or "Article"
         self._push_page(title, view)
 
+    def open_article_address(self, coordinate: str) -> bool:
+        """MOBILE-ART-P2 (mobile-articles-v1 §4.3): deep-link seam — open the
+        reader for one article address ``30023:<pubkey>:<d>``.
+
+        The seam only: notification delivery and gnostr: URI registration are
+        Phase 3. A DB hit parses and pushes the reader immediately; a miss
+        issues exactly ONE one-shot REQ (same pattern as the renderer.py
+        nlogpost backfill) and the reader opens on arrival via
+        on_quote_event_received. Malformed input returns False silently;
+        relay-offline leaves the seam silent (a caller may toast — this
+        seam never does).
+        """
+        parts = coordinate.split(":", 2) if isinstance(coordinate, str) else []
+        if len(parts) != 3 or parts[0] != "30023":
+            return False
+        pk, d = parts[1], parts[2]
+        # 64 lowercase hex, same acceptance as longform._HEX64 (uppercase hex
+        # would never match stored pubkeys on hit or REQ). Constant inlined:
+        # ast-extract harnesses exec this body without main.py's imports.
+        if len(pk) != 64 or not d or any(c not in "0123456789abcdef" for c in pk):
+            return False
+        address = f"30023:{pk}:{d}"
+        pending = getattr(self, "_deeplink_pending", None)
+        if pending is None:
+            pending = self._deeplink_pending = set()
+        try:
+            ev = self.db.get_event_by_a(30023, pk, d)
+        except Exception:
+            ev = None  # db unavailable counts as a miss -> REQ path
+        if ev is not None:
+            try:
+                from gnostr.longform import parse_article_event
+            except ImportError:
+                from .longform import parse_article_event
+            card = parse_article_event(ev)
+            if card is None:
+                return False  # stored row is not a parseable article
+            self.show_article_reader(card)
+            return True
+        if address in pending:
+            return True  # one REQ already in flight for this address
+        pending.add(address)
+        try:
+            self.client.request_once(
+                f"deeplink_{d[:8]}",
+                {"kinds": [30023], "authors": [pk], "#d": [d], "limit": 1},
+            )
+        except Exception as e:
+            print(f"[Deeplink] article REQ error: {e}")
+            pending.discard(address)
+            return False
+        return True
+
     def show_drafts(self):
         """Open the read-only drafts list (NIP-37 31234; no composer in P1)."""
         try:
@@ -1379,6 +1432,23 @@ class MainWindow(Adw.ApplicationWindow):
                 d_tag = t[1]
                 break
         coordinate = f"{kind}:{pubkey}:{d_tag}" if d_tag else None
+
+        if kind == 30023 and coordinate:
+            # MOBILE-ART-P2 (mobile-articles-v1 §4.3): arrival side of the
+            # open_article_address seam — a pending deep-link REQ opens its
+            # reader exactly once on arrival (30023s reach the UI only
+            # through this pump). getattr guard: duck-typed FakeWindow test
+            # windows carry no pending set and stay untouched.
+            pending = getattr(self, "_deeplink_pending", None)
+            if pending is not None and coordinate in pending:
+                pending.discard(coordinate)
+                try:
+                    from gnostr.longform import parse_article_event
+                except ImportError:
+                    from .longform import parse_article_event
+                card = parse_article_event(ev)
+                if card is not None:
+                    self.show_article_reader(card)
 
         for w in self.event_widgets.values():
             for match_key, quote_box in getattr(w, "quote_widgets", None) or ():
