@@ -394,7 +394,10 @@ class Sidebar(Gtk.Box):
                     ImageLoader.load_avatars(pic, av.set_custom_image)
                 except Exception:
                     pass
-            row.set_prefix(av)
+            # Adw.ActionRow has add_prefix()/add_suffix(), never set_* —
+            # set_prefix raised AttributeError and the popover stayed blank
+            # (phone-found 2026-12-29, same pass as the MenuButton fix).
+            row.add_prefix(av)
             if pk == current:
                 row.add_suffix(Gtk.Image.new_from_icon_name("object-select-symbolic"))
             self._account_rows[row] = pk

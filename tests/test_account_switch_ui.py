@@ -494,6 +494,9 @@ def test_sidebar_switcher_delegates_to_main_window():
     init_q = init.replace('"', "'")
     assert "account_button.connect('toggled'" not in init_q
     assert "account_button.connect('notify::active'" in init_q
+    # Adw.ActionRow exposes add_prefix()/add_suffix() only — set_prefix()
+    # raised AttributeError and the popover rendered blank on the phone.
+    assert "set_prefix(" not in _SIDEBAR_SRC and "set_suffix(" not in _SIDEBAR_SRC
     assert "account_popover" in init
     pop = _sidebar_src_of("_rebuild_account_popover")
     assert "list_accounts" in pop  # registry-driven rows
