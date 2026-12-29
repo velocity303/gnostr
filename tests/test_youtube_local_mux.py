@@ -31,8 +31,17 @@ def test_is_youtube():
 
     assert _is_youtube("https://www.youtube.com/watch?v=dQw4w9WgXcQ")
     assert _is_youtube("https://youtu.be/dQw4w9WgXcQ")
+    assert _is_youtube("https://www.youtube.com/shorts/dQw4w9WgXcQ")
+    assert _is_youtube("https://www.youtube.com/live/dQw4w9WgXcQ")
+    assert _is_youtube("https://www.youtube.com/embed/dQw4w9WgXcQ")
     assert not _is_youtube("https://vimeo.com/12345")
     assert not _is_youtube("https://example.com/clip.mp4")
+    # Regression (2026-12-29): channel/playlist/search pages are NOT videos —
+    # yt-dlp would crawl them as multi-video playlists.
+    assert not _is_youtube("https://www.youtube.com/@24h.hotnews-1")
+    assert not _is_youtube("https://www.youtube.com/playlist?list=PL123")
+    assert not _is_youtube("https://www.youtube.com/results?search_query=x")
+    assert not _is_youtube("`https://www.youtube.com/@chan`")
 
 
 def test_youtube_download_returns_newest_file_uri(tmp_path):

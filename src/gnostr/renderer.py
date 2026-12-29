@@ -609,7 +609,7 @@ class ContentRenderer:
                     continue
 
                 if ContentRenderer.LINK_REGEX.match(part):
-                    clean_part = part.rstrip(".!,?;']}")
+                    clean_part = part.rstrip(".!,?;']}`")
                     trailing = part[len(clean_part) :]
 
                     if clean_part.startswith("nostr:"):
@@ -1280,7 +1280,17 @@ def _launch_ext(win, s):
 
 
 def _is_youtube(url):
-    return "youtube.com/" in url or "youtu.be/" in url
+    # Video URL shapes ONLY. A bare "youtube.com/" substring also matches
+    # channel (@handle), playlist and search pages — yt-dlp treats those as
+    # multi-video playlists (--no-playlist does not stop a channel crawl),
+    # so a link-only note could trigger a mass download. Device bug
+    # 2026-12-29: a bot note's "@url:`...@24h.hotnews-1`" channel link was
+    # handed to yt-dlp verbatim.
+    return bool(
+        re.search(
+            r"(?:youtube\.com/(?:watch\?|shorts/|live/|embed/)|youtu\.be/)", url
+        )
+    )
 
 
 # Muxed YouTube files live in the app cache dir; keep a small LRU set so
@@ -1305,6 +1315,10 @@ def _youtube_download(url):
     try:
         out_dir = _youtube_cache_dir()
         os.makedirs(out_dir, exist_ok=True)
+        # Belt-and-braces: tokens can arrive wrapped in bot markup or
+        # backticks (see _is_youtube); hand yt-dlp only the bare URL.
+        m = re.search(r"https?://\S+", url)
+        url = m.group(0).rstrip("`'\"") if m else url
         cmd = [
             "yt-dlp",
             "--no-warnings",
