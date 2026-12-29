@@ -47,6 +47,8 @@ install_data(
     'reputation.py',
     'trust_settings.py',
     'shield_sync.py',
+    # keyword-filter-v1 §6: bundled preset loader + local enable/disable
+    'keyword_presets.py',
     # NIPW-2026-12-03 P1: Community Shield settings (gi-free read/write)
     'shield_settings.py',
     'renderer.py',

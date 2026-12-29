@@ -58,6 +58,23 @@ def _machine_note_sql(hide_machine):
     return "AND COALESCE(machine_note, 0) = 0 " if hide_machine else ""
 
 
+def _mute_sql(hide_muted):
+    """keyword-filter-v1 §8: shared mute exclusion for the feed queries.
+
+    Tri-state: True hides every mute hit (pre-feature behavior); False
+    hides nothing; 'reveal-word' (the session reveal chip) relaxes ONLY
+    word hits — pubkey/word-domain/hashtag hits stay hard-excluded.
+    COALESCE keeps pre-migration NULL rows visible. Qualified `e.`: every
+    caller aliases events as `e`.
+    """
+    if hide_muted == "reveal-word":
+        return (
+            "AND (COALESCE(e.mute_flag, 0) = 0 "
+            "OR COALESCE(e.mute_reason, '') LIKE '%:word') "
+        )
+    return "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+
+
 class Database:
     def __init__(self):
         self.data_dir = GLib.get_user_data_dir()
@@ -1702,7 +1719,7 @@ class Database:
             else:
                 bound = self._RANK_TOP
                 op = "<"
-            mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            mute_sql = _mute_sql(hide_muted)
             machine_sql = _machine_note_sql(hide_machine)
             cursor.execute(
                 f"""
@@ -1766,7 +1783,7 @@ class Database:
             else:
                 bound = self._RANK_TOP
                 op = "<"
-            mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            mute_sql = _mute_sql(hide_muted)
             machine_sql = _machine_note_sql(hide_machine)
             cursor.execute(
                 f"""
@@ -1812,7 +1829,7 @@ class Database:
             return []
         with self.lock:
             cursor = self.conn.cursor()
-            mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            mute_sql = _mute_sql(hide_muted)
             machine_sql = _machine_note_sql(hide_machine)
             keyset_sql = ""
             args: tuple = ()
@@ -1872,7 +1889,7 @@ class Database:
             else:
                 bound = self._RANK_TOP
                 op = "<"
-            mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            mute_sql = _mute_sql(hide_muted)
             machine_sql = _machine_note_sql(hide_machine)
             cursor.execute(
                 f"""
@@ -1917,7 +1934,7 @@ class Database:
             return []
         with self.lock:
             cursor = self.conn.cursor()
-            mute_sql = "AND COALESCE(e.mute_flag, 0) = 0 " if hide_muted else ""
+            mute_sql = _mute_sql(hide_muted)
             machine_sql = _machine_note_sql(hide_machine)
             having_sql = ""
             args: list = [owner_pubkey, owner_pubkey]
@@ -1967,6 +1984,46 @@ class Database:
         for ev, row in zip(events, rows):
             ev["_rank_bridges"] = int(row[-1] or 0)
         return events
+
+    def count_word_muted_recent(self, limit=200, pubkey=None, owner_pubkey=None):
+        """keyword-filter-v1 §8: how many kind-1 rows in the newest `limit`
+        rows are currently hidden by a WORD hit (mute_reason ending
+        ':word', own or set origin).
+
+        Excludes what reveal cannot show: p/e/t hits (hard-excluded even
+        under reveal-word) and machine-note rows (not 'posts'). Scope
+        mirrors the three core feed kinds: `pubkey` for the 'me' feed,
+        `owner_pubkey` for 'following', neither for 'global'. The chip
+        uses this to decide whether there is anything to reveal.
+        """
+        with self.lock:
+            cursor = self.conn.cursor()
+            scope = ""
+            args: list = []
+            if pubkey:
+                scope = "AND e.pubkey = ? "
+                args.append(pubkey)
+            elif owner_pubkey:
+                scope = (
+                    "AND e.pubkey IN (SELECT followed_pubkey FROM following "
+                    "WHERE owner_pubkey = ?) "
+                )
+                args.append(owner_pubkey)
+            args.append(int(limit))
+            row = cursor.execute(
+                f"""
+                SELECT COUNT(*) FROM (
+                    SELECT e.mute_flag, e.mute_reason, e.machine_note
+                    FROM events e
+                    WHERE e.kind = 1 {scope}
+                    ORDER BY e.created_at DESC, e.id DESC LIMIT ?
+                ) WHERE COALESCE(mute_flag, 0) = 1
+                  AND COALESCE(mute_reason, '') LIKE '%:word'
+                  AND COALESCE(machine_note, 0) = 0
+                """,
+                args,
+            ).fetchone()
+        return int(row[0]) if row else 0
 
     def rank_backfill_pending(self):
         """§12 first-creation detection: post_stats empty while kind-1

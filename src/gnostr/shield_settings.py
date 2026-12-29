@@ -34,10 +34,17 @@ DEFAULT_FEED_HIDE_MACHINE = True
 # degrade to chronological until their sources exist.
 DEFAULT_FEED_RANKING = "pulse"
 
+# keyword-filter-v1 §6.3: first-run mute wizard gate. Local-only — never
+# broadcast (a published "this user ran the wizard" flag is a metadata
+# leak). TRUE once the wizard was completed OR skipped; skip stores nothing
+# else (byte-for-byte pre-feature behavior).
+DEFAULT_MUTE_WIZARD_SEEN = False
+
 # key -> GVariant type code (must match data/tech.livingonlinux.gnostr.gschema.xml)
 _SHIELD_KEYS = {
     "community-shield": "b",
     "friend-mute-bridge": "b",
+    "mute-wizard-seen": "b",
     "feed-hide-muted": "b",
     "feed-hide-content-warnings": "b",
     "feed-hide-machine": "b",
@@ -47,6 +54,7 @@ _SHIELD_KEYS = {
 _DEFAULTS = {
     "community-shield": DEFAULT_COMMUNITY_SHIELD,
     "friend-mute-bridge": DEFAULT_FRIEND_MUTE_BRIDGE,
+    "mute-wizard-seen": DEFAULT_MUTE_WIZARD_SEEN,
     "feed-hide-muted": DEFAULT_FEED_HIDE_MUTED,
     "feed-hide-content-warnings": DEFAULT_FEED_HIDE_CONTENT_WARNINGS,
     "feed-hide-machine": DEFAULT_FEED_HIDE_MACHINE,
@@ -182,3 +190,23 @@ def watch_changes(callback):
                 pass
 
     return release
+
+
+# keyword-filter-v1 §8: session-scoped WORD reveal (feed chip tap). This is
+# deliberately NOT a GSettings key — reveal is a per-session decision and
+# must be gone on app restart (byte-for-byte back to filtered). Process
+# global like every other module flag; tests save/restore around any flip.
+_word_reveal = False
+
+
+def get_word_reveal():
+    """True while the session reveal is on (word hits render, p/e/t stay
+    hard-excluded)."""
+    return _word_reveal
+
+
+def set_word_reveal(on):
+    """Flip the session reveal; returns the new value."""
+    global _word_reveal
+    _word_reveal = bool(on)
+    return _word_reveal

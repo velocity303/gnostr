@@ -4838,6 +4838,34 @@ class NostrClient(GObject.Object):
         GLib.idle_add(self.emit, "mute-sets-updated", coord)
         return True
 
+    def add_shared_lists_by_author(self, author):
+        """keyword-filter-v1 §9.2 'add by npub': one bounded REQ for that
+        author's kind-10026; when it lands, every set listed there is
+        subscribed and resolved through the existing _land_mute_set path.
+        Accepts npub or raw hex. Returns False on a malformed author (UI
+        marks the entry error). Local-first: nothing is published here."""
+        import re
+
+        hex_key = str(author or "").strip()
+        if hex_key.startswith("npub"):
+            hex_key = gnostr.nostr_utils.npub_to_hex(hex_key) or ""
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", hex_key or ""):
+            return False
+        hex_key = hex_key.lower()
+        wanted = getattr(self, "_author_lists_wanted", None)
+        if wanted is None:
+            wanted = self._author_lists_wanted = set()
+        wanted.add(hex_key)
+        self.request_once(
+            f"authorlists:{hex_key[:12]}",
+            {
+                "kinds": [gnostr.nip51.KIND_SUBSCRIBED_MUTE_LISTS],
+                "authors": [hex_key],
+                "limit": 1,
+            },
+        )
+        return True
+
     def set_shield_set_enabled(self, coord, enabled):
         """Per-set local toggle (UI provenance rows). Applied at the next
         filter build — the overlay consults get_disabled_mute_sets()."""
@@ -5515,6 +5543,27 @@ class NostrClient(GObject.Object):
                 if rec is not None:
                     self.db.set_friend_mute_list(rec)
                     GLib.idle_add(self.emit, "friend-lists-updated", pubkey)
+
+        elif (
+            kind == gnostr.nip51.KIND_SUBSCRIBED_MUTE_LISTS
+            and pubkey != self.my_pubkey
+            and pubkey in getattr(self, "_author_lists_wanted", ())
+        ):
+            # keyword-filter-v1 §9.2: an author's 10026 landed from the
+            # 'add by npub' REQ — subscribe every set it lists, then
+            # resolve their content. Deliberately NOT gated on
+            # _shield_on(): adding a list is an explicit opt-in (the
+            # Settings handler flips the gate itself); the REQ is one-shot
+            # so this branch runs once per add.
+            coords = gnostr.nip51.parse_subscribed_mute_sets(ev)
+            current = list(self.db.get_subscribed_mute_sets())
+            added = [c for c in coords if c not in current]
+            added = [c for c in added if gnostr.nip51.parse_mute_set_coord(c)]
+            if added:
+                self.db.set_subscribed_mute_sets(current + added)
+                self._resolve_subscribed_sets(added)
+            self._author_lists_wanted.discard(pubkey)
+            GLib.idle_add(self.emit, "mute-sets-updated", pubkey)
 
         elif (
             kind == gnostr.nip51.KIND_SUBSCRIBED_MUTE_LISTS

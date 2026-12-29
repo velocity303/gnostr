@@ -152,6 +152,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self._build_tor_group(self.network_page)
         self._build_trust_group(self.network_page)
         self._build_shield_group(self.network_page)
+        self._build_content_filters_page()
         self._build_friend_bridge_group(self.network_page)
         self._build_muting_group(self.network_page)
         self._build_feed_filter_group(self.network_page)  # GNOSTR-CWFILTER
@@ -1478,6 +1479,234 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         btn_add.connect("clicked", _add)
         add.add_suffix(btn_add)
         g.add(add)
+
+    # ------------------------------------------------------------------
+    # keyword-filter-v1 §9.2: Content filters page
+    # ------------------------------------------------------------------
+
+    def _build_content_filters_page(self):
+        """Presets (mirroring the first-run wizard), the user's own word
+        editor with the §3.4 short-word warning, and shared-list adding.
+        All writes go through the same local-first store as the wizard;
+        word edits publish kind 10000 via the shipped path (bumps
+        mute_ver through the MainWindow mute-list-updated wiring)."""
+        from . import keyword_presets as kp
+
+        page = Adw.PreferencesPage(
+            title="Content filters", icon_name="edit-clear-all-symbolic"
+        )
+        self.content_filters_page = page
+        self.add(page)
+
+        # --- Presets (same store + semantics as the wizard) ---
+        g = Adw.PreferencesGroup(
+            title="Filter presets",
+            description=(
+                "Curated word lists. Enabling one filters matching posts "
+                "on this device only — gnostr never publishes which lists "
+                "you use."
+            ),
+        )
+        page.add(g)
+        self._cf_notice = Gtk.Label(xalign=0.0)
+        self._cf_notice.add_css_class("caption")
+        self._cf_notice.set_wrap(True)
+        self._cf_notice.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self._cf_notice.set_max_width_chars(1)
+        self._cf_notice.set_visible(False)
+        g.add(self._cf_notice)
+        self._cf_preset_rows = {}
+        for preset in kp.load_presets():
+            row = Adw.SwitchRow(
+                title=str(preset.get("title") or preset.get("d")),
+                subtitle=(
+                    f"{preset.get('description', '')} "
+                    f"({preset.get('word_count', 0)} words)"
+                ),
+            )
+            row.set_active(kp.preset_enabled(self.client.db, preset))
+            row.connect("notify::active", self._on_cf_preset_toggled, preset)
+            g.add(row)
+            self._cf_preset_rows[str(preset.get("d"))] = row
+
+        # --- My muted words ---
+        g2 = Adw.PreferencesGroup(
+            title="My muted words",
+            description=(
+                "Words that hide posts on this device. Stored in your "
+                "encrypted backup and published as your public mute list."
+            ),
+        )
+        page.add(g2)
+        self._cf_word_listbox = Gtk.ListBox()
+        self._cf_word_listbox.set_selection_mode(Gtk.SelectionMode.NONE)
+        self._cf_word_listbox.add_css_class("boxed-list")
+        g2.add(self._cf_word_listbox)
+        self._cf_word_entry = Adw.EntryRow(title="Add a muted word")
+        self._cf_word_entry.connect("changed", self._on_cf_word_changed)
+        self._cf_word_entry.connect("entry-activated", self._on_cf_word_add)
+        g2.add(self._cf_word_entry)
+        self._cf_word_warn = Gtk.Label(xalign=0.0)
+        self._cf_word_warn.add_css_class("caption")
+        self._cf_word_warn.add_css_class("dim-label")
+        self._cf_word_warn.set_wrap(True)
+        self._cf_word_warn.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self._cf_word_warn.set_max_width_chars(1)
+        self._cf_word_warn.set_visible(False)
+        g2.add(self._cf_word_warn)
+        self._cf_meter = Gtk.Label(xalign=0.0)
+        self._cf_meter.add_css_class("caption")
+        self._cf_meter.add_css_class("dim-label")
+        g2.add(self._cf_meter)
+        self._cf_refresh_words()
+
+        # --- Shared filter lists ---
+        g3 = Adw.PreferencesGroup(
+            title="Shared filter lists",
+            description=(
+                "Filter lists published by curators and authors. Adding "
+                "a list here never publishes anything about you."
+            ),
+        )
+        page.add(g3)
+        self._cf_npub_entry = Adw.EntryRow(title="An author's npub")
+        g3.add(self._cf_npub_entry)
+        npub_row = Adw.ActionRow(
+            title="Add every filter list this author subscribes to"
+        )
+        npub_btn = Gtk.Button(label="Add")
+        npub_btn.set_valign(Gtk.Align.CENTER)
+        npub_btn.add_css_class("suggested-action")
+        npub_btn.connect("clicked", self._on_cf_add_npub)
+        npub_row.add_suffix(npub_btn)
+        g3.add(npub_row)
+        self._cf_coord_entry = Adw.EntryRow(title="Or paste a filter list coordinate")
+        g3.add(self._cf_coord_entry)
+        coord_row = Adw.ActionRow(title="Add this filter list")
+        coord_btn = Gtk.Button(label="Add")
+        coord_btn.set_valign(Gtk.Align.CENTER)
+        coord_btn.add_css_class("suggested-action")
+        coord_btn.connect("clicked", self._on_cf_add_coord)
+        coord_row.add_suffix(coord_btn)
+        g3.add(coord_row)
+
+    def _cf_show_notice(self, text):
+        self._cf_notice.set_text(text)
+        self._cf_notice.set_visible(bool(text))
+
+    def _cf_update_meter(self):
+        from . import keyword_presets as kp
+
+        try:
+            n = len(kp.word_union(self.client.db))
+            self._cf_meter.set_text(f"{n} of {kp.WORD_CAP_B4} filter words in use")
+        except Exception:
+            pass
+
+    def _on_cf_preset_toggled(self, row, _pspec, preset):
+        from . import keyword_presets as kp
+        from . import shield_settings as cs
+
+        if getattr(self, "_cf_guard", False):
+            return
+        self._cf_guard = True
+        try:
+            if row.get_active():
+                ok, notice = kp.enable_preset(self.client.db, preset)
+                if not ok:
+                    row.set_active(False)  # B4 refusal: back OFF + notice
+                    self._cf_show_notice(notice)
+                    return
+                cs.shield_set("community-shield", True)
+                self._cf_show_notice("")
+            else:
+                kp.disable_preset(self.client.db, str(preset.get("d")))
+            self._cf_update_meter()
+            try:
+                self.client.emit("mute-sets-updated", "")
+            except Exception:
+                pass
+        finally:
+            self._cf_guard = False
+
+    def _cf_refresh_words(self):
+        words = sorted(self.client.db.get_mute_state().get("word") or ())
+        while (child := self._cf_word_listbox.get_first_child()) is not None:
+            self._cf_word_listbox.remove(child)
+        for word in words:
+            row = Adw.ActionRow(title=word)
+            btn = Gtk.Button(icon_name="user-trash-symbolic")
+            btn.set_valign(Gtk.Align.CENTER)
+            btn.add_css_class("flat")
+            btn.connect("clicked", self._on_cf_word_remove, word)
+            row.add_suffix(btn)
+            self._cf_word_listbox.append(row)
+        self._cf_update_meter()
+
+    def _on_cf_word_changed(self, entry):
+        from . import keyword_presets as kp
+
+        word = kp.normalize_word(entry.get_text())
+        warn = kp.SHORT_WORD_WARNING if kp.is_short_latin(word) else ""
+        self._cf_word_warn.set_text(warn)
+        self._cf_word_warn.set_visible(bool(warn))
+
+    def _on_cf_word_add(self, _entry):
+        from . import keyword_presets as kp
+
+        raw = self._cf_word_entry.get_text().strip()
+        word = kp.normalize_word(raw)
+        if not word:
+            if raw:
+                self._cf_word_entry.add_css_class("error")
+            return
+        self._cf_word_entry.remove_css_class("error")
+        state = self.client.db.get_mute_state()
+        words = set(state.get("word") or ())
+        words.add(word)
+        state["word"] = sorted(words)
+        self.client.db.set_mute_state(state)
+        try:
+            self.client.publish_mute_list()  # 10000 + mute-list-updated
+        except Exception:
+            pass
+        self._cf_word_entry.set_text("")
+        self._cf_refresh_words()
+
+    def _on_cf_word_remove(self, _btn, word):
+        state = self.client.db.get_mute_state()
+        words = set(state.get("word") or ())
+        words.discard(word)
+        state["word"] = sorted(words)
+        self.client.db.set_mute_state(state)
+        try:
+            self.client.publish_mute_list()
+        except Exception:
+            pass
+        self._cf_refresh_words()
+
+    def _on_cf_add_npub(self, _btn):
+        from . import shield_settings as cs
+
+        text = self._cf_npub_entry.get_text().strip()
+        if self.client.add_shared_lists_by_author(text):
+            # Adding a shared list is an explicit opt-in: open the gate.
+            cs.shield_set("community-shield", True)
+            self._cf_npub_entry.set_text("")
+            self._cf_npub_entry.remove_css_class("error")
+        else:
+            self._cf_npub_entry.add_css_class("error")
+
+    def _on_cf_add_coord(self, _btn):
+        from . import shield_settings as cs
+
+        val = self._cf_coord_entry.get_text().strip()
+        if self.client.add_subscribed_mute_set(val):
+            cs.shield_set("community-shield", True)
+            self._cf_coord_entry.set_text("")
+            self._cf_coord_entry.remove_css_class("error")
+        else:
+            self._cf_coord_entry.add_css_class("error")
 
     def _build_feed_filter_group(self, page):
         """GNOSTR-CWFILTER: global-feed content gates (both default ON):
