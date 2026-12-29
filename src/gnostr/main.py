@@ -2070,8 +2070,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.feed_view.refilter()
 
     def on_word_reveal_toggle(self):
-        """keyword-filter-v1 §8: the reveal chip was tapped. The flag already
-        flipped in shield_settings (session-only, never persisted); rebind
+        """keyword-filter-v1 §8: the filter toggle (sidebar network status
+        area, FILTER-ICON) was tapped. The flag already flipped in
+        shield_settings (session-only, never persisted); rebind
         the current feed so word-hit rows page back in under the relaxed
         query (p/e/t hits stay excluded). switch_feed re-reads
         _shield_hide_muted() per page, so no source plumbing is needed."""
@@ -2084,8 +2085,9 @@ class MainWindow(Adw.ApplicationWindow):
         # GNOSTR-CURATE-P1: the raw/filtered pill only applies to the Global
         # Feed with scoring active (label mirrors the session flag).
         self.feed_view.update_raw_pill()
-        # keyword-filter-v1 §8: reveal chip counts are per-feed-scope.
-        self.feed_view.update_filter_chip()
+        # keyword-filter-v1 §8 / FILTER-ICON: reveal counts are
+        # per-feed-scope; pushed to the sidebar network status area.
+        self.feed_view.update_filter_toggle()
         # Every feed is model-driven (infinite-scroll phase 1): FeedModel
         # owns the window, keyset cursors, and live buffer for following,
         # global and me alike — the FeedSource picks the DB query per kind.

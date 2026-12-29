@@ -128,8 +128,8 @@ class _FakeFeedView:
         # GNOSTR-CURATE-P1: pill refresh is out of scope for these tests —
         # silent no-op (the exact-match call assertions must not see it).
         self.update_raw_pill = lambda: None
-        # KWV1-UI: reveal-chip refresh likewise out of scope here.
-        self.update_filter_chip = lambda: None
+        # FILTER-ICON: reveal-toggle push likewise out of scope here.
+        self.update_filter_toggle = lambda: None
 
     # surface used by MainWindow (the real end_feed needs model/db plumbing;
     # the EMPTYFEED-relevant half — detach + restore — is reproduced exactly)
