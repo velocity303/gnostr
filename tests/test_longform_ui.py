@@ -55,6 +55,11 @@ _MAIN = os.path.normpath(
         os.path.dirname(os.path.abspath(__file__)), "..", "src", "gnostr", "main.py"
     )
 )
+_CLIENT = os.path.normpath(
+    os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), "..", "src", "gnostr", "client.py"
+    )
+)
 
 
 def _src(path):
@@ -982,6 +987,85 @@ def test_gate_never_opens_new_req():
                        "request_backfill", "open_article_section",
                        "connect_all"):
             assert banned not in seg, f"{banned!r} must not appear in {fn}"
+
+
+# --- fresh-DB reveal probe (fix 2026-12-29) --------------------------------
+# The DB-evidence gate above can never open on a new device (30023s arrive
+# only via the section sub, which needs the row visible first). The probe is
+# the separate, relay-backed reveal path; the gate methods stay DB-only.
+
+
+def test_probe_article_evidence_arms_once_and_reveals():
+    probe = _class_method(_MAIN, "MainWindow", "_probe_article_evidence",
+                          dict(_NS))
+    fake = MagicMock()
+    fake.pub_key = SELF
+    fake._articles_probe_armed = False
+    fake.db.get_following_list.return_value = [PUB]
+    probe(fake)
+    fake.client.probe_article_evidence.assert_called_once()
+    args = fake.client.probe_article_evidence.call_args[0]
+    assert args[0] == [PUB]
+    # Callback reveals the row and tolerates the ok=False settle shape.
+    cb = args[1]
+    cb(False)
+    fake.sidebar.set_articles_visible.assert_not_called()
+    cb(True)
+    fake.sidebar.set_articles_visible.assert_called_once_with(True)
+    # Armed flag: a second trigger (e.g. follow churn) never re-REQs.
+    assert fake._articles_probe_armed is True
+    probe(fake)
+    fake.client.probe_article_evidence.assert_called_once()
+
+
+def test_probe_article_evidence_inert_without_login_or_follows():
+    probe = _class_method(_MAIN, "MainWindow", "_probe_article_evidence",
+                          dict(_NS))
+    # Not logged in -> no DB touch, no REQ.
+    fake = MagicMock()
+    fake.pub_key = None
+    probe(fake)
+    fake.db.get_following_list.assert_not_called()
+    fake.client.probe_article_evidence.assert_not_called()
+    # Logged in but following nobody -> no REQ, stays unarmed (a later
+    # follow change must still be able to probe).
+    fake2 = MagicMock()
+    fake2.pub_key = SELF
+    fake2._articles_probe_armed = False
+    fake2.db.get_following_list.return_value = []
+    probe(fake2)
+    fake2.client.probe_article_evidence.assert_not_called()
+    assert fake2._articles_probe_armed is False
+
+
+def test_client_probe_article_evidence_shape():
+    """Relay economy: the probe is ONE one-shot REQ (limit=1, kinds=[30023],
+    authors capped), attributed via watch_sub so hits never reach the feed."""
+    src = _src(_CLIENT)
+    tree = ast.parse(src)
+    fn = None
+    for cls in tree.body:
+        if isinstance(cls, ast.ClassDef):
+            for n in cls.body:
+                if isinstance(n, ast.FunctionDef) and n.name == "probe_article_evidence":
+                    fn = n
+    assert fn is not None, "NostrClient.probe_article_evidence missing"
+    seg = ast.get_source_segment(src, fn)
+    assert '"kinds": [30023]' in seg
+    assert '"limit": 1' in seg
+    assert "[:300]" in seg  # authors cap
+    assert "self.watch_sub(" in seg
+    assert "self.request_once(" in seg
+    assert "open_article_section" not in seg  # never opens the live sub
+
+
+def test_probe_wired_into_login_and_follow_change():
+    """Both triggers reference the probe through the guarded getattr shape;
+    the login path defers it via GLib.idle_add like the gate above."""
+    login = _main_body("perform_login")
+    assert "_probe_article_evidence" in login
+    contacts = _main_body("on_contacts_updated")
+    assert "_probe_article_evidence" in contacts
 
 
 def test_live_quote_handler_reveals_gate_for_30023():

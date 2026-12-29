@@ -6850,6 +6850,33 @@ class NostrClient(GObject.Object):
                 r.close_sub(sub_id)
         self._longform_section_subs.clear()
 
+    def probe_article_evidence(self, authors, callback):
+        """Articles-row reveal probe (fix 2026-12-29): the DB-evidence gate
+        can never open on a fresh install because 30023s only arrive through
+        the section sub, which requires the row to be visible first. One
+        bounded one-shot REQ settles it: the newest 1 article (30023) from
+        any followed author within the last 90 days, read-role relays only.
+        Fires callback(True) once on the first hit via the per-sub collector
+        (watch_sub self-cleans at EOSE); no hit -> no callback (the reveal is
+        one-way and the caller arms the probe once per login)."""
+        authors = [a for a in (authors or []) if a][:300]
+        if not authors:
+            return
+        sub_id = nip01_sub_id("artprobe-" + os.urandom(8).hex())
+        fired = []
+
+        def _hit(ev):
+            if not fired:
+                fired.append(ev)
+                GLib.idle_add(callback, True)
+
+        self.watch_sub(sub_id, _hit)
+        since = int(time.time()) - 90 * 86400
+        self.request_once(
+            sub_id, [{"kinds": [30023], "authors": authors, "limit": 1,
+                      "since": since}]
+        )
+
     # Opt-in goals section (NIP-75 kind 9041, nipw2026-11-zap-goals-v1).
     # Same posture as the article section above: its own live REQ, never a
     # broadening of the kind-1 feed subs (agentic-flood posture). The

@@ -1806,6 +1806,33 @@ class MainWindow(Adw.ApplicationWindow):
         except Exception:
             pass
 
+    def _probe_article_evidence(self):
+        """Fresh-DB reveal (fix 2026-12-29): the DB-evidence gate is dead
+        code on a new device — 30023s only arrive via the section sub, which
+        needs the row visible first (chicken-and-egg). One bounded probe REQ
+        per login (client.probe_article_evidence) settles it against the
+        relays directly. The gate methods stay DB-only
+        (test_gate_never_opens_new_req); this is a separate, armed-once path.
+        """
+        try:
+            if getattr(self, "_articles_probe_armed", False) or not self.pub_key:
+                return
+            following = list(self.db.get_following_list(self.pub_key) or [])
+            if not following:
+                return
+            self._articles_probe_armed = True
+
+            def _reveal(ok):
+                try:
+                    if ok and self.sidebar:
+                        self.sidebar.set_articles_visible(True)
+                except Exception:
+                    pass
+
+            self.client.probe_article_evidence(following, _reveal)
+        except Exception:
+            pass
+
     def _refresh_goals_row(self):
         """Opt-in Goals row gate (NIPW1123-P3).
 
@@ -1868,6 +1895,12 @@ class MainWindow(Adw.ApplicationWindow):
             refresh = getattr(self, "_refresh_articles_row", None)
             if callable(refresh):
                 refresh()
+            # Fresh-DB reveal: a new follow may be a 30023 author the local
+            # DB knows nothing about. Armed-once guard keeps this at one
+            # probe REQ per login.
+            probe = getattr(self, "_probe_article_evidence", None)
+            if callable(probe):
+                probe()
             # NIPW1123-P3: same re-evaluation for the Goals row gate.
             refresh_goals = getattr(self, "_refresh_goals_row", None)
             if callable(refresh_goals):
@@ -2280,6 +2313,12 @@ class MainWindow(Adw.ApplicationWindow):
         refresh = getattr(self, "_refresh_articles_row", None)
         if callable(refresh):
             GLib.idle_add(refresh)
+        # Fresh-DB reveal (fix 2026-12-29): one bounded 30023 probe REQ per
+        # login so a new device can discover the section at all (the DB gate
+        # above stays evidence-only).
+        probe = getattr(self, "_probe_article_evidence", None)
+        if callable(probe):
+            GLib.idle_add(probe)
         # NIPW1123-P3: same login-time evidence scan for the Goals row.
         refresh_goals = getattr(self, "_refresh_goals_row", None)
         if callable(refresh_goals):
