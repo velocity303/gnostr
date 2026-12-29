@@ -2,6 +2,7 @@
 
 - **Status:** v1 — spec candidate. No code on this card; §8 checklists are the cut lines for impl cards.
 - **Rev 2 (2026-12-21):** §3.1 gate amended to compare the tag *base* (`-rcN` stripped) against `__version__`; §2.2 clarified (mirror holds the base version only). Fixes the rev-1 contradiction between §2.1 rc promotion ("same commit, never re-cut") and the literal-equality gate, which reddened one leg of every rc→final promotion (REL-R1 review finding, kanban t_a2ee5be4 / t_30576030). No behavior change for plain `vX.Y.Z` tags.
+- **Rev 3 (2026-12-28, VER-SYNC card t_072729e9):** §2.3 amended — the bundle-carried `/app/share/gnostr/VERSION` file is now the FIRST version source. The canonical `scripts/deploy_gnostr.sh` (copy landed in the repo) stamps the repo-root VERSION with `git describe --tags --always --dirty` before every lab build; the release workflow writes the exact tag; meson installs the file when present. `dialogs.app_version()` precedence: VERSION file → `get_application_version()` → `__version__`.
 - **Author:** researcher (miku), 2026-12-21. Source: WATCH-RELEASES kanban card (James 2026-12-20, nostr-watch digest 2026-12-21).
 - **Claim under test:** gnostr's distribution bottleneck is not store listings — it is *release consistency* (version truth, mirror parity, public reachability). The Android-native channels the digest celebrated (Zapstore, Obtainium) do not accept a Flatpak app; the mobile-Linux port of that pattern is a one-tap `.flatpakref` + a human-key-gated release train.
 
@@ -67,6 +68,8 @@ The **tag is authoritative**. `src/gnostr/__init__.py::__version__` is the in-re
 
 ### §2.3 App-visible version
 Release job writes `"x-app-version": "<X.Y.Z>"` into the manifest copy it builds from (build-time only, not committed). About-dialog reads `Gio.Application.get_application_version()`, falling back to `__version__`. One-line app change; impl card R1.
+
+**Rev 3 amendment (VER-SYNC):** precedence is now (1) the bundle file `/app/share/gnostr/VERSION` — meson installs the repo-root VERSION when present; `scripts/deploy_gnostr.sh` generates it with `git describe --tags --always --dirty` (e.g. `v0.3.0-245-gabd16a1`, `-dirty` suffix when unclean) so lab installs show the exact built commit, and the release workflow writes the exact tag so a tagged release shows exactly `X.Y.Z`; (2) `Gio.Application.get_application_version()`; (3) `__version__`. Missing/empty/unreadable VERSION files fall through cleanly. Single source of truth = git describe at build time.
 
 ### §2.4 Cadence
 - **Train:** release when a milestone on `main` completes, with a **monthly fallback** — if ≥4 weeks passed since the last release and ≥1 user-visible merged PR exists, cut a release.

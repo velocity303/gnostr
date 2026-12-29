@@ -2,7 +2,7 @@
 gnostr - A native Linux Nostr client.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"
 
 # Import profile_nips FIRST — it's stdlib-only (no package deps), so importing
 # it before client/dialogs/etc. avoids the partial-initialization window where

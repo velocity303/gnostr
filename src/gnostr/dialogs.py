@@ -50,17 +50,36 @@ def _do_remove_nwc(window):
     run_off_main(NWCUriManager.delete_uri, done)
 
 
-def app_version(app=None):
-    """Release-pipeline-v1 §2.3: the version the About dialog shows.
+def app_version(app=None, version_file="/app/share/gnostr/VERSION"):
+    """Release-pipeline-v1 §2.3 (VER-SYNC amendment): the version Settings /
+    About show — it mirrors the actual build artifact. Precedence:
 
-    Prefers ``Gio.Application.get_application_version()`` — the release
-    build injects ``x-app-version`` into the flatpak metadata (§3.4), and
-    anything that surfaces it onto the application object lands here for
-    free — falling back to the in-repo ``__version__`` mirror, which the
-    CI version gate (§3.1) keeps equal to the tag for every released
-    build. Lazy import of ``__version__`` avoids any package-init ordering
-    question (dialogs is imported from main, which __init__ imports).
+    1. ``version_file`` — the VERSION baked into the bundle (meson installs
+       the repo-root VERSION beside the modules as /app/share/gnostr/VERSION;
+       the canonical deploy script stamps it with
+       ``git describe --tags --always --dirty`` and the release workflow
+       writes the exact tag). Missing, empty, or unreadable files fall
+       through cleanly.
+    2. ``Gio.Application.get_application_version()`` — anything that surfaces
+       a version onto the application object lands here for free (the §3.4
+       ``x-app-version`` ostree metadata is not readable from inside the
+       sandbox, so this only serves embedders that set it explicitly).
+    3. The in-repo ``__version__`` mirror, which the CI version gate (§3.1)
+       keeps equal to the tag for every released build. Lazy import of
+       ``__version__`` avoids any package-init ordering question (dialogs is
+       imported from main, which __init__ imports).
+
+    ``version_file`` is injectable so tier-1 tests can point it at a tmp
+    file; the literal default is evaluated at def time, keeping
+    ast-extraction harnesses free of module-level constant requirements.
     """
+    try:
+        with open(version_file, encoding="utf-8") as fh:
+            v = fh.read().strip()
+        if v:
+            return v
+    except OSError:
+        v = None  # missing / unreadable: next precedence
     try:
         if app is None:
             app = Gio.Application.get_default()
