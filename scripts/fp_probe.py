@@ -47,7 +47,8 @@ ALLOWLIST_PATH = os.path.join(WORDLISTS, "fp-allowlist.json")
 MAX_ACCIDENTAL = 3  # >=3 accidental hits fails publication (spec §10)
 MIN_LETTERS = 5  # §3.4: >=5 letters or anchored
 
-# English inflectional suffixes: "dildos" containing "dildo" is the same word.
+# English inflectional suffixes: "fakebadwords" containing "fakebadword" is
+# the same word.
 _EN_SUFFIXES = {"s", "es", "ed", "ing", "er", "ers", "est", "ly", "y", "ies", "d"}
 # Arabic function letters attach as prefixes (spec §3.1); stripping the chain
 # back to w proves the hit is the same word with prefixes, not a foreign word.

@@ -200,9 +200,11 @@ prevented. **Defaults stay OFF; the wizard surfaces the choice.**
 
 ### 6.1 Preset inventory (v1)
 
-Two in-tree presets, `data/wordlists/`:
-- `sexual-content-v1.json` — explicit sexual terms incl. Arabic (اباحية،
-  إباحية، دعارة …); plain-language description: "Blocks posts with explicit
+Two in-tree presets, `data/wordlists/` (superseded by curator-key-ops-v1 §7:
+word files are now generated at build time and no longer live in the tree;
+example words that were listed here were scrubbed with them):
+- `sexual-content-v1.json` — explicit sexual terms incl. Arabic;
+  plain-language description: "Blocks posts with explicit
   sexual words. Teen-safety list; does not block nudity-free romance."
 - `slurs-v1.json` — ethnic/homophobic/trans slurs, EN + AR; description:
   "Blocks hate slurs. Written words only — it cannot catch every insult."

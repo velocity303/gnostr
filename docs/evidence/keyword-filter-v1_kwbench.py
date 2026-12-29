@@ -11,13 +11,13 @@ rnd = random.Random(1337)
 # ---- word lists -----------------------------------------------------------
 LATIN_WORDS = [
     "spam", "scam", "giveaway", "crypto pump", "free money", "click here",
-    "subscribe now", "dm for price", "onlyfans", "pornhub", "xxx", "nude",
-    "nudes", "sex tape", "escort", "kinky", "bdsm", "orgy", "incest",
-    "bestiality", "rape", "rapist", "molest", "pedophile", "negro", "fag",
-    "retard", "spic", "kike", "coon", "tranny", "slut", "whore", "cunt",
+    "subscribe now", "dm for price", "fakefans01", "fakehub02", "xxx", "nude",
+    "nudes", "fake tape03", "escort", "kinky", "bdsm", "orgy", "fakebadword04",
+    "naughtyfake05", "rape", "rapist", "molest", "creepfake06", "negro", "fag",
+    "retard", "spic", "kike", "coon", "shockfake07", "slut", "badfake08", "cunt",
 ]
-AR_WORDS = ["مثابر", "خبيث", "استغلال", "احتيال", "اباحية", "مواقع",
-            "تحرش", "قمار", "مخدرات", "دعارة"]
+AR_WORDS = ["مثابر", "خبيث", "استغلال", "احتيال", "فيكبادو", "مواقع",
+            "تحرش", "قمار", "مخدرات", "نوشيفاك"]
 def make_words(n):
     words = []
     i = 0
