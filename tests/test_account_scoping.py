@@ -239,3 +239,22 @@ def test_purge_account_removes_config_bucket(tmp_path):
     data = json.load(open(c.config_file))
     assert PK_A not in data.get("accounts", {})
     assert PK_B in data["accounts"]
+
+
+def test_switch_roundtrip_keeps_both_buckets():
+    # multi-account-switching-v1 §Tests: an A->B->A round-trip keeps both
+    # accounts' buckets (and registry rows) intact — switching never wipes
+    # the account you switch away from.
+    c = FakeClient()
+    c.set_keys(PK_A, None)
+    c.add_relay_entry("wss://a-only.example")
+    c.set_keys(PK_B, None)
+    c.add_relay_entry("wss://b-only.example")
+    c.set_keys(PK_A, None)
+    urls_a = {e["url"] for e in c.relay_entries}
+    assert "wss://a-only.example" in urls_a
+    assert "wss://b-only.example" not in urls_a
+    data = json.load(open(c.config_file))
+    assert PK_A in data["accounts"] and PK_B in data["accounts"]
+    assert PK_A in data["accounts_registry"] and PK_B in data["accounts_registry"]
+    assert data["current_account"] == PK_A

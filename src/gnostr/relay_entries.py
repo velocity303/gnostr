@@ -68,7 +68,13 @@ def normalize_entry(raw):
     if not url:
         return None
     roles = normalize_roles(raw.get("roles")) or list(DEFAULT_ROLES)
-    return {"url": url, "roles": roles, "enabled": bool(raw.get("enabled", True))}
+    entry = {"url": url, "roles": roles, "enabled": bool(raw.get("enabled", True))}
+    # multi-account-switching-v1 §C: `global` is a LOCAL flag (device state,
+    # same nature as search/sync — never a wire marker). It must survive
+    # normalization or a config reload silently un-flags the entry.
+    if raw.get("global"):
+        entry["global"] = True
+    return entry
 
 
 def normalize_entries(raw_list):
@@ -121,6 +127,11 @@ def relay10002_tags(entries):
     there). Parked (enabled=false) entries are not advertised."""
     tags = []
     for e in entries or []:
+        if e.get("global"):
+            # multi-account-switching-v1 §C: global entries are device state
+            # shared by every account — they must NEVER be advertised in an
+            # account's kind-10002 (the flag is local, never a wire marker).
+            continue
         if not e.get("enabled", True):
             continue
         roles = set(e.get("roles") or [])
@@ -218,7 +229,13 @@ def replace_from_profile(entries, urls):
     list (marker-parsed roles where the source carries them, else default
     roles, profile order). An empty/invalid profile list is a no-op — never
     wipe a working config on a failed fetch. Returns (added, removed) url
-    lists."""
+    lists.
+
+    multi-account-switching-v1 §C/§D: entries flagged `global` or carrying
+    the `sync` role are NEVER removed by a replace — they are local policy
+    (device state / explicit sync routing), not part of the account's
+    profile set. A profile url colliding with a preserved url is skipped
+    (the local entry keeps its roles)."""
     wanted = []
     seen = set()
     for e in coerce_items(urls):
@@ -228,8 +245,22 @@ def replace_from_profile(entries, urls):
             wanted.append(e)
     if not wanted:
         return ([], [])
+    preserved = [
+        e for e in entries or [] if e.get("global") or "sync" in (e.get("roles") or [])
+    ]
+    preserved_urls = {e["url"] for e in preserved}
     existing = {e["url"] for e in entries or []}
-    added = [e["url"] for e in wanted if e["url"] not in existing]
-    removed = [u for u in existing if u not in {e["url"] for e in wanted}]
-    entries[:] = [make_entry(e["url"], roles=e.get("roles") or None) for e in wanted]
+    added = [
+        e["url"]
+        for e in wanted
+        if e["url"] not in existing and e["url"] not in preserved_urls
+    ]
+    removed = [u for u in existing if u not in seen and u not in preserved_urls]
+    rebuilt = list(preserved)
+    rebuilt.extend(
+        make_entry(e["url"], roles=e.get("roles") or None)
+        for e in wanted
+        if e["url"] not in preserved_urls
+    )
+    entries[:] = rebuilt
     return (added, removed)
