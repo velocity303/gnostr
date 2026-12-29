@@ -1,0 +1,60 @@
+{
+  "A_house_single_verify": {
+    "events": 2048,
+    "verified_ok": 2048,
+    "burst_s": 29.5625,
+    "events_per_s": 69.3,
+    "us_per_event": 14434.8
+  },
+  "B_house_batch_256": {
+    "events": 2048,
+    "verified_ok": 8,
+    "burst_s": 13.4628,
+    "events_per_s": 152.1,
+    "us_per_event": 6573.6
+  },
+  "B_house_batch_512": {
+    "events": 2048,
+    "verified_ok": 4,
+    "burst_s": 12.8081,
+    "events_per_s": 159.9,
+    "us_per_event": 6254.0
+  },
+  "B_house_batch_1024": {
+    "events": 2048,
+    "verified_ok": 2,
+    "burst_s": 12.5054,
+    "events_per_s": 163.8,
+    "us_per_event": 6106.1
+  },
+  "B_house_batch_2048": {
+    "events": 2048,
+    "verified_ok": 1,
+    "burst_s": 12.2965,
+    "events_per_s": 166.6,
+    "us_per_event": 6004.2
+  },
+  "D_ctypes_libsecp256k1": {
+    "events": 2048,
+    "verified_ok": 2048,
+    "burst_s": 0.8725,
+    "events_per_s": 2347.3,
+    "us_per_event": 426.0
+  },
+  "D_sanity_reject": true,
+  "E_gil_idle": {
+    "tick_median_ms": 0.51,
+    "tick_p95_ms": 0.58,
+    "tick_max_ms": 1.5
+  },
+  "E_gil_house_purepython_batch": {
+    "tick_median_ms": 0.97,
+    "tick_p95_ms": 6.76,
+    "tick_max_ms": 8.34
+  },
+  "E_gil_ctypes_libsecp256k1": {
+    "tick_median_ms": 0.96,
+    "tick_p95_ms": 6.95,
+    "tick_max_ms": 26.12
+  }
+}
