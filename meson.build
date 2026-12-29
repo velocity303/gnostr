@@ -119,6 +119,13 @@ if pytest_prog.found()
   # BADGES (spec badges-ux-v1): NIP-58 fetch dedupe, chip ladder, dialogs.
   test('test_badges', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_badges.py'], env: test_env, timeout: 120)
   test('test_relay_roles_client', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_relay_roles_client.py'], env: test_env, timeout: 120)
+  # MULTI-ACCOUNT-V1 (spec multi-account-switching-v1 §A-§D): AccountKey
+  # keyring slots + legacy migration, account registry / current_account,
+  # global relays (device state), relay push/pull around account switch.
+  test('test_multi_account_keyring', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_multi_account_keyring.py'], env: test_env, timeout: 120)
+  test('test_account_registry', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_account_registry.py'], env: test_env, timeout: 120)
+  test('test_global_relays', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_global_relays.py'], env: test_env, timeout: 120)
+  test('test_account_switch', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_account_switch.py'], env: test_env, timeout: 120)
   test('test_outbox', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_outbox.py'], env: test_env, timeout: 120)
   # THREAD-TRUNC regression lives in test_feed_collapse (util.collapse is
   # the single token-safe truncation helper for hero + feed).

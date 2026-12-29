@@ -315,6 +315,16 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
     # -- Relays page (spec §B.2) ---------------------------------------------
 
     def _build_relay_page(self):
+        # multi-account-switching-v1 §E: device-level relays shared by every
+        # account. The never-disabled-on-switch guarantee lives in
+        # relay_entries (global entries live outside the account buckets);
+        # this section surfaces that flag. Hidden while no global entries.
+        self.global_relay_group = Adw.PreferencesGroup(
+            title="Global relays",
+            description="Shared by every account on this device.",
+        )
+        self.global_relay_group.set_visible(False)
+        self.relays_page.add(self.global_relay_group)
         self.relay_group = Adw.PreferencesGroup(title=vocab.text("relays_page_title"))
         vocab.attach(self.relay_group, "relays_page_title")
         self.relays_page.add(self.relay_group)
@@ -449,7 +459,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             if getattr(w["row"], "get_expanded", lambda: False)()
         }
         for w in self.relay_rows.values():
-            self.relay_group.remove(w["row"])
+            w.get("group", self.relay_group).remove(w["row"])
         self.relay_rows.clear()
         # lift the Add row out; it goes back last
         self.relay_group.remove(self.add_relay_row)
@@ -465,8 +475,12 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             row = self._build_relay_row(url, entry, proxy_enabled, tor_reachable)
             if url in open_urls:
                 row.set_expanded(True)
-            self.relay_group.add(row)
+            # §E: global entries render in their own clearly-marked section.
+            grp = self.global_relay_group if entry.get("global") else self.relay_group
+            self.relay_rows[url]["group"] = grp
+            grp.add(row)
         self.relay_group.add(self.add_relay_row)
+        self.global_relay_group.set_visible(any(bool(e.get("global")) for e in items))
         self._refresh_seed_rows()
 
     def _refresh_seed_rows(self):
@@ -520,6 +534,19 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         en.connect("notify::active", self._on_enabled_toggled, url)
         row.add_row(en)
         widgets["switches"]["enabled"] = en
+
+        # multi-account-switching-v1 §E: 'Global' moves the entry to the
+        # device-level list shared by every account (rendered in the Global
+        # relays section above). The never-silently-disabled guarantee lives
+        # in relay_entries (global entries sit outside the account buckets);
+        # this row is the surface for that flag.
+        gl = Adw.SwitchRow(
+            title="Global", subtitle="Shared by every account on this device"
+        )
+        gl.set_active(bool(entry.get("global")))
+        gl.connect("notify::active", self._on_global_toggled, url)
+        row.add_row(gl)
+        widgets["switches"]["global"] = gl
 
         # Visible role switches (spec relay-roles-v2 §4.1): read / write / dm.
         # Full-width rows, real labels, >=48px targets — no cryptic R/W/DM
@@ -647,6 +674,13 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
 
     def _on_enabled_toggled(self, switch, _pspec, url):
         self.client.set_relay_enabled(url, switch.get_active())
+
+    def _on_global_toggled(self, switch, _pspec, url):
+        # multi-account-switching-v1 §E: flip the device-level flag. The
+        # client moves the entry between the global list and the account
+        # bucket and re-schedules the account's kind-10002 (global entries
+        # are never advertised in it).
+        self.client.set_relay_global(url, switch.get_active())
 
     def _on_publish_result(self, *_a):
         self._update_details()
@@ -1777,8 +1811,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             (
                 "engage",
                 "Trending",
-                "Rises with replies, boosts, likes and zaps; fades over "
-                "half a day.",
+                "Rises with replies, boosts, likes and zaps; fades over " "half a day.",
             ),
             (
                 "pulse",
@@ -2191,13 +2224,16 @@ class LoginDialog(Adw.Window):
             )
             return
         if h and nostr_utils.get_public_key(h):
+            # multi-account-switching-v1 §E: keys live in per-account slots
+            # — the registry drives startup auto-unlock and the switcher.
             # A failed keyring save must NOT silently log in — the session
             # would work once and evaporate on restart (Librem 5 field bug:
             # "user interaction failed" from gnome-keyring was ignored).
-            if not KeyManager.save_key(h):
+            pub = nostr_utils.get_public_key(h)
+            if not KeyManager.save_key_for(pub, h):
                 self.error_label.set_text("Keyring save failed — key not persisted.")
                 return
-            self.client.set_keys(nostr_utils.get_public_key(h), h)
+            self.client.set_keys(pub, h)
             self.client.fetch_user_relays()
             self.client.fetch_own_mute_list()
             self.client.fetch_contacts()

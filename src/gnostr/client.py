@@ -2282,6 +2282,12 @@ class NostrClient(GObject.Object):
         self.config_file = os.path.join(
             GLib.get_user_config_dir(), "gnostr", "config.json"
         )
+        # Device state (spec multi-account-switching-v1 §B/§C): defaults so
+        # the attributes exist even when load_config early-returns (missing
+        # or corrupt config); load_config overwrites them.
+        self.accounts_registry = {}
+        self.current_account = None
+        self.global_relay_entries = []
         self.load_config()
         # Fresh install (no config yet): the default relays become entries
         # too, so the entry API always has a list to work with. Not saved
@@ -2297,6 +2303,12 @@ class NostrClient(GObject.Object):
     def load_config(self):
         self._config_payload = {}
         self._legacy_cfg = {}
+        # Device state (spec multi-account-switching-v1 §B/§C): reset first,
+        # then restore from config.json — the registry, the startup target
+        # and the global relay list are top-level and survive every switch.
+        self.accounts_registry = {}
+        self.current_account = None
+        self.global_relay_entries = []
         if os.path.exists(self.config_file):
             try:
                 with open(self.config_file, "r") as f:
@@ -2306,6 +2318,24 @@ class NostrClient(GObject.Object):
             if not isinstance(data, dict):
                 return
             self._config_payload = data
+            reg = data.get("accounts_registry")
+            if isinstance(reg, dict):
+                for k, v in reg.items():
+                    pk = str(k or "").strip().lower()
+                    if pk and isinstance(v, dict):
+                        self.accounts_registry[pk] = {
+                            "added_at": v.get("added_at"),
+                            "last_used": v.get("last_used"),
+                        }
+            cur = data.get("current_account")
+            if isinstance(cur, str) and cur.strip():
+                self.current_account = cur.strip().lower()
+            glob = gnostr.relay_entries.normalize_entries(
+                data.get("global_relay_entries")
+            )
+            for e in glob:
+                e["global"] = True
+            self.global_relay_entries = glob
             re_ = gnostr.relay_entries.normalize_entries(data.get("relay_entries"))
             if re_:
                 self.relay_entries = re_
@@ -2440,11 +2470,171 @@ class NostrClient(GObject.Object):
                     payload["settings_page"] = self.settings_page
                 if accounts:
                     payload["accounts"] = accounts
+            # Device state (spec multi-account-switching-v1 §B/§C): persisted
+            # regardless of which account is bound — unlike the accounts:<pk>
+            # buckets these survive logout and every account switch.
+            payload["accounts_registry"] = (
+                getattr(self, "accounts_registry", None) or {}
+            )
+            cur = getattr(self, "current_account", None)
+            if cur:
+                payload["current_account"] = cur
+            payload["global_relay_entries"] = (
+                getattr(self, "global_relay_entries", None) or []
+            )
             with open(self.config_file, "w") as f:
                 json.dump(payload, f)
             self._config_payload = payload
         except Exception:
             pass
+
+    # --- account registry (spec multi-account-switching-v1 §B) --------------
+    #
+    # Device-level roster of accounts seen on this install, persisted
+    # top-level in config.json. NO secrets and NO profile data — display
+    # fields come from the profiles table via list_accounts(). Unlike the
+    # accounts:<pk> buckets these survive logout and every switch.
+
+    def add_account(self, pubkey):
+        """Register an account (idempotent: an existing row is only touched).
+        Returns True when a new row was added."""
+        pubkey = (pubkey or "").strip().lower()
+        if not pubkey:
+            return False
+        reg = getattr(self, "accounts_registry", None)
+        if reg is None:
+            reg = {}
+            self.accounts_registry = reg
+        now = int(time.time())
+        if pubkey in reg:
+            reg[pubkey]["last_used"] = now
+            self.save_config()
+            return False
+        reg[pubkey] = {"added_at": now, "last_used": now}
+        self.save_config()
+        return True
+
+    def touch_account(self, pubkey):
+        """Refresh last_used (login / switch to an account)."""
+        pubkey = (pubkey or "").strip().lower()
+        reg = getattr(self, "accounts_registry", None) or {}
+        row = reg.get(pubkey)
+        if row is None:
+            return False
+        row["last_used"] = int(time.time())
+        self.save_config()
+        return True
+
+    def set_current_account(self, pubkey):
+        """Remember the startup target (spec §B). None clears it."""
+        pubkey = (pubkey or "").strip().lower() or None
+        if pubkey == getattr(self, "current_account", None):
+            return
+        self.current_account = pubkey
+        self.save_config()
+
+    def remove_account_row(self, pubkey):
+        """Drop the registry row (Remove account flow). Clears
+        current_account when it pointed at the removed account."""
+        pubkey = (pubkey or "").strip().lower()
+        reg = getattr(self, "accounts_registry", None) or {}
+        if pubkey not in reg:
+            return False
+        del reg[pubkey]
+        if getattr(self, "current_account", None) == pubkey:
+            self.current_account = None
+        self.save_config()
+        return True
+
+    def list_accounts(self):
+        """Registry rows joined with local profile metadata, most-recently
+        used first (spec §B). Display fields come from the profiles table
+        (kind-0), never from the registry itself."""
+        reg = getattr(self, "accounts_registry", None) or {}
+        db = getattr(self, "db", None)
+        out = []
+        for pub, row in reg.items():
+            item = {
+                "pubkey": pub,
+                "added_at": (row or {}).get("added_at"),
+                "last_used": (row or {}).get("last_used"),
+            }
+            get_profile = getattr(db, "get_profile", None)
+            if callable(get_profile):
+                try:
+                    profile = get_profile(pub)
+                except Exception:
+                    profile = None
+                if isinstance(profile, dict):
+                    for k in ("name", "display_name", "picture"):
+                        item[k] = profile.get(k)
+            out.append(item)
+        out.sort(key=lambda r: (-(r.get("last_used") or 0), -(r.get("added_at") or 0)))
+        return out
+
+    # --- global relays (spec multi-account-switching-v1 §C) -----------------
+    #
+    # `global` is a LOCAL entry flag (same nature as search/sync — never a
+    # wire marker). Global entries live in the device-level
+    # global_relay_entries list (top-level config.json), NOT in the bound
+    # account's bucket: logout/switch can never disable them because they
+    # are structurally outside the account state. The effective connection
+    # and routing set is always account entries ∪ global entries (dedupe by
+    # url, global wins) — relay_urls, connect_all and the role routers all
+    # see the merged set.
+
+    def _effective_relay_entries(self):
+        """Account entries ∪ global entries, order-preserving; a url present
+        in both lists uses the GLOBAL entry (its roles/enabled win)."""
+        account = self.__dict__.get("relay_entries")
+        glob = getattr(self, "global_relay_entries", None) or []
+        if not glob:
+            return account
+        if account is None:
+            return list(glob)
+        by_url = {e["url"]: e for e in glob}
+        account_urls = {e["url"] for e in account}
+        merged = [by_url.get(e["url"], e) for e in account]
+        merged.extend(e for e in glob if e["url"] not in account_urls)
+        return merged
+
+    def set_relay_global(self, url, flag):
+        """Move an entry between the account bucket and the device-level
+        global list (roles + enabled preserved). flag=True globalizes an
+        account entry; flag=False returns it to the account bucket.
+        Returns True when the entry moved."""
+        re_ = gnostr.relay_entries
+        url = str(url or "").strip().rstrip("/")
+        if not url:
+            return False
+        glob = getattr(self, "global_relay_entries", None)
+        if glob is None:
+            glob = []
+            self.global_relay_entries = glob
+        if getattr(self, "relay_entries", None) is None:
+            self.relay_entries = []
+        account = self.relay_entries
+        if flag:
+            entry = re_.entry_for(account, url)
+            if entry is None:
+                return False  # already global or unknown url
+            account.remove(entry)
+            entry.pop("global", None)
+            entry["global"] = True
+            glob.append(entry)
+        else:
+            entry = re_.entry_for(glob, url)
+            if entry is None:
+                return False
+            glob.remove(entry)
+            entry.pop("global", None)
+            account.append(entry)
+        self.save_config()
+        self.emit("relay-list-updated")
+        # The account's published 10002 changed either way: global entries
+        # are never advertised, account entries are.
+        self._schedule_relay_list_publish()
+        return True
 
     # --- relay entries: derived relay_urls + entry API (spec §A) -----------
     #
@@ -2468,12 +2658,19 @@ class NostrClient(GObject.Object):
         plain set assigned directly."""
         entries = self.__dict__.get("relay_entries")
         if entries is not None:
-            return set(gnostr.relay_entries.enabled_urls(entries))
+            # multi-account-switching-v1 §C: effective set = enabled account
+            # entries ∪ enabled global entries (dedupe by url, global wins).
+            _eff = getattr(self, "_effective_relay_entries", None)
+            eff = _eff() if callable(_eff) else entries
+            return set(gnostr.relay_entries.enabled_urls(eff))
         return self.__dict__.get("_relay_urls_fallback", set())
 
     @relay_urls.setter
     def relay_urls(self, urls):
         urls = set(urls or [])
+        # Global urls are device state (§C): a legacy set-assignment must
+        # never clone them into the account bucket.
+        urls -= {e["url"] for e in getattr(self, "global_relay_entries", None) or []}
         if self.__dict__.get("relay_entries") is not None:
             # Keep the entry model in sync: add missing, drop absent. Parked
             # entries survive — relay_urls only ever lists enabled urls, so
@@ -2549,9 +2746,9 @@ class NostrClient(GObject.Object):
         No cached doc = unknown capability; the user marked it search-role by
         hand, which is the explicit consent to tolerate unknown behavior."""
         re_ = gnostr.relay_entries
-        wanted = set(
-            re_.urls_for_role(getattr(self, "relay_entries", None) or [], "search")
-        )
+        _eff = getattr(self, "_effective_relay_entries", None)
+        _entries = _eff() if callable(_eff) else getattr(self, "relay_entries", None)
+        wanted = set(re_.urls_for_role(_entries or [], "search"))
         out = {}
         for u, r in self.active_relays.items():
             if u not in wanted:
@@ -2882,6 +3079,7 @@ class NostrClient(GObject.Object):
         """Debounced kind-10002 re-publish (same pattern as today's relay
         add/remove): a burst of UI mutations lands one event. Falls back to
         an immediate publish when no main loop can arm the timer."""
+        self._relay_list_dirty = True
         timer = getattr(self, "_relay_list_timer", None)
         if timer is not None:
             try:
@@ -2899,8 +3097,27 @@ class NostrClient(GObject.Object):
 
     def _publish_relay_list_now(self):
         self._relay_list_timer = None
+        self._relay_list_dirty = False
         self.publish_relay_list()
         return False
+
+    def flush_relay_list_publish(self):
+        """Force the debounced kind-10002 publish immediately when dirty
+        (spec multi-account-switching-v1 §D push / R2). The switch/logout
+        flow calls this BEFORE set_keys(None, None) — after unbind there is
+        no signer left to publish with. Returns True when an event went out."""
+        timer = getattr(self, "_relay_list_timer", None)
+        if timer is not None:
+            try:
+                GLib.source_remove(timer)
+            except Exception:
+                pass
+            self._relay_list_timer = None
+        if not getattr(self, "_relay_list_dirty", False):
+            return False
+        self._relay_list_dirty = False
+        self.publish_relay_list()
+        return True
 
     def set_keys(self, pub, priv):
         self.my_pubkey = pub
@@ -2925,6 +3142,20 @@ class NostrClient(GObject.Object):
                 traceback.print_exc()
         try:
             self._apply_account_config(pub)
+        except Exception:
+            traceback.print_exc()
+        # multi-account-switching-v1 §B/§D: sign-in registers/touches the
+        # registry row, remembers the startup target, and arms the §D pull
+        # (own kind-10002 replace-fetch on the first relay CONNECTED edge).
+        # Runs AFTER _apply_account_config so save_config writes the NEW
+        # account's bucket, never the previous account's relay set.
+        try:
+            if pub:
+                self.add_account(pub)
+                self.set_current_account(pub)
+                self._relay_pull_pending = True
+            else:
+                self._relay_pull_pending = False
         except Exception:
             traceback.print_exc()
         # P2 (#15): signing goes through a SignerBackend. A local key wraps
@@ -3046,7 +3277,11 @@ class NostrClient(GObject.Object):
             # list directly (same __dict__ lookup as the relay_urls
             # property); fall back to the legacy set only when no entry
             # model exists (legacy fakes / pre-migration).
-            entries = self.__dict__.get("relay_entries")
+            # multi-account-switching-v1 §C: the effective set is account
+            # entries ∪ global entries (global wins on url collisions), so
+            # global relays connect for every account.
+            _eff = getattr(self, "_effective_relay_entries", None)
+            entries = _eff() if callable(_eff) else self.__dict__.get("relay_entries")
             if entries:
                 urls = gnostr.relay_entries.enabled_urls(entries)
             else:
@@ -3812,7 +4047,11 @@ class NostrClient(GObject.Object):
         with entries present the routing is strict (acceptance criterion 2:
         a write-only relay receives no REQs, a read-only relay no EVENTs)."""
         active = self.active_relays
-        entries = getattr(self, "relay_entries", None)
+        # §C: role routing sees the merged account ∪ global entry set
+        # (getattr guard: harness fakes ast-bind single methods and may
+        # lack the merge helper — fall back to the raw account list).
+        _eff = getattr(self, "_effective_relay_entries", None)
+        entries = _eff() if callable(_eff) else getattr(self, "relay_entries", None)
         if not entries:
             out = dict(active)
         else:
@@ -3881,7 +4120,8 @@ class NostrClient(GObject.Object):
         # size backstops (a list-guard-sharded plan passes 4 by construction).
         # A relay the sentinel will not take this event from never sees it.
         targets = self._write_relays()
-        entries = getattr(self, "relay_entries", None)
+        _eff = getattr(self, "_effective_relay_entries", None)
+        entries = _eff() if callable(_eff) else getattr(self, "relay_entries", None)
         if entries and event.get("kind") in gnostr.relay_entries.SYNC_FAMILY_KINDS:
             sync_urls = gnostr.relay_entries.urls_for_role(entries, "sync")
             if sync_urls:
@@ -4541,7 +4781,12 @@ class NostrClient(GObject.Object):
             # NIP-65 read/write markers per entry roles (spec §A).
             tags = gnostr.relay_entries.relay10002_tags(entries)
         else:
-            tags = [["r", u] for u in self.relay_urls]
+            # Legacy fallback (no entry model): still never advertise global
+            # urls (§C) — relay_urls is the merged effective set here.
+            glob_urls = {
+                e["url"] for e in getattr(self, "global_relay_entries", None) or []
+            }
+            tags = [["r", u] for u in self.relay_urls if u not in glob_urls]
         event = {
             "pubkey": self.my_pubkey,
             "created_at": int(time.time()),
@@ -7192,6 +7437,17 @@ class NostrClient(GObject.Object):
         # reach _handle_status via GLib.idle_add from the socket thread).
         if status.status == "CONNECTED":
             self.emit("relay-connected", url)
+            # multi-account-switching-v1 §D pull (R3): the first CONNECTED
+            # edge after a login/switch fetches the account's own kind-10002
+            # and REPLACES the account bucket (global entries live in the
+            # separate device list; sync-role entries survive the replace).
+            # One-shot per set_keys; a failed/empty fetch is a no-op via the
+            # replace_from_profile guard.
+            if getattr(self, "_relay_pull_pending", False) and getattr(
+                self, "my_pubkey", None
+            ):
+                self._relay_pull_pending = False
+                self.fetch_user_relays(replace=True)
             # GNOSTR-ZAPFETCH: kind-0 lookups deferred while no relay was
             # active go out now (main thread; fetch_profile is non-blocking
             # and re-checks the TTL itself).

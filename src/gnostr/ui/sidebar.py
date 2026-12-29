@@ -3,7 +3,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gtk
+from gi.repository import Adw, Gtk, Pango
 
 from .. import vocab
 
@@ -107,6 +107,31 @@ class Sidebar(Gtk.Box):
 
         self.append(self.menu_list)
         self.append(Gtk.Box(vexpand=True))
+
+        # Account switcher (multi-account-switching-v1 §E): the signed-in
+        # identity as a MenuButton above the footer. The popover lists every
+        # registry account (tap = switch) plus Add account / Log out, and is
+        # rebuilt on every open so it can never show a stale registry. Built
+        # full-width so it stays tappable at phone width (~360 px).
+        self.account_button = Gtk.MenuButton()
+        self.account_button.set_hexpand(True)
+        self.account_button.add_css_class("flat")
+        self.account_button.set_tooltip_text("Switch account")
+        _acct = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.account_avatar = Gtk.Image.new_from_icon_name("avatar-default-symbolic")
+        self.account_name = Gtk.Label(label="Account")
+        self.account_name.set_ellipsize(Pango.EllipsizeMode.END)
+        self.account_name.set_hexpand(True)
+        self.account_name.set_xalign(0)
+        _acct.append(self.account_avatar)
+        _acct.append(self.account_name)
+        self.account_button.set_child(_acct)
+        self.account_popover = Gtk.Popover()
+        self.account_popover.set_child(Gtk.Box())
+        self.account_button.set_popover(self.account_popover)
+        self.account_button.connect("toggled", self._on_account_button_toggled)
+        self._account_rows = {}  # ActionRow -> pubkey (popover is rebuilt often)
+        self.append(self.account_button)
 
         # Connected remote signer (NIP-46, P2 #15) — hidden unless a bunker
         # backend is active. Shows which signer holds the key + disconnect.
@@ -286,6 +311,116 @@ class Sidebar(Gtk.Box):
         else:
             self.signer_row.set_subtitle(label)
             self.signer_row.set_visible(True)
+
+    # --- account switcher (multi-account-switching-v1 §E) -------------------
+
+    @staticmethod
+    def _npub_stub(pk):
+        """npub prefix…suffix label (spec §E fallback identity)."""
+        try:
+            from ..nostr_utils import hex_to_npub
+
+            npub = hex_to_npub(pk or "")
+        except Exception:
+            npub = None
+        if npub:
+            return f"{npub[:12]}…{npub[-6:]}"
+        return (pk or "")[:12]
+
+    def update_account_identity(self):
+        """Refresh the switcher button from the active account. Called by
+        MainWindow after every login / switch / logout; safe when logged
+        out (falls back to the generic label)."""
+        pk = getattr(self.main_window.client, "my_pubkey", None)
+        self.account_avatar.set_from_icon_name("avatar-default-symbolic")
+        if not pk:
+            self.account_name.set_text("Account")
+            return
+        name = ""
+        pic = None
+        try:
+            for acc in self.main_window.client.list_accounts():
+                if acc.get("pubkey") == pk:
+                    name = (acc.get("display_name") or acc.get("name") or "").strip()
+                    pic = acc.get("picture")
+                    break
+        except Exception:
+            pass
+        self.account_name.set_text(name or self._npub_stub(pk))
+        if pic:
+            try:
+                from ..renderer import ImageLoader
+
+                ImageLoader.load_avatars(pic, self.account_avatar.set_custom_image)
+            except Exception:
+                pass
+
+    def _on_account_button_toggled(self, button):
+        # Rebuild on open: the registry changes at any time (add / remove /
+        # switch) and the popover must never go stale.
+        if button.get_active():
+            self._rebuild_account_popover()
+
+    def _rebuild_account_popover(self):
+        mw = self.main_window
+        try:
+            accounts = mw.client.list_accounts()
+        except Exception:
+            accounts = []
+        current = getattr(mw.client, "my_pubkey", None)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        box.set_size_request(260, -1)  # phone-width friendly, never cramped
+        lst = Gtk.ListBox()
+        lst.set_selection_mode(Gtk.SelectionMode.NONE)
+        lst.set_activate_on_single_click(True)
+        self._account_rows = {}
+        for acc in accounts:
+            pk = acc.get("pubkey") or ""
+            name = (acc.get("display_name") or acc.get("name") or "").strip()
+            row = Adw.ActionRow(
+                title=name or self._npub_stub(pk), subtitle=self._npub_stub(pk)
+            )
+            row.set_activatable(True)
+            av = Gtk.Image.new_from_icon_name("avatar-default-symbolic")
+            pic = acc.get("picture")
+            if pic:
+                try:
+                    from ..renderer import ImageLoader
+
+                    ImageLoader.load_avatars(pic, av.set_custom_image)
+                except Exception:
+                    pass
+            row.set_prefix(av)
+            if pk == current:
+                row.add_suffix(Gtk.Image.new_from_icon_name("object-select-symbolic"))
+            self._account_rows[row] = pk
+            lst.append(row)
+        lst.connect("row-activated", self._on_account_row_activated)
+        box.append(lst)
+        box.append(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL))
+        add_btn = Gtk.Button(label="Add account", css_classes=["flat"])
+        add_btn.connect("clicked", self._on_account_add_clicked)
+        box.append(add_btn)
+        out_btn = Gtk.Button(label="Log out", css_classes=["flat"])
+        out_btn.connect("clicked", self._on_account_logout_clicked)
+        box.append(out_btn)
+        self.account_popover.set_child(box)
+
+    def _on_account_row_activated(self, _lst, row):
+        pk = self._account_rows.get(row)
+        self.account_button.set_active(False)
+        if pk:
+            self.main_window.switch_to_account(pk)
+
+    def _on_account_add_clicked(self, _btn):
+        self.account_button.set_active(False)
+        # Reuses the existing LoginDialog flow (spec §E 'Add account');
+        # perform_login tail registers the new account + makes it current.
+        self.main_window.on_login_clicked(None)
+
+    def _on_account_logout_clicked(self, _btn):
+        self.account_button.set_active(False)
+        self.main_window.confirm_logout()
 
     def update_status(self, state):
         """Network status icon state. `state` is the connection status string

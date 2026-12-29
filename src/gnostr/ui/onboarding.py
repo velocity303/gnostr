@@ -335,13 +335,16 @@ class CreateAccountWindow(Adw.Window):
         if display:
             # Gdk.Clipboard has no set_text() in GTK4 — see dialogs.py
             # ExportKeyDialog.on_copy (issue #33).
-            display.get_clipboard().set_content(
-                Gdk.ContentProvider.new_for_value(text)
-            )
+            display.get_clipboard().set_content(Gdk.ContentProvider.new_for_value(text))
 
     # ---- finish: commit to keyring + login + bootstrap -------------------
     def _finish(self):
-        if not KeyManager.save_key(self._priv_hex):
+        # multi-account-switching-v1 §E: new accounts live in their own
+        # keyring slot; the registry row + current-account pointer are set
+        # by perform_login -> client.set_keys.
+        if not KeyManager.save_key_for(
+            nostr_utils.get_public_key(self._priv_hex), self._priv_hex
+        ):
             # Surface the failure but keep the user on the wrap page so the
             # generated key is not lost: they can retry after unlocking.
             self.view_stack.set_visible_child_name("wrap")

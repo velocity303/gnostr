@@ -111,9 +111,11 @@ def test_init_performs_no_sync_secret_lookup():
         f"MainWindow.__init__ calls blocking keyring API {sorted(offenders)} "
         "on the main thread — schedule the lookup with load_key_async instead."
     )
-    assert "load_key_async" in calls, (
+    assert "_startup_keyring_lookup" in calls, (
         "MainWindow.__init__ must schedule the keyring lookup via "
-        "load_key_async (startup-hang fix)."
+        "_startup_keyring_lookup (multi-account-switching-v1 §E; it wraps "
+        "the async load_key_for_async / migration scheduling — startup-hang "
+        "fix)."
     )
 
 
