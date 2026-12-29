@@ -2188,6 +2188,10 @@ class NostrClient(GObject.Object):
         # RELSET-3 §B: last-used Settings page id, persisted in config.json
         # (spec AC6; tux change 6 — AdwPreferencesWindow does not do this).
         self.settings_page = None
+        # BACKUP-DISMISS: per-account opt-out for the missing-backup nag
+        # (Settings → 'Ignore backup warning'). Persisted in the same
+        # config.json accounts:<pk> bucket as settings_page; default OFF.
+        self.ignore_backup_warning = False
         self.my_pubkey = None
         self.my_privkey = None
         self.signer = None  # SignerBackend (P2 #15); set_keys/set_signer install it
@@ -2371,6 +2375,8 @@ class NostrClient(GObject.Object):
                 legacy.get("relay_entries") or []
             ) or gnostr.relay_entries.entries_from_legacy(DEFAULT_RELAYS)
             self.settings_page = legacy.get("settings_page")
+            # Pre-login view: the nag default (OFF) always applies logged out.
+            self.ignore_backup_warning = False
             return
         sec = accounts.get(pub)
         if sec is None:
@@ -2390,6 +2396,9 @@ class NostrClient(GObject.Object):
         )
         page = sec.get("settings_page")
         self.settings_page = page if isinstance(page, str) and page else None
+        # BACKUP-DISMISS: the opt-out is account state — switching accounts
+        # re-evaluates that account's flag (default OFF for a fresh bucket).
+        self.ignore_backup_warning = bool(sec.get("ignore_backup_warning"))
 
     def purge_account(self, pubkey):
         """Delete every local row + config bucket belonging to pubkey
@@ -2438,6 +2447,16 @@ class NostrClient(GObject.Object):
         self.settings_page = page_id
         self.save_config()
 
+    def set_ignore_backup_warning(self, flag):
+        """BACKUP-DISMISS: persist the per-account 'Ignore backup warning'
+        opt-out into the config.json accounts:<pk> bucket (same store as
+        settings_page). No write when unchanged."""
+        flag = bool(flag)
+        if flag == bool(getattr(self, "ignore_backup_warning", False)):
+            return
+        self.ignore_backup_warning = flag
+        self.save_config()
+
     def save_config(self):
         d = os.path.dirname(self.config_file)
         if not os.path.exists(d):
@@ -2454,6 +2473,9 @@ class NostrClient(GObject.Object):
                 accounts[pub] = {
                     "relay_entries": getattr(self, "relay_entries", None) or [],
                     "settings_page": getattr(self, "settings_page", None),
+                    "ignore_backup_warning": bool(
+                        getattr(self, "ignore_backup_warning", False)
+                    ),
                 }
                 payload["accounts"] = accounts
             else:

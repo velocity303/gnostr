@@ -41,3 +41,14 @@ def last_backup_verified():
 def format_last_backup(ts):
     """Human-readable local time for Settings copy."""
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(ts))
+
+
+def backup_warning_needed(pub_key, last_backup_ts, ignore_backup_warning):
+    """BACKUP-DISMISS suppression predicate (pure, unit-tested).
+
+    The backup nag shows only when a LOCAL key is loaded, no backup has
+    ever been verified, and this account has NOT opted out via Settings →
+    'Ignore backup warning'. The opt-out silences the nag only — the
+    manual Back Up Key action is never gated by it.
+    """
+    return bool(pub_key) and last_backup_ts is None and not ignore_backup_warning
