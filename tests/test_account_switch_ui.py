@@ -486,6 +486,14 @@ def _sidebar_src_of(method_name):
 def test_sidebar_switcher_delegates_to_main_window():
     init = _sidebar_src_of("__init__")
     assert "account_button" in init and "MenuButton" in init
+    # GtkMenuButton is not a GtkToggleButton in GTK 4.20+ (runtime 51):
+    # connect("toggled", ...) crashes startup with "unknown signal name".
+    # House signal for active-state is notify::active (see dialogs.py Enabled
+    # switch note). Phone-found regression 2026-12-29.
+    # ast.unparse normalizes string quotes to single quotes.
+    init_q = init.replace('"', "'")
+    assert "account_button.connect('toggled'" not in init_q
+    assert "account_button.connect('notify::active'" in init_q
     assert "account_popover" in init
     pop = _sidebar_src_of("_rebuild_account_popover")
     assert "list_accounts" in pop  # registry-driven rows
