@@ -10,7 +10,7 @@ REPO_DIR="${REPO_DIR:-$HOME/lab/gnostr}"
 cd "$REPO_DIR"
 # Tags must travel with the fetch: git describe against a stale tag list
 # silently degrades to a bare sha (--always), so fetch tags explicitly.
-git fetch --tags origin main
+git fetch --tags --force origin main
 git checkout main 2>/dev/null || true
 git pull --ff-only origin main
 SHA=$(git rev-parse --short HEAD)
