@@ -129,7 +129,11 @@ class Sidebar(Gtk.Box):
         self.account_popover = Gtk.Popover()
         self.account_popover.set_child(Gtk.Box())
         self.account_button.set_popover(self.account_popover)
-        self.account_button.connect("toggled", self._on_account_button_toggled)
+        # GtkMenuButton is NOT a GtkToggleButton in GTK 4.20+ (runtime 51):
+        # "toggled" does not exist there (crash on startup, phone-found 2026-12-29).
+        # House signal for active-state is notify::active (same as Adw.SwitchRow,
+        # see dialogs.py relay Enabled switch).
+        self.account_button.connect("notify::active", self._on_account_button_toggled)
         self._account_rows = {}  # ActionRow -> pubkey (popover is rebuilt often)
         self.append(self.account_button)
 
@@ -355,7 +359,7 @@ class Sidebar(Gtk.Box):
             except Exception:
                 pass
 
-    def _on_account_button_toggled(self, button):
+    def _on_account_button_toggled(self, button, *args):
         # Rebuild on open: the registry changes at any time (add / remove /
         # switch) and the popover must never go stale.
         if button.get_active():
