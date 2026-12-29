@@ -271,6 +271,13 @@ a word-hidden window must never be silently empty:
 - No per-post "why?" dialog in v1 — the chip names the count; the settings
   page names the sets. (Cheap provenance: `_mute_reason` already stores
   origin:tag_type.)
+- **Amendment (FILTER-ICON, 2026-12-29):** the feed header chip crowded the
+  mobile status bar. The affordance is now a toggle ICON in the sidebar
+  footer network status area (`Sidebar.filter_button`, next to the
+  connection glyph): eye-with-slash while mute is active, plain eye while
+  reveal is on, hidden when the window has no word hits; the count lives in
+  the tooltip. Semantics unchanged — session-only reveal, `%:word`
+  relaxation only, p/e/t hard-excluded.
 
 ## 9. UI (mobile-first, FuriPhone)
 

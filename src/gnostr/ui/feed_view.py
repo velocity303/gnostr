@@ -109,15 +109,11 @@ class FeedView(Adw.NavigationPage):
         self._raw_pill.set_visible(False)
         self._raw_pill.connect("clicked", self._on_raw_pill_clicked)
         hb.pack_start(self._raw_pill)
-        # keyword-filter-v1 §8: reveal chip. 'N posts hidden by your word
-        # filters' while the window hides word-hit rows; tap toggles the
-        # session reveal (word rung ONLY — pubkey/event/hashtag hits stay
-        # hard-excluded). Count is the newest-200 window, so it is stable
-        # across pagination — refresh on feed switch and on toggle.
-        self._filter_chip = Gtk.Button(label="", css_classes=["flat", "pill"])
-        self._filter_chip.set_visible(False)
-        self._filter_chip.connect("clicked", self._on_filter_chip_clicked)
-        hb.pack_start(self._filter_chip)
+        # FILTER-ICON (keyword-filter-v1 §8): the reveal chip that lived here
+        # crowded the mobile status bar. The affordance moved to the sidebar
+        # footer network status area (Sidebar.filter_button); FeedView still
+        # computes the per-feed count and pushes it there via
+        # update_filter_toggle().
         self.box.append(hb)
 
         # "N new posts" pill — fixed above the scroll area (not
@@ -763,11 +759,11 @@ class FeedView(Adw.NavigationPage):
         self.set_raw_mode(bool(getattr(mw, "_global_raw", False)))
 
     # ------------------------------------------------------------------
-    # keyword-filter-v1 §8: word-filter reveal chip
+    # keyword-filter-v1 §8: word-filter reveal toggle (FILTER-ICON)
     # ------------------------------------------------------------------
 
     def _reveal_scope_kwargs(self):
-        """Count scope for the active feed kind; None = no chip (feeds whose
+        """Count scope for the active feed kind; None = no toggle (feeds whose
         query scope we cannot mirror cheaply)."""
         mw = self.main_window
         kind = getattr(mw, "active_feed_type", None)
@@ -779,42 +775,31 @@ class FeedView(Adw.NavigationPage):
             return {"owner_pubkey": mw.pub_key}
         return None
 
-    def update_filter_chip(self):
-        """Refresh the reveal chip. Hidden when the mute filter itself is
-        off (nothing is hidden), the feed scope is unsupported, or the
-        newest window has no word-hit rows."""
+    def update_filter_toggle(self):
+        """Push the word-filter count to the sidebar network status area
+        (FILTER-ICON: replaced the feed status-bar chip). Hidden when the
+        mute filter itself is off (nothing is hidden), the feed scope is
+        unsupported, or the newest window has no word-hit rows. Count is
+        the newest-200 window, so it is stable across pagination — refresh
+        on feed switch and on toggle."""
         try:
             from gnostr import shield_settings as cs
 
+            sidebar = getattr(self.main_window, "sidebar", None)
+            push = getattr(sidebar, "update_filter_toggle", None)
+            if not callable(push):
+                return
             kwargs = self._reveal_scope_kwargs()
             if kwargs is None or not cs.shield_get("feed-hide-muted"):
-                self._filter_chip.set_visible(False)
+                push(0, False)
                 return
             count = self.main_window.db.count_word_muted_recent(**kwargs)
-            if cs.get_word_reveal():
-                self._filter_chip.set_label(f"Hide {count} filtered posts")
-            else:
-                self._filter_chip.set_label(
-                    f"{count} posts hidden by your word filters"
-                )
-            self._filter_chip.set_visible(count > 0)
+            push(count, bool(cs.get_word_reveal()))
         except Exception:
             try:
-                self._filter_chip.set_visible(False)
+                push(0, False)
             except Exception:
                 pass
-
-    def _on_filter_chip_clicked(self, _btn):
-        """§8: flip the session reveal and let MainWindow rebind the feed.
-        getattr-guarded so duck-typed FakeWindow harnesses keep working."""
-        from gnostr import shield_settings as cs
-
-        cs.set_word_reveal(not cs.get_word_reveal())
-        handler = getattr(self.main_window, "on_word_reveal_toggle", None)
-        if callable(handler):
-            handler()
-        else:
-            self.update_filter_chip()
 
     def refilter(self):
         """Rebuild the visible widgets from the current model window —

@@ -1,5 +1,6 @@
 """KWV1-UI (keyword-filter-v1 §6.2/§8/§9): wizard storage round-trip,
-reveal-chip query semantics, and the B4 cap refusal.
+reveal-toggle query semantics (FILTER-ICON: sidebar icon, was a feed
+status-bar chip), and the B4 cap refusal.
 
 Tier-1 (mock gi): widget-class methods are ast-extracted and bound to
 fake selves (house pattern, cf. tests/test_onboarding_wizard.py).
@@ -341,9 +342,8 @@ def test_shield_filter_reveal_relaxes_word_only(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# 4. Chip label + toggle wiring
+# 4. Filter toggle icon (FILTER-ICON: replaced the status-bar chip)
 # ---------------------------------------------------------------------------
-
 
 _reveal_scope = _class_method(
     SRC / "ui/feed_view.py",
@@ -353,8 +353,32 @@ _reveal_scope = _class_method(
 )
 
 
-def _chip_fake(count=3, reveal=False, feed="global"):
-    chip = MagicMock()
+def test_feed_header_has_no_filter_chip():
+    """FILTER-ICON: the KWV1-UI reveal chip is GONE from the feed status
+    bar (mobile crowding). The affordance lives in the sidebar network
+    status area instead."""
+    text = (SRC / "ui" / "feed_view.py").read_text()
+    assert "_filter_chip" not in text
+    assert "posts hidden by your word filters" not in text
+
+
+def test_sidebar_filter_toggle_in_status_row():
+    """The toggle icon is built into the sidebar footer status row (the
+    network status area), with a Librem 5-sized touch target."""
+    text = (SRC / "ui" / "sidebar.py").read_text()
+    assert "self.filter_button = Gtk.Button(" in text
+    assert "self.status_row.append(self.filter_button)" in text
+    assert "self.filter_button.set_size_request(44, 44)" in text
+    # both states use runtime-verified glyphs (tests/runtime-icons-51.txt)
+    assert "view-conceal-symbolic" in text
+    assert "view-reveal-symbolic" in text
+
+
+def _toggle_fake(count=3, reveal=False, feed="global", with_sidebar=True):
+    pushes = []
+    sidebar = types.SimpleNamespace(
+        update_filter_toggle=lambda c, r: pushes.append((c, r))
+    )
     calls = []
     mw = types.SimpleNamespace(
         db=types.SimpleNamespace(
@@ -362,102 +386,175 @@ def _chip_fake(count=3, reveal=False, feed="global"):
         ),
         pub_key="pkself",
         active_feed_type=feed,
+        sidebar=sidebar if with_sidebar else None,
     )
-    fake = types.SimpleNamespace(_filter_chip=chip, main_window=mw)
+    fake = types.SimpleNamespace(main_window=mw)
     fake._reveal_scope_kwargs = lambda: _reveal_scope(fake)
-    return fake, chip, calls
+    return fake, pushes, calls
 
 
-def test_filter_chip_hidden_label(monkeypatch):
+def test_update_filter_toggle_pushes_count(monkeypatch):
     monkeypatch.setattr(shield_settings, "shield_get", lambda k: True)
     monkeypatch.setattr(shield_settings, "get_word_reveal", lambda: False)
-    fake, chip, calls = _chip_fake()
+    fake, pushes, calls = _toggle_fake()
     _class_method(
         SRC / "ui/feed_view.py",
         "FeedView",
-        "update_filter_chip",
+        "update_filter_toggle",
         package="gnostr.ui",
     )(fake)
-    chip.set_label.assert_called_once_with("3 posts hidden by your word filters")
-    chip.set_visible.assert_called_with(True)
+    assert pushes == [(3, False)]
     assert calls == [{}]  # global scope: no kwargs
 
 
-def test_filter_chip_revealed_label(monkeypatch):
+def test_update_filter_toggle_reveal_flag_pushed(monkeypatch):
     monkeypatch.setattr(shield_settings, "shield_get", lambda k: True)
     monkeypatch.setattr(shield_settings, "get_word_reveal", lambda: True)
-    fake, chip, _ = _chip_fake()
+    fake, pushes, _ = _toggle_fake()
     _class_method(
         SRC / "ui/feed_view.py",
         "FeedView",
-        "update_filter_chip",
+        "update_filter_toggle",
         package="gnostr.ui",
     )(fake)
-    chip.set_label.assert_called_once_with("Hide 3 filtered posts")
+    assert pushes == [(3, True)]
 
 
-def test_filter_chip_hidden_when_nothing_or_shield_off(monkeypatch):
+def test_update_filter_toggle_hidden_paths(monkeypatch):
     monkeypatch.setattr(shield_settings, "shield_get", lambda k: True)
     monkeypatch.setattr(shield_settings, "get_word_reveal", lambda: False)
-    fake, chip, _ = _chip_fake(count=0)
+    # zero count -> push (0, False) so the icon hides
+    fake, pushes, _ = _toggle_fake(count=0)
     _class_method(
         SRC / "ui/feed_view.py",
         "FeedView",
-        "update_filter_chip",
+        "update_filter_toggle",
         package="gnostr.ui",
     )(fake)
-    chip.set_visible.assert_called_with(False)
-
+    assert pushes == [(0, False)]
+    # mute filter off -> nothing is hidden
     monkeypatch.setattr(shield_settings, "shield_get", lambda k: False)
-    fake, chip, _ = _chip_fake()
+    fake, pushes, _ = _toggle_fake()
     _class_method(
         SRC / "ui/feed_view.py",
         "FeedView",
-        "update_filter_chip",
+        "update_filter_toggle",
         package="gnostr.ui",
     )(fake)
-    chip.set_visible.assert_called_with(False)
-
-
-def test_filter_chip_scopes_to_feed_kind(monkeypatch):
+    assert pushes == [(0, False)]
+    # unsupported feed scope -> hidden
     monkeypatch.setattr(shield_settings, "shield_get", lambda k: True)
-    monkeypatch.setattr(shield_settings, "get_word_reveal", lambda: False)
-    fake, chip, calls = _chip_fake(feed="following")
+    fake, pushes, _ = _toggle_fake(feed="pulse")
     _class_method(
         SRC / "ui/feed_view.py",
         "FeedView",
-        "update_filter_chip",
+        "update_filter_toggle",
+        package="gnostr.ui",
+    )(fake)
+    assert pushes == [(0, False)]
+
+
+def test_update_filter_toggle_scopes_to_feed_kind(monkeypatch):
+    monkeypatch.setattr(shield_settings, "shield_get", lambda k: True)
+    monkeypatch.setattr(shield_settings, "get_word_reveal", lambda: False)
+    fake, _pushes, calls = _toggle_fake(feed="following")
+    _class_method(
+        SRC / "ui/feed_view.py",
+        "FeedView",
+        "update_filter_toggle",
         package="gnostr.ui",
     )(fake)
     assert calls == [{"owner_pubkey": "pkself"}]
-    # unsupported scopes hide the chip
-    fake, chip, _ = _chip_fake(feed="pulse")
+
+
+def test_update_filter_toggle_no_sidebar_is_inert():
+    """Duck-typed FakeWindow harnesses without a sidebar must not crash
+    (house getattr-guard rule)."""
+    fake, pushes, calls = _toggle_fake(with_sidebar=False)
     _class_method(
         SRC / "ui/feed_view.py",
         "FeedView",
-        "update_filter_chip",
+        "update_filter_toggle",
         package="gnostr.ui",
     )(fake)
-    chip.set_visible.assert_called_with(False)
+    assert pushes == [] and calls == []  # count never even queried
 
 
-def test_filter_chip_click_flips_and_rebinds(monkeypatch):
+def _sidebar_toggle_fake():
+    return types.SimpleNamespace(main_window=None, filter_button=MagicMock())
+
+
+def test_filter_toggle_icon_hidden_when_zero():
+    fake = _sidebar_toggle_fake()
+    _class_method(
+        SRC / "ui/sidebar.py",
+        "Sidebar",
+        "update_filter_toggle",
+        package="gnostr.ui",
+    )(fake, 0, False)
+    fake.filter_button.set_visible.assert_called_once_with(False)
+
+
+def test_filter_toggle_icon_muted_state():
+    fake = _sidebar_toggle_fake()
+    _class_method(
+        SRC / "ui/sidebar.py",
+        "Sidebar",
+        "update_filter_toggle",
+        package="gnostr.ui",
+    )(fake, 3, False)
+    fake.filter_button.set_icon_name.assert_called_once_with("view-conceal-symbolic")
+    fake.filter_button.set_tooltip_text.assert_called_once_with(
+        "3 posts filtered — tap to show them"
+    )
+    fake.filter_button.set_visible.assert_called_with(True)
+
+
+def test_filter_toggle_icon_revealed_state():
+    fake = _sidebar_toggle_fake()
+    _class_method(
+        SRC / "ui/sidebar.py",
+        "Sidebar",
+        "update_filter_toggle",
+        package="gnostr.ui",
+    )(fake, 3, True)
+    fake.filter_button.set_icon_name.assert_called_once_with("view-reveal-symbolic")
+    fake.filter_button.set_tooltip_text.assert_called_once_with(
+        "Showing filtered posts — tap to hide"
+    )
+
+
+def test_filter_toggle_click_flips_and_rebinds(monkeypatch):
     calls = []
     monkeypatch.setattr(shield_settings, "get_word_reveal", lambda: False)
     monkeypatch.setattr(shield_settings, "set_word_reveal", lambda v: calls.append(v))
     fake = types.SimpleNamespace(
         main_window=types.SimpleNamespace(
             on_word_reveal_toggle=lambda: calls.append("rebind")
-        ),
-        update_filter_chip=lambda: None,
+        )
     )
     _class_method(
-        SRC / "ui/feed_view.py",
-        "FeedView",
-        "_on_filter_chip_clicked",
+        SRC / "ui/sidebar.py",
+        "Sidebar",
+        "on_filter_toggle_clicked",
         package="gnostr.ui",
     )(fake, None)
     assert calls == [True, "rebind"]
+
+
+def test_filter_toggle_click_without_handler_is_inert(monkeypatch):
+    """FakeWindow harnesses without the rebind handler must not crash."""
+    calls = []
+    monkeypatch.setattr(shield_settings, "get_word_reveal", lambda: True)
+    monkeypatch.setattr(shield_settings, "set_word_reveal", lambda v: calls.append(v))
+    fake = types.SimpleNamespace(main_window=types.SimpleNamespace())
+    _class_method(
+        SRC / "ui/sidebar.py",
+        "Sidebar",
+        "on_filter_toggle_clicked",
+        package="gnostr.ui",
+    )(fake, None)
+    assert calls == [False]
 
 
 def test_word_reveal_toggle_rebinds_active_feed():

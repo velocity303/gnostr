@@ -10,9 +10,10 @@ from .. import vocab
 
 class Sidebar(Gtk.Box):
     """Sidebar (spec relays-and-settings-v1 §C, trimmed): navigation menu +
-    signer row + a compact footer status row of three same-size symbolic
-    icons [tor] [network] [logout], horizontally centered (spec update
-    8def2ab: the FLX1 rounded bottom bezel clips a left-aligned cluster).
+    signer row + a compact footer status row of same-size symbolic
+    icons [tor] [network] [filter toggle] | [logout], horizontally centered
+    (spec update 8def2ab: the FLX1 rounded bottom bezel clips a left-aligned
+    cluster).
 
     The Relay Activity expander, key-health label, Back Up Key button and
     Logout text button were REMOVED here: relay activity and key backup now
@@ -136,6 +137,20 @@ class Sidebar(Gtk.Box):
             vocab.text("net_status", state="disconnected")
         )
         self.status_row.append(self.status_icon)
+        # FILTER-ICON (keyword-filter-v1 §8): word-filter reveal toggle,
+        # moved off the feed status bar (chip crowded the mobile header).
+        # Sits in the network status area next to the connection glyph.
+        # FeedView.update_filter_toggle() pushes the per-feed count here;
+        # hidden while nothing is filtered. Tap flips the session reveal
+        # (never persisted) — same semantics the chip had.
+        # view-reveal/view-conceal are runtime-verified glyphs (see
+        # tests/runtime-icons-51.txt) that read at 16-24px on 720p.
+        self.filter_button = Gtk.Button(icon_name="view-conceal-symbolic")
+        self.filter_button.add_css_class("flat")
+        self.filter_button.set_size_request(44, 44)  # Librem 5 touch target
+        self.filter_button.set_visible(False)
+        self.filter_button.connect("clicked", self.on_filter_toggle_clicked)
+        self.status_row.append(self.filter_button)
         # Logout (tux Q3): a real button (not a bare icon), visually
         # separated from the informational status glyphs by the group
         # spacing, tooltip "Log out". Click opens the confirm dialog on
@@ -210,6 +225,35 @@ class Sidebar(Gtk.Box):
         else:  # DISABLED
             self.tor_icon.add_css_class("dim-label")
             self.tor_icon.set_tooltip_text(vocab.text("tor_tip_off"))
+
+    def update_filter_toggle(self, count, reveal):
+        """FILTER-ICON: FeedView pushes the per-feed word-filter count here
+        (network status area). States: count <= 0 -> hidden; mute active ->
+        eye-with-slash; reveal on -> plain eye. The tooltip carries the
+        count so the number stays reachable without the bulky chip."""
+        if count <= 0:
+            self.filter_button.set_visible(False)
+            return
+        if reveal:
+            self.filter_button.set_icon_name("view-reveal-symbolic")
+            self.filter_button.set_tooltip_text("Showing filtered posts — tap to hide")
+        else:
+            self.filter_button.set_icon_name("view-conceal-symbolic")
+            self.filter_button.set_tooltip_text(
+                f"{count} posts filtered — tap to show them"
+            )
+        self.filter_button.set_visible(True)
+
+    def on_filter_toggle_clicked(self, _btn):
+        """Flip the session reveal (keyword-filter-v1 §8: never persisted,
+        gone on restart) and let MainWindow rebind the feed. getattr-guarded
+        so duck-typed FakeWindow harnesses keep working (house rule)."""
+        from .. import shield_settings as cs
+
+        cs.set_word_reveal(not cs.get_word_reveal())
+        handler = getattr(self.main_window, "on_word_reveal_toggle", None)
+        if callable(handler):
+            handler()
 
     def append_relay_log(self, line):
         """No-op shim (spec §C): the Relay Activity log moved to the
