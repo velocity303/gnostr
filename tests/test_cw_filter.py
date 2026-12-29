@@ -579,3 +579,24 @@ class TestSettingsWiring:
     def test_nip36_registered_in_meson(self):
         src = open(ROOT / "src" / "gnostr" / "meson.build", encoding="utf-8").read()
         assert "'nip36.py'" in src
+
+    def test_stub_widgets_satisfy_profile_refresh_contract(self):
+        # Regression (device crash 2026-12-29): main.on_profile_updated
+        # refreshes every event_widget matching a pubkey via w.lbl_name /
+        # w.avatar. Both collapsed-stub classes register in event_widgets,
+        # so both MUST expose lbl_name — anonymous name labels crashed the
+        # kind-0 signal handler with AttributeError on device.
+        src = open(
+            ROOT / "src" / "gnostr" / "ui" / "post_widget.py", encoding="utf-8"
+        ).read()
+        for cls in ("TrustStubWidget", "CWStubWidget"):
+            body = src.split(f"class {cls}(", 1)
+            assert len(body) == 2, f"{cls} missing"
+            seg = body[1].split("\nclass ", 1)[0]
+            assert "self.lbl_name = Gtk.Label(" in seg, (
+                f"{cls} must store its name label as self.lbl_name "
+                "(on_profile_updated contract)"
+            )
+            assert "self.avatar = Adw.Avatar(" in seg, (
+                f"{cls} must store its avatar as self.avatar"
+            )
