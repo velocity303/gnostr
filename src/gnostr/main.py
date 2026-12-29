@@ -14,15 +14,20 @@ from . import media_resolver, proxy_env, vocab
 from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
-from .key_manager import KeyManager, load_key_async
+from .key_manager import (
+    KeyManager,
+    load_key_for_async,
+    migrate_legacy_key,
+    run_off_main,
+)
 from .renderer import ContentRenderer, ImageLoader, VideoPlayer, _vlog
 from .service.feed_model import follow_set_is_empty
 from .ui import nav as nav_util
 from .ui.feed_view import FeedView
+from .ui.image_stage import ImageViewStage
 from .ui.post_widget import CWStubWidget, PostWidget, TrustStubWidget
 from .ui.sidebar import Sidebar
 from .ui.video_stage import VideoStage
-from .ui.image_stage import ImageViewStage
 from .util import collapse as collapse_util
 
 # Ensure package imports work when run as __main__
@@ -312,6 +317,15 @@ class MainWindow(Adw.ApplicationWindow):
             halign=Gtk.Align.CENTER,
             valign=Gtk.Align.CENTER,
         )
+        # multi-account-switching-v1 §E: registry accounts unlock with a tap
+        # (per-account keyring slot — no nsec re-typing). The manual Login
+        # entry below stays as the fallback for lost/missing keys.
+        self.saved_accounts_box = Gtk.Box(
+            orientation=Gtk.Orientation.VERTICAL,
+            spacing=6,
+            halign=Gtk.Align.CENTER,
+        )
+        bx.append(self.saved_accounts_box)
         bx.append(lb)
         ca = Gtk.Button(label="Create account", css_classes=["pill"])
         ca.connect("clicked", self.on_create_account_clicked)
@@ -326,6 +340,7 @@ class MainWindow(Adw.ApplicationWindow):
         )
         dv.connect("clicked", self.on_derive_key_clicked)
         bx.append(dv)
+        self._refresh_saved_accounts()
         self.login_page.set_child(bx)
 
         # 5. Assemble Stack
@@ -343,7 +358,7 @@ class MainWindow(Adw.ApplicationWindow):
         # Double-activation guard: a manual login started while the lookup is
         # in flight wins — the late callback must not clobber it.
         self._startup_login_superseded = False
-        load_key_async(self._on_startup_key)
+        self._startup_keyring_lookup()
 
         GLib.idle_add(self.client.connect_all)
         # tor-v1: paint the icon at startup (no tor-state-changed fires when
@@ -876,6 +891,175 @@ class MainWindow(Adw.ApplicationWindow):
 
         ConnectSignerWindow(self.client, self).present()
 
+    # --- multi-account-switching-v1 §E: startup / login list / switch ------
+
+    def _startup_keyring_lookup(self):
+        """Startup keyring scheduling (spec multi-account-switching-v1 §E).
+
+        Registry present -> unlock current_account's per-account slot.
+        Empty registry -> one-time legacy single-key migration on a worker
+        thread, then unlock whatever it migrated. Both paths complete on the
+        main thread via _on_startup_key; no sync Secret call ever touches the
+        main loop (the startup-hang guarantee is unchanged)."""
+        reg = getattr(self.client, "accounts_registry", None) or {}
+        if reg:
+            pk = getattr(self.client, "current_account", None) or next(iter(reg), None)
+            if pk:
+                load_key_for_async(pk, self._on_startup_key)
+                return
+
+        def _migrate():
+            try:
+                return migrate_legacy_key(
+                    getattr(self.client, "accounts_registry", None) or {},
+                    self.client.add_account,
+                )
+            except Exception:
+                traceback.print_exc()
+                return None
+
+        run_off_main(_migrate, self._on_legacy_migrated)
+
+    def _on_legacy_migrated(self, pk):
+        """Migration completion: a migrated key unlocks immediately (its
+        per-account slot was just written); nothing to migrate means the
+        fresh-install (or bunker-only) path — same completion as no key."""
+        if pk:
+            load_key_for_async(pk, self._on_startup_key)
+        else:
+            self._on_startup_key(None)
+
+    def _refresh_saved_accounts(self):
+        """Login-page saved-account list (spec §E): every registry account
+        gets a one-tap unlock row (avatar + display name, npub stub
+        fallback). Rebuilt whenever the login page is (re)shown — logout and
+        failed unlocks change the set. Empty registry hides the section."""
+        box = self.saved_accounts_box
+        child = box.get_first_child()
+        while child is not None:
+            nxt = child.get_next_sibling()
+            box.remove(child)
+            child = nxt
+        try:
+            accounts = self.client.list_accounts()
+        except Exception:
+            accounts = []
+        if not accounts:
+            box.set_visible(False)
+            return
+        box.set_visible(True)
+        box.append(Gtk.Label(label="Saved accounts", css_classes=["dim-label"]))
+        for acc in accounts:
+            pk = acc.get("pubkey") or ""
+            btn = Gtk.Button(css_classes=["pill"])
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            av = Gtk.Image.new_from_icon_name("avatar-default-symbolic")
+            pic = acc.get("picture")
+            if pic:
+                try:
+                    ImageLoader.load_avatars(pic, av.set_custom_image)
+                except Exception:
+                    pass
+            row.append(av)
+            row.append(Gtk.Label(label=self._saved_account_label(acc), xalign=0))
+            btn.set_child(row)
+            btn.connect("clicked", lambda _b, p=pk: self.on_saved_account_clicked(p))
+            box.append(btn)
+
+    @staticmethod
+    def _saved_account_label(acc):
+        """Display name from kind-0, npub prefix…suffix fallback (spec §E)."""
+        name = (acc.get("display_name") or acc.get("name") or "").strip()
+        if name:
+            return name
+        npub = gnostr.nostr_utils.hex_to_npub(acc.get("pubkey") or "")
+        if npub:
+            return f"{npub[:12]}…{npub[-6:]}"
+        return (acc.get("pubkey") or "")[:12]
+
+    def on_saved_account_clicked(self, pubkey):
+        """One-tap unlock from the login page (spec §E): the keyring read
+        runs off the main thread; the completion runs the normal login tail.
+        Supersede flag: a startup lookup still in flight must not clobber
+        this explicit user choice."""
+        self._startup_login_superseded = True
+        load_key_for_async(pubkey, self._on_saved_account_unlock)
+
+    def _on_saved_account_unlock(self, nsec):
+        if not nsec:
+            # Slot gone (keyring reset): fall back to the manual entry.
+            self.add_toast(Adw.Toast(title="Could not unlock — enter your key instead"))
+            return
+        self.perform_login(nsec)
+        GLib.idle_add(lambda: self.switch_feed(self.active_feed_type))
+
+    def switch_to_account(self, pubkey):
+        """In-app account switch (spec multi-account-switching-v1 §E). The
+        order is the contract:
+
+        1. flush the OUTGOING account's debounced kind-10002 first (R2) —
+           after unbind there is no signer left to publish with;
+        2. tear the render + read state down (end_feed drops every widget,
+           set_keys(None, None) stops the DM poll and unbinds the stores)
+           so account B can never show A's rows;
+        3. unlock the new key off the main thread; the completion runs the
+           perform_login tail on the main thread (§E.2/§E.3)."""
+        pk = (pubkey or "").strip().lower()
+        if not pk or pk == getattr(self.client, "my_pubkey", None):
+            return
+        try:
+            self.client.flush_relay_list_publish()
+        except Exception:
+            traceback.print_exc()
+        self._teardown_account_ui()
+        self.client.set_keys(None, None)
+        self.priv_key = None
+        self.pub_key = None
+        load_key_for_async(pk, self._on_switch_key)
+
+    def _teardown_account_ui(self):
+        """Render-side teardown (§E.1): pop pushed pages back to the feed
+        root, drop every feed widget, zero the DM badge and the sidebar
+        identity. The read side (store unbind + DM poll stop) is
+        set_keys(None, None) in the caller."""
+        try:
+            self._pop_to_feed_root()
+        except Exception:
+            traceback.print_exc()
+        try:
+            self.feed_view.end_feed()
+        except Exception:
+            traceback.print_exc()
+        self.event_widgets.clear()
+        self.sidebar.update_dm_badge(0)
+        self.sidebar.update_account_identity()
+
+    def _on_switch_key(self, nsec):
+        """Main-thread completion of the switch unlock. perform_login owns
+        the shared tail (set_keys registers/touches/sets current, rebinds
+        the stores, opens DMs, shows the app view)."""
+        if not nsec:
+            self.main_stack.set_visible_child_name("login")
+            self._refresh_saved_accounts()
+            self.add_toast(Adw.Toast(title="Could not unlock account — enter your key"))
+            return
+        self.perform_login(nsec)
+        # §D pull, FORCED (decision: direct fetch, not a relay reconnect):
+        # relays stay CONNECTED across an in-app switch, so the CONNECTED
+        # edge that _relay_pull_pending waits on never fires — REQ the own
+        # kind-10002 replace-fetch directly instead of tearing down every
+        # socket. fetch_contacts + mute list reload the follows/mute views
+        # for the new account (set_keys re-scoped the stores; the live REQ
+        # refills them).
+        try:
+            self.client.fetch_user_relays(replace=True)
+            self.client.fetch_contacts()
+            self.client.fetch_own_mute_list()
+        except Exception:
+            traceback.print_exc()
+        # §E.3: land on the following feed, rebuilt for the new account.
+        GLib.idle_add(lambda: self.switch_feed("following"))
+
     def _on_startup_key(self, saved):
         """Main-thread completion of the async startup keyring lookup
         (startup-hang fix). With a saved key: log in and schedule the feed
@@ -931,6 +1115,9 @@ class MainWindow(Adw.ApplicationWindow):
         self.client.set_signer(backend)
         self.main_stack.set_visible_child_name("app")
         self.sidebar.update_status("CONNECTED")
+        # multi-account-switching-v1 §E: the switcher identity follows every
+        # login path (startup, one-tap unlock, switch, bunker).
+        self.sidebar.update_account_identity()
         # Remote signer: no local key to back up (NIP-49 is local-only).
         self._refresh_key_banner()
         self.sidebar.set_signer_status(f"bunker {self.pub_key[:8]}…")
@@ -1003,7 +1190,28 @@ class MainWindow(Adw.ApplicationWindow):
 
     def on_logout_clicked(self, purge=False):
         pk = getattr(self.client, "my_pubkey", None) or ""
-        KeyManager.delete_key()
+        # §D push (R2): the debounced kind-10002 must go out while the
+        # outgoing account can still sign — after set_keys(None, None) there
+        # is no signer left to publish with.
+        try:
+            self.client.flush_relay_list_publish()
+        except Exception:
+            traceback.print_exc()
+        if purge and pk:
+            # Destructive 'Remove account' path (spec multi-account-
+            # switching-v1 §E): the old purge semantics — key + registry row
+            # + local rows all go. Plain logout KEEPS the key and the
+            # registry row: the login page offers the saved account for
+            # one-tap unlock (delete_key covers the legacy slot).
+            try:
+                KeyManager.delete_key()
+                KeyManager.delete_key_for(pk)
+            except Exception:
+                traceback.print_exc()
+            try:
+                self.client.remove_account_row(pk)
+            except Exception:
+                traceback.print_exc()
         # spec nipw-welcome-wizard-v1 §2.1: deleting the account resets the
         # wizard sentinel so a fresh create on this install is offered again.
         try:
@@ -1023,6 +1231,9 @@ class MainWindow(Adw.ApplicationWindow):
                 traceback.print_exc()
         self._stop_appdata_sync()
         self._refresh_key_banner()
+        self.sidebar.update_account_identity()
+        # The account just logged out is now a one-tap unlock row (§E).
+        self._refresh_saved_accounts()
 
     # -- welcome wizard + reveal (spec nipw-welcome-wizard-v1 §3.2) ----------
 
@@ -2025,6 +2236,9 @@ class MainWindow(Adw.ApplicationWindow):
         self._start_appdata_sync()
         self.main_stack.set_visible_child_name("app")
         self.sidebar.update_status("CONNECTED")
+        # multi-account-switching-v1 §E: the switcher identity follows every
+        # login path (startup, one-tap unlock, switch, bunker).
+        self.sidebar.update_account_identity()
         self._refresh_key_banner()
         self._update_fab_visibility()
         self.update_dm_badge()

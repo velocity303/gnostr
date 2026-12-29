@@ -65,7 +65,9 @@ class DeriveKeyDialog(Adw.Window):
         except ValueError as e:
             self.error_label.set_text(str(e))
             return
-        if not KeyManager.save_key(priv_hex):
+        # multi-account-switching-v1 §E: per-account keyring slot (the
+        # registry row + current pointer land via perform_login -> set_keys).
+        if not KeyManager.save_key_for(pub_hex, priv_hex):
             self.error_label.set_text("Keyring save failed — key not persisted.")
             return
         self.client.set_keys(pub_hex, priv_hex)
