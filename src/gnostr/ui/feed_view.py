@@ -311,7 +311,13 @@ class FeedView(Adw.NavigationPage):
         # window (evicting the newest overflow off the top); the view just
         # re-syncs the box and restores the scroll anchor.
         if added or m.exhausted:
-            self._sync_window(anchor_id=self._topmost_visible_id())
+            # FEED-WHEEL: mutate the box in place when the delta is a
+            # plain scroll-down page (older page appended below the
+            # viewport + off-screen head eviction); the full rebuild
+            # stays for everything else. Rebuilding the whole box on
+            # every wheel tick is the "refresh!" UX this replaces.
+            if not self._try_incremental_sync():
+                self._sync_window(anchor_id=self._topmost_visible_id())
         self._maybe_continue_bottom()
 
     def _maybe_continue_bottom(self):
@@ -418,7 +424,11 @@ class FeedView(Adw.NavigationPage):
             # off the bottom); the view re-syncs the box and restores the
             # scroll anchor, then auto-continues if still pinned at the top.
             if added or len(m.event_ids) != 0:
-                self._sync_window(anchor_id=anchor)
+                # FEED-WHEEL: incremental prepend (mirror of the
+                # scroll-down path); full rebuild only when the delta
+                # shape doesn't match.
+                if not self._try_incremental_sync():
+                    self._sync_window(anchor_id=anchor)
             self._maybe_continue_top()
         elif m.new_ids:
             self.flush_new()
@@ -550,6 +560,165 @@ class FeedView(Adw.NavigationPage):
             self._vadj.set_value(float(y))
         finally:
             self._syncing = False
+
+    # ------------------------------------------------------------------
+    # FEED-WHEEL: incremental window sync (scroll never rebuilds the box)
+    # ------------------------------------------------------------------
+
+    def _box_children(self):
+        """(event_id, widget) pairs currently in posts_box, in box order
+        (newest-first); the sentinel is excluded."""
+        out = []
+        child = self.posts_box.get_first_child()
+        while child is not None:
+            if child is not self._sentinel:
+                ceid = getattr(child, "event_id", None)
+                if ceid is not None:
+                    out.append((ceid, child))
+            child = child.get_next_sibling()
+        return out
+
+    def _try_incremental_sync(self):
+        """Mutate posts_box in place when the model window differs from
+        it only by one scroll delta. Returns True when the box was
+        updated incrementally; False means the caller must run the full
+        _sync_window rebuild (filter change, refresh, reset, or any
+        other divergence).
+
+        Scrolled down: the model appended an older page at the tail and
+        (once the window is full) evicted the newest overflow off the
+        head — the box keeps its overlap, drops the head, appends the
+        tail. Scrolled up is the mirror image: a newer page prepended at
+        the head, the oldest overflow evicted off the tail.
+        """
+        m = self.feed_model
+        if m is None:
+            return False
+        box = self._box_children()
+        model = list(m.event_ids)
+        lb, lm = len(box), len(model)
+        if not box or not model:
+            return False
+        bids = [eid for eid, _ in box]
+        if bids == model:
+            self._update_chrome()
+            return True
+        # Scrolled down: box keeps its tail (minus k evicted newest at
+        # the head); the model appended the older page after it.
+        for k in range(0, min(lb, lm) + 1):
+            keep = lb - k
+            if keep >= 1 and model[:keep] == bids[k:]:
+                self._apply_scroll_delta(head_remove=box[:k], tail_add=model[keep:])
+                return True
+        # Scrolled up: box keeps its head (minus j evicted oldest at the
+        # tail); the model prepended the newer page before it.
+        for j in range(0, min(lb, lm) + 1):
+            keep = lb - j
+            if 1 <= keep <= lm and model[lm - keep :] == bids[:keep]:
+                self._apply_scroll_delta(
+                    tail_remove=box[keep:], head_add=model[: lm - keep]
+                )
+                return True
+        return False
+
+    def _apply_scroll_delta(
+        self, head_remove=(), tail_add=(), tail_remove=(), head_add=()
+    ):
+        """Mutate posts_box for one scroll delta (see
+        _try_incremental_sync). head_remove/tail_remove are
+        (event_id, widget) pairs taken from the box; tail_add/head_add
+        are model ids to hydrate.
+
+        A pure tail-append grows the content BELOW the viewport: the
+        scroll value is untouched and the viewport stays put by
+        construction — no anchor needed. Any mutation ABOVE the viewport
+        (head eviction on scroll-down, head prepend on scroll-up)
+        shifts the content, so the viewport is captured zero-movement
+        style (UX-STABILITY) before the mutation and restored after."""
+        mw = self.main_window
+        anchor = self._capture_anchor() if (head_remove or head_add) else None
+        for _eid, w in head_remove:
+            self.posts_box.remove(w)
+        for _eid, w in tail_remove:
+            self.posts_box.remove(w)
+        for eid, w in list(head_remove) + list(tail_remove):
+            # Drop the registry entry only while it still points at OUR
+            # widget — a thread/profile page may have re-registered the
+            # same id meanwhile (cross-page registry, FLX1 rule).
+            if mw.event_widgets.get(eid) is w:
+                mw.event_widgets.pop(eid, None)
+        added = list(head_add) + list(tail_add)
+        if added:
+            self._hydrate_added(added, anchor)
+        if anchor is not None:
+            self._apply_anchor(anchor)
+        self._update_chrome()
+
+    def _hydrate_added(self, added, anchor):
+        """Build widgets for the delta ids at the unchanged
+        VID-FLX1-FREEZE budget: first batch inline, the remainder on
+        idle ticks via _hydrate_chunk (same adaptive budget as the full
+        rebuild — a page of 12 never builds more than `batch` widgets
+        in one tick)."""
+        mw = self.main_window
+        missing = [e for e in added if e not in mw.event_widgets]
+        if not missing:
+            return
+        batch = getattr(self, "_hydrate_batch", self.HYDRATE_BATCH)
+        first = missing[:batch]
+        rest = missing[batch:]
+        prefetched = mw.db.get_events_by_ids(first)
+        try:
+            profiles = mw.db.get_profiles_bulk(
+                [ev["pubkey"] for ev in prefetched.values() if ev]
+            )
+        except Exception:
+            profiles = {}
+        for eid in first:
+            mw.make_post_widget(eid, event=prefetched.get(eid), profiles=profiles)
+        ids = list(self.feed_model.event_ids)
+        for eid in first:
+            w = mw.event_widgets.get(eid)
+            if w is None or w.get_parent() is not None:
+                continue
+            self._place_in_box(w, eid, ids)
+        if rest:
+            self._pending_anchor = anchor
+            GLib.idle_add(self._hydrate_chunk, self._hydrate_gen, rest)
+
+    def _place_in_box(self, w, eid, ids):
+        """Insert w at its model-order position: after the nearest
+        already-boxed predecessor (head of the box when none; the
+        sentinel always trails). Shared by the full rebuild's hydration
+        chunks and the FEED-WHEEL delta path."""
+        prev = None
+        for peid in ids[: ids.index(eid)]:
+            pw = self.main_window.event_widgets.get(peid)
+            if pw is not None and pw.get_parent() is self.posts_box:
+                prev = pw
+        self.posts_box.insert_child_after(w, prev)
+
+    def _update_chrome(self, backfill=True):
+        """Pill + sentinel state and the throttled engagement backfill
+        (steps 4/4b of _sync_window, shared with the delta path)."""
+        m = self.feed_model
+        if m is None:
+            return
+        if m.new_ids:
+            n = len(m.new_ids)
+            self._pill.set_label("1 new post" if n == 1 else "%d new posts" % n)
+            self._pill.set_visible(True)
+        else:
+            self._pill.set_visible(False)
+        self._sentinel.set_visible(bool(m.exhausted) and bool(m.event_ids))
+        # 4b. Engagement backfill (DB-SEEDED-METRICS, audit Q3): the feed REQ
+        # is kinds:[1] only, so historical likes/reposts for the visible
+        # window exist on relays but were never fetched. One throttled REQ
+        # per window; arrivals land via the normal path and tick the cards.
+        # GNOSTR-CURATE-P1: refilter() passes backfill=False — the raw/
+        # filtered toggle is client-side, zero new REQs (P1 acceptance).
+        if backfill:
+            self._maybe_engagement_backfill(m.event_ids)
 
     def sync_window(self):
         """Full sync after load_first(): build the box to match the
@@ -698,25 +867,9 @@ class FeedView(Adw.NavigationPage):
         self.posts_box.remove(self._sentinel)
         self.posts_box.append(self._sentinel)
 
-        # 4. Pill + sentinel visibility.
-        if m.new_ids:
-            n = len(m.new_ids)
-            self._pill.set_label(
-                "1 new post" if n == 1 else "%d new posts" % n
-            )
-            self._pill.set_visible(True)
-        else:
-            self._pill.set_visible(False)
-        self._sentinel.set_visible(bool(m.exhausted) and bool(ids))
-
-        # 4b. Engagement backfill (DB-SEEDED-METRICS, audit Q3): the feed REQ
-        # is kinds:[1] only, so historical likes/reposts for the visible
-        # window exist on relays but were never fetched. One throttled REQ
-        # per window; arrivals land via the normal path and tick the cards.
-        # GNOSTR-CURATE-P1: refilter() passes backfill=False — the raw/
-        # filtered toggle is client-side, zero new REQs (P1 acceptance).
-        if backfill:
-            self._maybe_engagement_backfill(ids)
+        # 4. Pill + sentinel visibility + engagement backfill (shared
+        # with the FEED-WHEEL delta path).
+        self._update_chrome(backfill=backfill)
 
         # 5. Restore scroll position.
         if scroll_to_top:
@@ -766,12 +919,7 @@ class FeedView(Adw.NavigationPage):
                 continue
             # Insert after the nearest already-boxed predecessor in model
             # order (None -> front of the box; the sentinel always trails).
-            prev = None
-            for peid in ids[: ids.index(eid)]:
-                pw = mw.event_widgets.get(peid)
-                if pw is not None and pw.get_parent() is self.posts_box:
-                    prev = pw
-            self.posts_box.insert_child_after(w, prev)
+            self._place_in_box(w, eid, ids)
         _elapsed = time.monotonic() - _t0
         _budget = getattr(self, "TICK_BUDGET_S", 0.050)
         _b = getattr(self, "_hydrate_batch", self.HYDRATE_BATCH)
@@ -821,11 +969,17 @@ class FeedView(Adw.NavigationPage):
                 ranking = shield_get("feed-ranking")
             except Exception:
                 ranking = None
+        # FEED-WHEEL: page_size decoupled from max_window (was 50/100 —
+        # a page nearly the size of the window meant every load_older
+        # replaced most of the window and _sync_window rebuilt the whole
+        # box: the "refresh flash"). A small page trickles older posts in
+        # below the viewport; the window keeps a large buffer above and
+        # below so eviction is always off-screen.
         self.feed_model = FeedModel(
             owner_pubkey=mw.pub_key,
             database=mw.db,
-            page_size=50,
-            max_window=100,
+            page_size=12,
+            max_window=150,
             source=make_source(kind, mw.db, mw.pub_key, ranking=ranking),
             mute_filter=shield_filter(kind) if callable(shield_filter) else None,
         )

@@ -266,6 +266,10 @@ class TestBatchPrefetch:
             TICK_BUDGET_S=0.050,
             _hydrate_chunk=None,
             _maybe_engagement_backfill=lambda ids: None,
+            # FEED-WHEEL: _sync_window's pill/sentinel/backfill steps
+            # moved into _update_chrome — mirror the seam on the fake
+            # (chrome behaviour is not under test here).
+            _update_chrome=lambda backfill=True: None,
         )
         fn(view)
         assert mw.db.bulk_calls == 1  # exactly one profile query per batch
@@ -340,12 +344,20 @@ def _fake_hydrate_view(ids, batch, clock):
             )
 
     inserted = []
+
+    def _place(w, eid, ids):
+        # FEED-WHEEL: _hydrate_chunk's insertion moved into the shared
+        # _place_in_box helper — mirror it onto the fake (the fake box
+        # records every insert regardless of the prev anchor).
+        inserted.append(w)
+
     view = types.SimpleNamespace(
         feed_model=types.SimpleNamespace(event_ids=ids),
         main_window=FakeMW(),
         posts_box=types.SimpleNamespace(
             insert_child_after=lambda w, prev: inserted.append(w)
         ),
+        _place_in_box=_place,
         _hydrate_gen=0,
         _hydrate_batch=batch,
         HYDRATE_BATCH=6,
