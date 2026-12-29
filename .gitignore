@@ -23,4 +23,5 @@ VERSION
 # the repo). data/wordlists/presets.json stays: metadata-only manifest.
 data/wordlists/*-v1.json
 data/wordlists/en.json
+scripts/fp-corpus/
 build/upstream-en.json

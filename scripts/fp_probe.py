@@ -16,11 +16,12 @@ A hit is a corpus word c != w that contains w. A hit is NOT accidental when:
   - c is allowlisted in fp-allowlist.json (curator-reviewed overlap; the
     allowlist IS the review record — keep it small and justified).
 
-Corpus: bundled scripts/fp-corpus/{en,ar}.txt (MIT frequency lists, see
-fp-corpus/README.md) plus /usr/share/dict/* when present. The publication
-gate (spec §10: "100k-word corpus") runs on a curator machine with a system
-dict and MUST pass --strict-corpus; CI runs the deterministic bundled subset
-as a regression guard over the shipped presets.
+Corpus: scripts/fp-corpus/{en,ar}.txt — NOT committed (curator-key-ops-v1 §7:
+no offensive words in the tree; the frequency lists contain them). Fetch with
+`make fp-corpus` (hermitdave/FrequencyWords, MIT; raw "word count" lines are
+parsed directly). Plus /usr/share/dict/* when present. The publication gate
+(spec §10: "100k-word corpus") runs on a curator machine with a system dict
+and MUST pass --strict-corpus; CI passes synthetic corpora via --corpus.
 
 Usage:
   python3 scripts/fp_probe.py                     # probe shipped presets
@@ -114,6 +115,14 @@ def same_word_variant(word, corpus_word):
 def load_corpus(extra_paths=None):
     words = set()
     paths = list(BUNDLED_CORPORA)
+    if not any(os.path.isfile(p) for p in paths) and not any(
+        os.path.isdir(d) for d in DICT_DIRS
+    ):
+        print(
+            "warning: no FP corpus found — run `make fp-corpus` (not committed,"
+            " §7 word-free tree); probing against dict only",
+            file=sys.stderr,
+        )
     for d in DICT_DIRS:
         if os.path.isdir(d):
             for name in DICT_FILES:
