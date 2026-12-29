@@ -271,7 +271,8 @@
             "comment": "curator-key-ops-v1 §7: wordlists are generated at build time from the pinned upstream (no offensive words in the git tree). Runs after the gnostr module so the generated presets.json (with words_sha256) replaces the metadata-only committed one.",
             "buildsystem": "simple",
             "build-commands": [
-                "python3 build_wordlists.py --upstream en.json --manifest presets.json --skip-pin-check --out %{buildroot}/app/share/gnostr/wordlists"
+                "python3 build_wordlists.py --upstream en.json --manifest presets.json --skip-pin-check --out /app/share/gnostr/wordlists",
+                "test -s /app/share/gnostr/wordlists/presets.json && test -s /app/share/gnostr/wordlists/slurs-v1.json"
             ],
             "sources": [
                 {
