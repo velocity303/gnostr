@@ -2444,7 +2444,17 @@ class EditProfileDialog(Adw.Window):
         pic_btn.set_valign(Gtk.Align.CENTER)
         pic_btn.set_tooltip_text("Upload a picture and fill this field with its URL")
         pic_btn.connect("clicked", self.on_upload_picture)
-        self.ent_picture.get_parent().add_suffix(pic_btn)
+        # GTK >= 4.24 (Librem 5 flatpak runtime) parents add_suffix() children
+        # to an internal box, so the entry's immediate parent is not the row.
+        # Walking up is the version-proof way to reach it; the old
+        # get_parent() shortcut crashed _finish() for every new account
+        # ('Box' object has no attribute 'add_suffix', device evidence
+        # t_c220a706).
+        pic_row = self.ent_picture.get_parent()
+        while pic_row is not None and not isinstance(pic_row, Adw.ActionRow):
+            pic_row = pic_row.get_parent()
+        if pic_row is not None:
+            pic_row.add_suffix(pic_btn)
         self._pic_chooser = None  # keep alive until response (compose_box)
         self._pic_uploading = False
         self.ent_banner = self._entry_row(g2, "Banner URL", prof.get("banner", ""))
