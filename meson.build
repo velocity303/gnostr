@@ -384,6 +384,13 @@ if xvfb_run.found() and gtk_python.found()
   test('test_ww_fyp1_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_ww_fyp1_gtk_real.py'],
     timeout: 120)
+  # Real-GTK EditProfileDialog harness: construction is the regression —
+  # GTK >= 4.24 add_suffix() reparents children to an internal box and the
+  # old get_parent() shortcut crashed onboarding _finish() on the Librem 5
+  # runtime (device evidence t_c220a706).
+  test('test_edit_profile_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_edit_profile_gtk_real.py'],
+    timeout: 120)
   # Real-GTK IMGZOOM harness: the fullscreen ImageViewStage opens on a real
   # tap, pinch-zooms about the focal point, clamps pan to the image edges,
   # pages a multi-image gallery on horizontal swipe, and closes on tap/Esc.
