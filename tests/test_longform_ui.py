@@ -41,6 +41,7 @@ import gnostr.nostr_utils as nostr_utils
 from gnostr import vocab
 from gnostr.util import collapse as collapse_util
 from gnostr.util import blocks as blocks_util
+from gnostr.util import bididir
 
 _UI_DIR = os.path.normpath(
     os.path.join(
@@ -130,6 +131,9 @@ _NS = {
     # from it), so the standalone namespace must carry the real module.
     "collapse_util": collapse_util,
     "blocks_util": blocks_util,
+    # RTL base direction (MOBILE-ART-P1): _render_card/_render_page call
+    # bididir.detect_base_direction — the real pure module, same reason.
+    "bididir": bididir,
 }
 
 # Module-level helpers the extracted methods reference (_render_card ->

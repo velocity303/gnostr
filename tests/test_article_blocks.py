@@ -1,4 +1,5 @@
-"""Block-splitting unit tests (AW-BLOCKS Phase B, article-width §4.2).
+"""Block-splitting unit tests (AW-BLOCKS Phase B, article-width §4.2) plus
+the RTL base-direction vectors (MOBILE-ART-P1, mobile-articles-v1 §2.4 V2).
 
 Pure-function tests over gnostr.util.blocks — GTK-free, same tier and
 pattern as test_markup.py. split_blocks must cut fenced code blocks and
@@ -6,6 +7,9 @@ standalone image lines out of the prose stream in source order, so the
 reader can give each block its own width-safe widget; everything else
 (including blank-line runs between paragraphs) stays ONE prose block,
 which is what keeps the old single-label collapse behavior intact.
+
+detect_base_direction is the first-strong Unicode Bidi Class rule the
+reader/cards use to pick the document base direction (no GTK, no cache).
 """
 
 import os
@@ -15,6 +19,7 @@ sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
 )
 
+from gnostr.util.bididir import detect_base_direction  # noqa: E402
 from gnostr.util.blocks import CODE, IMAGE, PROSE, split_blocks  # noqa: E402
 
 LONG_URL = "https://example.org/" + "a" * 100  # 120 chars, one token
@@ -142,3 +147,39 @@ def test_long_url_stays_inside_its_prose_block_whole():
     md = "text " + LONG_URL + " tail"
     blocks = split_blocks(md)
     assert blocks == [(PROSE, md)]
+
+
+# --- RTL base direction (MOBILE-ART-P1, mobile-articles-v1 §2.4) ----------
+# V2 vectors verbatim, then the weak/neutral-class behavior the rule hinges
+# on: AN/EN digits and neutral punctuation keep the scan going, and with no
+# strong character anywhere the document falls back to the app default LTR.
+
+
+def test_v2_spec_vectors():
+    assert detect_base_direction("مرحبا بالعالم") == "rtl"
+    assert detect_base_direction("Hello world") == "ltr"
+    assert detect_base_direction("   مرحبا") == "rtl"  # leading whitespace skipped
+    assert detect_base_direction("") == "ltr"
+    assert detect_base_direction("x = 1; // code") == "ltr"
+
+
+def test_hebrew_is_rtl():
+    # R class (Hebrew) joins AL (Arabic) on the RTL side.
+    assert detect_base_direction("שלום עולם") == "rtl"
+
+
+def test_digits_are_weak_and_keep_scanning():
+    assert detect_base_direction("1979 في بغداد") == "rtl"  # EN digits skipped
+    assert detect_base_direction("١٢٣ مرحبا") == "rtl"  # AN digits skipped
+    assert detect_base_direction("$123,456.78") == "ltr"  # no strong char at all
+
+
+def test_neutral_punctuation_keeps_scanning():
+    assert detect_base_direction('"مرحبا"') == "rtl"  # quotes are neutral
+    assert detect_base_direction("...Hello") == "ltr"
+    assert detect_base_direction("1. القائمة") == "rtl"  # EN + ES + CS then AL
+
+
+def test_whitespace_only_and_none_fall_back_to_ltr():
+    assert detect_base_direction("   \n\t ") == "ltr"
+    assert detect_base_direction(None) == "ltr"
