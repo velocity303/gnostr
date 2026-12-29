@@ -2598,6 +2598,29 @@ class NostrClient(GObject.Object):
         merged.extend(e for e in glob if e["url"] not in account_urls)
         return merged
 
+    def effective_relay_entries(self):
+        """Public accessor for the merged effective entries (account ∪
+        global, dedupe by url, global wins). RELAY-GLOBAL-FIX: this is what
+        the relay list renders AND what kind-10002 publishes, so the app's
+        effective set and the user's published list converge."""
+        return self._effective_relay_entries()
+
+    def _entry_store(self, url):
+        """(containing list, entry) for the EFFECTIVE entry of url: the
+        global list wins over the account bucket (same precedence as
+        _effective_relay_entries). (None, None) when unknown. Every entry
+        mutation resolves through here so global entries stay
+        editable/removable like any other row (RELAY-GLOBAL-FIX)."""
+        url = str(url).rstrip("/")
+        glob = getattr(self, "global_relay_entries", None) or []
+        entry = gnostr.relay_entries.entry_for(glob, url)
+        if entry is not None:
+            return glob, entry
+        entry = gnostr.relay_entries.entry_for(self.relay_entries or [], url)
+        if entry is not None:
+            return self.relay_entries, entry
+        return None, None
+
     def set_relay_global(self, url, flag):
         """Move an entry between the account bucket and the device-level
         global list (roles + enabled preserved). flag=True globalizes an
@@ -2631,8 +2654,9 @@ class NostrClient(GObject.Object):
             account.append(entry)
         self.save_config()
         self.emit("relay-list-updated")
-        # The account's published 10002 changed either way: global entries
-        # are never advertised, account entries are.
+        # RELAY-GLOBAL-FIX: the effective set (and thus the published 10002)
+        # is usually unchanged by a move — but a shadow copy in the other
+        # list can flip which entry wins, so always re-publish (debounced).
         self._schedule_relay_list_publish()
         return True
 
@@ -2694,6 +2718,9 @@ class NostrClient(GObject.Object):
         entry = re_.make_entry(url, roles)
         if not entry["url"] or re_.entry_for(self.relay_entries, entry["url"]):
             return False
+        glob = getattr(self, "global_relay_entries", None) or []
+        if re_.entry_for(glob, entry["url"]):
+            return False  # already present as a global entry
         self.relay_entries.append(entry)
         self.save_config()
         if host_is_onion(entry["url"]) and self.tor_state != TorState.REACHABLE:
@@ -2705,10 +2732,19 @@ class NostrClient(GObject.Object):
 
     def remove_relay_entry(self, url):
         url = str(url).rstrip("/")
-        entry = gnostr.relay_entries.entry_for(self.relay_entries, url)
-        if entry is None:
+        # RELAY-GLOBAL-FIX: a global entry lives in the device-level list —
+        # remove from BOTH lists so the row's trash button works for it.
+        removed = False
+        for store in (
+            self.relay_entries or [],
+            getattr(self, "global_relay_entries", None) or [],
+        ):
+            entry = gnostr.relay_entries.entry_for(store, url)
+            if entry is not None:
+                store.remove(entry)
+                removed = True
+        if not removed:
             return False
-        self.relay_entries.remove(entry)
         self.save_config()
         if url in self.active_relays:
             self.active_relays[url].close()
@@ -2718,8 +2754,9 @@ class NostrClient(GObject.Object):
         return True
 
     def set_relay_roles(self, url, roles):
-        """Replace an entry's roles (canonical order applied)."""
-        entry = gnostr.relay_entries.entry_for(self.relay_entries, url)
+        """Replace an entry's roles (canonical order applied). Resolves
+        through _entry_store so global entries stay editable."""
+        _store, entry = self._entry_store(url)
         if entry is None:
             return False
         entry["roles"] = gnostr.relay_entries.normalize_roles(roles)
@@ -3006,8 +3043,9 @@ class NostrClient(GObject.Object):
 
     def set_relay_enabled(self, url, enabled):
         """Park (False) or unpark (True) an entry. Parked entries persist but
-        never connect — distinct from the idle-park mechanism (spec §A)."""
-        entry = gnostr.relay_entries.entry_for(self.relay_entries, url)
+        never connect — distinct from the idle-park mechanism (spec §A).
+        Resolves through _entry_store so global entries stay parkable."""
+        _store, entry = self._entry_store(url)
         if entry is None:
             return False
         entry["enabled"] = bool(enabled)
@@ -3028,9 +3066,10 @@ class NostrClient(GObject.Object):
         return True
 
     def move_relay_entry(self, url, delta):
-        """Reorder one entry (-1 up, +1 down); persists the new order."""
-        entries = self.relay_entries or []
-        entry = gnostr.relay_entries.entry_for(entries, url)
+        """Reorder one entry (-1 up, +1 down); persists the new order.
+        Resolves through _entry_store so global entries reorder within
+        their own list."""
+        entries, entry = self._entry_store(url)
         if entry is None:
             return False
         i = entries.index(entry)
@@ -3049,12 +3088,23 @@ class NostrClient(GObject.Object):
         """Import-from-profile. Default merge: new relays append with default
         roles, existing entries keep their roles and order. replace=True
         (explicit user Import click): local set becomes exactly the profile
-        list; removed relays are disconnected, added ones connected. Returns
-        added urls."""
+        list; removed relays are disconnected, added ones are connected.
+        Returns added urls.
+
+        RELAY-GLOBAL-FIX: urls that already exist as GLOBAL entries are
+        dropped from the incoming list before merging — the global entry is
+        kept as-is (device state), so importing a 10002 that contains a
+        global relay neither duplicates it into the account bucket nor
+        hides it."""
+        re_ = gnostr.relay_entries
+        items = re_.coerce_items(urls)
+        glob_urls = {
+            e["url"] for e in getattr(self, "global_relay_entries", None) or []
+        }
+        if glob_urls:
+            items = [it for it in items if it["url"] not in glob_urls]
         if replace and getattr(self, "relay_entries", None) is not None:
-            added, removed = gnostr.relay_entries.replace_from_profile(
-                self.relay_entries, urls
-            )
+            added, removed = re_.replace_from_profile(self.relay_entries, items)
             if added or removed:
                 self.save_config()
                 for u in removed:
@@ -3066,7 +3116,7 @@ class NostrClient(GObject.Object):
                 self.emit("relay-list-updated")
             # No re-publish: the list came FROM the profile event.
             return added
-        added = gnostr.relay_entries.merge_imported(self.relay_entries, urls)
+        added = re_.merge_imported(self.relay_entries, items)
         if added:
             self.save_config()
             for u in added:
@@ -4777,16 +4827,16 @@ class NostrClient(GObject.Object):
         if not self.my_pubkey or not self._can_sign():
             return
         entries = getattr(self, "relay_entries", None)
-        if entries:
-            # NIP-65 read/write markers per entry roles (spec §A).
-            tags = gnostr.relay_entries.relay10002_tags(entries)
+        if entries is not None:
+            # RELAY-GLOBAL-FIX: publish the EFFECTIVE set (account ∪ global)
+            # so the app's effective relay set and the user's published 10002
+            # converge — other clients see the same configuration. The
+            # `global` flag itself is never a wire marker (relay10002_tags).
+            tags = gnostr.relay_entries.relay10002_tags(self._effective_relay_entries())
         else:
-            # Legacy fallback (no entry model): still never advertise global
-            # urls (§C) — relay_urls is the merged effective set here.
-            glob_urls = {
-                e["url"] for e in getattr(self, "global_relay_entries", None) or []
-            }
-            tags = [["r", u] for u in self.relay_urls if u not in glob_urls]
+            # Legacy fallback (no entry model): relay_urls is already the
+            # merged effective set here, globals included.
+            tags = [["r", u] for u in self.relay_urls]
         event = {
             "pubkey": self.my_pubkey,
             "created_at": int(time.time()),

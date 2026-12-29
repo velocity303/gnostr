@@ -1,10 +1,13 @@
-"""GLOBAL RELAYS (spec multi-account-switching-v1 §C) — tier-1 mock-gi.
+"""GLOBAL RELAYS (spec multi-account-switching-v1 §C + RELAY-GLOBAL-FIX) —
+tier-1 mock-gi.
 
 `global` is a LOCAL entry flag (same nature as search/sync — never a wire
-marker): skipped by relay10002_tags, never removed by replace_from_profile,
-stored device-level in global_relay_entries, and merged into the effective
-connection/routing set (account ∪ global, dedupe by url, global wins).
-"""
+marker): stored device-level in global_relay_entries, merged into the
+effective connection/routing set (account ∪ global, dedupe by url, global
+wins), and — since RELAY-GLOBAL-FIX — the relay IS advertised in the
+account's kind-10002 (the published list converges with the app's effective
+set). Entry mutations resolve through the effective entry so global relays
+stay editable/removable like any other row."""
 
 import json
 
@@ -51,10 +54,14 @@ def test_normalize_entry_preserves_global_flag():
     assert re_.normalize_entry(_entry(A1)).get("global") is None
 
 
-def test_relay10002_tags_skips_global():
+def test_relay10002_tags_includes_global():
+    # RELAY-GLOBAL-FIX: the published list is the effective set — global
+    # relays are advertised; only the `global` FLAG stays off the wire.
     tags = re_.relay10002_tags([_entry(A1), _entry(G, global_=True)])
     urls = {t[1] for t in tags}
-    assert urls == {A1}  # global never advertised (§C: local flag, not wire)
+    assert urls == {A1, G}
+    for t in tags:
+        assert len(t) <= 3  # ["r", url, marker?] — no global marker on wire
 
 
 def test_replace_from_profile_preserves_global_and_sync():
@@ -148,17 +155,91 @@ def test_set_relay_global_unknown_url():
     assert c.set_relay_global(A1, False) is False  # not global
 
 
+# -- RELAY-GLOBAL-FIX: mutations resolve through the effective entry -----------
+
+
+def test_set_relay_roles_works_on_global_entry():
+    c = FakeClient(entries=[])
+    c.global_relay_entries = [_entry(G, roles=["read"])]
+    assert c.set_relay_roles(G, ["read", "write"]) is True
+    assert c.global_relay_entries[0]["roles"] == ["read", "write"]
+
+
+def test_set_relay_enabled_works_on_global_entry():
+    c = FakeClient(entries=[])
+    c.global_relay_entries = [_entry(G)]
+    assert c.set_relay_enabled(G, False) is True
+    assert c.global_relay_entries[0]["enabled"] is False
+
+
+def test_remove_relay_entry_removes_global_entry():
+    c = FakeClient(entries=[_entry(A1)])
+    c.global_relay_entries = [_entry(G)]
+    assert c.remove_relay_entry(G) is True
+    assert c.global_relay_entries == []
+    assert {e["url"] for e in c.relay_entries} == {A1}
+    assert c.remove_relay_entry("wss://nope.example") is False
+
+
+def test_move_relay_entry_reorders_global_list():
+    c = FakeClient(entries=[])
+    c.global_relay_entries = [_entry(G), _entry(A1)]
+    assert c.move_relay_entry(A1, -1) is True
+    assert [e["url"] for e in c.global_relay_entries] == [A1, G]
+
+
+def test_add_relay_entry_rejects_global_url():
+    c = FakeClient(entries=[])
+    c.global_relay_entries = [_entry(G)]
+    assert c.add_relay_entry(G) is False
+    assert c.relay_entries == []
+
+
+def test_import_merge_skips_global_urls():
+    # Importing a 10002 that contains a global relay: the global entry is
+    # kept as-is and no shadow copy lands in the account bucket (no
+    # duplicate, nothing hidden).
+    c = FakeClient(entries=[_entry(A1)])
+    c.global_relay_entries = [_entry(G)]
+    c.import_relays_from_profile([A1, G, "wss://new.example"])
+    assert {e["url"] for e in c.relay_entries} == {A1, "wss://new.example"}
+    assert [e["url"] for e in c.global_relay_entries] == [G]
+
+
+def test_import_replace_skips_global_urls():
+    c = FakeClient(entries=[_entry(A1)])
+    c.global_relay_entries = [_entry(G)]
+    added = c.import_relays_from_profile([G, "wss://new.example"], replace=True)
+    assert added == ["wss://new.example"]
+    assert {e["url"] for e in c.relay_entries} == {"wss://new.example"}
+    assert [e["url"] for e in c.global_relay_entries] == [G]
+
+
 # -- publish + routing see the merged set -----------------------------------------
 
 
-def test_publish_relay_list_never_advertises_global():
+def test_publish_relay_list_advertises_global():
+    # RELAY-GLOBAL-FIX: global relays are part of the published 10002 so
+    # other clients see the same effective configuration.
     c = PubClient(entries=[_entry(A1), _entry(G, global_=True)])
     c.my_pubkey = "aa" * 32
     c.my_privkey = "11" * 32
     c.publish_relay_list()
     assert len(c.published_events) == 1
     urls = {t[1] for t in c.published_events[0]["tags"]}
-    assert urls == {A1}
+    assert urls == {A1, G}
+
+
+def test_publish_relay_list_includes_separate_global_list():
+    # The device-level list (global_relay_entries) merges into the published
+    # tags too — not just in-bucket global flags.
+    c = PubClient(entries=[_entry(A1)])
+    c.global_relay_entries = [_entry(G)]
+    c.my_pubkey = "aa" * 32
+    c.my_privkey = "11" * 32
+    c.publish_relay_list()
+    urls = {t[1] for t in c.published_events[0]["tags"]}
+    assert urls == {A1, G}
 
 
 def test_routed_relays_write_includes_global():

@@ -124,14 +124,15 @@ def relay10002_tags(entries):
     """NIP-65 kind-10002 r-tags from entry roles: plain ["r", url] when a
     relay serves both read and write, ["r", url, "read"] / ["r", url,
     "write"] otherwise. A `dm` role counts as write (DMs are published
-    there). Parked (enabled=false) entries are not advertised."""
+    there). Parked (enabled=false) entries are not advertised.
+
+    RELAY-GLOBAL-FIX: global entries ARE advertised — callers pass the
+    merged effective set (account ∪ global) so the app's effective relay
+    set and the published 10002 converge. The `global` flag itself stays
+    local metadata: it is never emitted as a wire marker, so other clients
+    see the relay, not the device-level flag."""
     tags = []
     for e in entries or []:
-        if e.get("global"):
-            # multi-account-switching-v1 §C: global entries are device state
-            # shared by every account — they must NEVER be advertised in an
-            # account's kind-10002 (the flag is local, never a wire marker).
-            continue
         if not e.get("enabled", True):
             continue
         roles = set(e.get("roles") or [])
