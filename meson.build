@@ -308,6 +308,13 @@ if xvfb_run.found() and gtk_python.found()
   test('test_article_width_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_article_width_gtk_real.py'],
     timeout: 120)
+  # Real-GTK prose-link harness (link-enrichment-v1 Slice B): the reader's
+  # PROSE label carries real <a href> markup (§0 vector: URL-internal _b_
+  # never italicized) and the activate-link handler fires + defers to the
+  # Gtk.UriLauncher default.
+  test('test_article_links_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_article_links_gtk_real.py'],
+    timeout: 120)
   # Real-GTK RTL direction harness (MOBILE-ART-P1, mobile-articles-v1 §2.4):
   # Arabic reader content box get_direction()==RTL + title/byline follow it,
   # Latin resolves LTR, code labels pinned LTR in both documents, card rows

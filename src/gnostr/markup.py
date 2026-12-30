@@ -43,6 +43,32 @@ _EMPHASIS_RE = re.compile(
     r"|(?<!\w)_(?P<italic>\S(?:[^_\n]*\S)?)_(?!\w)"
 )
 
+# GTK-free copy of the renderer's LINK_REGEX shape (renderer.py:277). The
+# spec keeps the copies separate on purpose: a shared constant is a refactor
+# outside this slice's blast radius. http(s) only — nostr: refs stay out of
+# reader prose (link-enrichment-v1 §4).
+_LINK_RE = re.compile(r"(?<!\w)((?:https?://)[^\s]+)")
+
+# Spec §4: trailing sentence punctuation is rstripped from BOTH display and
+# href (renderer.py:612 behavior).
+_TRAILING_PUNCT = ".,;:!?)"
+
+
+def _rstrip_link_punct(url):
+    """Strip trailing sentence punctuation from a matched URL (spec §4).
+
+    Entity guard: the input is markup-escaped, so a URL-final '&' sits as
+    '&amp;' — cutting its ';' would leave a broken entity and Pango would
+    reject the WHOLE label markup. Never strip into &amp;/&lt;/&gt;.
+    """
+    end = len(url)
+    while end > 0 and url[end - 1] in _TRAILING_PUNCT:
+        candidate = url[: end - 1]
+        if candidate.endswith(("&amp", "&lt", "&gt")):
+            break
+        end -= 1
+    return url[:end]
+
 
 def emphasis_to_pango(escaped_text):
     """Convert the markdown-lite subset to Pango markup.
@@ -77,6 +103,34 @@ def strip_emphasis(text):
         lambda m: m.group("code") or m.group("bold") or m.group("italic"),
         text,
     )
+
+
+def linkify_to_pango(escaped_text):
+    """Markdown-lite PROSE -> Pango with bare http(s) URLs as <a href> links.
+
+    Input MUST already be markup-escaped (GLib.markup_escape_text); this
+    never re-escapes. ORDERING CONTRACT (module docstring): links are
+    tokenized FIRST and only the non-URL runs pass through
+    emphasis_to_pango — markers inside URLs (a_b_c, **x**) are never
+    touched. Trailing sentence punctuation is stripped from BOTH display
+    and href (link-enrichment-v1 §4, renderer.py:612 behavior).
+    """
+    if "://" not in escaped_text:
+        return emphasis_to_pango(escaped_text)
+    parts = []
+    pos = 0
+    for m in _LINK_RE.finditer(escaped_text):
+        parts.append(emphasis_to_pango(escaped_text[pos : m.start()]))
+        url = m.group(1)
+        clean = _rstrip_link_punct(url)
+        # href is attribute context: markup_escape_text leaves '"' raw and
+        # one stray quote would break the attribute and the whole parse.
+        href = clean.replace('"', "&quot;")
+        parts.append('<a href="%s">%s</a>' % (href, clean))
+        parts.append(emphasis_to_pango(url[len(clean) :]))
+        pos = m.end()
+    parts.append(emphasis_to_pango(escaped_text[pos:]))
+    return "".join(parts)
 
 
 def apply_marker(text, start, end, feature):

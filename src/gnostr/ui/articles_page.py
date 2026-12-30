@@ -985,7 +985,9 @@ class ArticleReaderPage(Gtk.Box):
         prose: one G13 label per run — WORD_CHAR breaks a single over-long
         word (bare URL, base64 blob), max_width_chars=1 keeps the natural
         width tiny so the clamp column decides the wrap (G13 contract,
-        ui/AGENTS.md). emphasis_to_pango as the old single label did.
+        ui/AGENTS.md). linkify_to_pango (link-enrichment-v1 §4): bare http(s)
+        URLs become tappable <a href> links, emphasis still applies to the
+        non-URL runs only.
         code: ScrolledWindow(AUTOMATIC, NEVER) + non-wrapping monospace
         label capped at 300 px — the horizontal scroll lives HERE ONLY; the
         viewport absorbs the wide line's minimum so it never propagates to
@@ -1009,13 +1011,19 @@ class ArticleReaderPage(Gtk.Box):
                 # — see _render_page); the code branch below stays pinned.
                 content.set_direction(
                     getattr(self, "_doc_direction", Gtk.TextDirection.LTR))
-                # markdown-as-plaintext: escape, then map **bold** / _italic_
-                # to Pango markup (house markup module) and hand it over via
-                # set_markup — a bare set_text does NOT parse Pango markup in
-                # GTK4 and would render the <b>/<i> tags literally (real-GTK
-                # harness test_longform_gtk_real.py caught this).
-                content.set_markup(markup.emphasis_to_pango(
-                    GLib.markup_escape_text(text)))
+                # markdown-as-plaintext: escape, then linkify + map
+                # **bold** / _italic_ to Pango markup (house markup module)
+                # and hand it over via set_markup — a bare set_text does NOT
+                # parse Pango markup in GTK4 and would render the <b>/<i>
+                # tags literally (real-GTK harness test_longform_gtk_real.py
+                # caught this).
+                content.set_markup(
+                    markup.linkify_to_pango(GLib.markup_escape_text(text))
+                )
+                # Explicit pass-through: returning False lets GTK4's default
+                # handler open the URI via Gtk.UriLauncher (desktop portal
+                # under Flatpak) — link-enrichment-v1 §4 / open Q5.
+                content.connect("activate-link", self._on_prose_activate_link)
                 self._blocks_box.append(content)
             elif kind == blocks_util.CODE:
                 scroll = Gtk.ScrolledWindow()
@@ -1040,6 +1048,14 @@ class ArticleReaderPage(Gtk.Box):
                 self._blocks_box.append(img_box)
                 ImageLoader.load_image_into_widget(
                     text, img_box, None, width_hint=self._clamp_width())
+
+    @staticmethod
+    def _on_prose_activate_link(_label, _uri):
+        """Prose link activation: return False so GTK4's default handler
+        opens the URI via Gtk.UriLauncher (the desktop portal under Flatpak)
+        — link-enrichment-v1 §4 / open Q5. Connected explicitly so the
+        deferral is greppable and testable, not an accident of no handler."""
+        return False
 
     def _on_body_toggle(self, _btn):
         """House collapse toggle (brief §2.2.7), Phase B shape (article-width
