@@ -41,8 +41,14 @@ def _class_method(cls_name, fn_name):
     cls = next(
         n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == cls_name
     )
+    for n in cls.body:
+        if isinstance(n, ast.FunctionDef) and n.name == fn_name:
+            return n
+    # S6: the block builder was extracted into the module-level shared
+    # render_blocks helper (reader + compose preview) — the G13 label and
+    # code-viewport contracts moved with the code; resolve module-level.
     return next(
-        n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == fn_name
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == fn_name
     )
 
 
@@ -66,10 +72,11 @@ def _kwargs(call):
 
 
 # The four labels strategy §4.1 puts under the G13 contract. AW-BLOCKS
-# Phase B moved the reader body label into the block builder (_build_blocks
-# paints one G13 label per prose run); the contract itself is unchanged.
+# Phase B moved the reader body label into the block builder (one G13 label
+# per prose run); S6 lifted the builder to the module-level render_blocks
+# helper (_class_method resolves it); the contract itself is unchanged.
 _G13_LABELS = [
-    ("ArticleReaderPage", "_build_blocks", "content"),  # reader body prose run
+    ("ArticleReaderPage", "render_blocks", "content"),  # reader body prose run
     ("ArticleReaderPage", "_render_comments", "text"),  # comment body
     ("ArticlesPage", "_render_card", "title"),  # list-row title
     ("ArticlesPage", "_render_card", "summ"),  # list-row summary
@@ -155,11 +162,11 @@ def test_reader_scrolled_window_keeps_never_hpolicy():
 
 def test_code_block_viewport_is_the_only_horizontal_scroll():
     """AW-BLOCKS §4.2: the horizontal scroll lives in the code viewport
-    ONLY — _build_blocks gives a fenced code block a ScrolledWindow with
+    ONLY — render_blocks gives a fenced code block a ScrolledWindow with
     AUTOMATIC hpolicy / NEVER vpolicy; everywhere else stays vertical-only."""
-    fn = _class_method("ArticleReaderPage", "_build_blocks")
+    fn = _class_method("ArticleReaderPage", "render_blocks")
     body_src = ast.get_source_segment(_articles_source(), fn) or ""
-    assert body_src, "_build_blocks source segment missing"
+    assert body_src, "render_blocks source segment missing"
     assert (
         "set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)" in body_src
     ), "code block viewport must be the horizontal scroll (AUTOMATIC, NEVER)"
