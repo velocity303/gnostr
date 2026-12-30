@@ -65,6 +65,7 @@ from .. import goals, longform, markup, nostr_utils, vocab
 from ..util import bididir
 from ..util import blocks as blocks_util
 from ..util import collapse as collapse_util
+from ..util.linkmeta import classify
 
 AdwClamp = Adw.Clamp
 
@@ -993,8 +994,11 @@ class ArticleReaderPage(Gtk.Box):
         viewport absorbs the wide line's minimum so it never propagates to
         the NEVER-hpolicy reader viewport (util/width_audit.py prunes here).
         image: real picture through the shared loader at the clamp column
-        (width_hint replaces the loader's hardcoded 600 fallback)."""
+        (width_hint replaces the loader's hardcoded 600 fallback).
+        link: LinkCard for a known service; a plain linkified label for a
+        generic-service URL (link-enrichment-v1 §5.2, Q2 policy)."""
         from ..renderer import ImageLoader
+        from .link_card import LinkCard
 
         for kind, text in blocks_util.split_blocks(markdown_text):
             if kind == blocks_util.PROSE:
@@ -1041,6 +1045,40 @@ class ArticleReaderPage(Gtk.Box):
                 code.set_direction(Gtk.TextDirection.LTR)
                 scroll.set_child(code)
                 self._blocks_box.append(scroll)
+            elif kind == blocks_util.LINK:
+                # link-enrichment-v1 §5.2/§5.3: a standalone service link is
+                # a card. Q2 policy point: an UNKNOWN service (LinkMeta
+                # service == 'generic') renders a plain linkified label
+                # instead — a card with a generic icon and the URL as its
+                # own title is noise, and the prose path already renders
+                # that shape (slice B).
+                url, link_title = blocks_util.split_link_payload(text)
+                meta = classify(url)
+                if meta.service == "generic":
+                    # The markdown title stays the link text when present
+                    # (linkify_to_pango only knows bare URLs); href is
+                    # attribute context, so quotes are escaped on top of
+                    # markup_escape_text (slice B rule: one stray quote
+                    # breaks the attribute and the whole label parse).
+                    href = GLib.markup_escape_text(url).replace('"', "&quot;")
+                    if link_title:
+                        label = '<a href="%s">%s</a>' % (
+                            href,
+                            GLib.markup_escape_text(link_title),
+                        )
+                    else:
+                        label = markup.linkify_to_pango(GLib.markup_escape_text(url))
+                    plain = Gtk.Label(label=label)
+                    plain.set_use_markup(True)
+                    plain.set_wrap(True)
+                    plain.set_selectable(True)
+                    plain.set_xalign(0)
+                    plain.set_max_width_chars(1)
+                    plain.set_hexpand(True)
+                    plain.connect("activate-link", self._on_prose_activate_link)
+                    self._blocks_box.append(plain)
+                else:
+                    self._blocks_box.append(LinkCard(url, link_title, self.main_window))
             else:  # blocks_util.IMAGE — text is the http(s) URL
                 img_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
                 img_box.set_halign(Gtk.Align.FILL)

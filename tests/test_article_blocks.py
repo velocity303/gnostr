@@ -20,7 +20,14 @@ sys.path.insert(
 )
 
 from gnostr.util.bididir import detect_base_direction  # noqa: E402
-from gnostr.util.blocks import CODE, IMAGE, PROSE, split_blocks  # noqa: E402
+from gnostr.util.blocks import (  # noqa: E402
+    CODE,
+    IMAGE,
+    LINK,
+    PROSE,
+    split_blocks,
+    split_link_payload,
+)
 
 LONG_URL = "https://example.org/" + "a" * 100  # 120 chars, one token
 
@@ -147,6 +154,88 @@ def test_long_url_stays_inside_its_prose_block_whole():
     md = "text " + LONG_URL + " tail"
     blocks = split_blocks(md)
     assert blocks == [(PROSE, md)]
+
+
+# --- LINK blocks (GNOSTR-LFLINKS-C, link-enrichment-v1 §5.3) -------------
+# A standalone line that is ONE bare http(s) URL or ONE markdown link is a
+# link block; a link inside a paragraph stays prose (slice B linkifies it
+# inline) and a link inside a fence stays code. The consecutive-prose-one-run
+# doctrine is untouched: link blocks cut prose runs exactly like code/image
+# blocks do, never split them further.
+
+YOUTUBE = "https://youtu.be/dQw4w9WgXcQ"
+
+
+def test_standalone_bare_url_is_a_link_block():
+    blocks = split_blocks(YOUTUBE)
+    assert blocks == [(LINK, YOUTUBE)]
+
+
+def test_standalone_markdown_link_carries_title_in_payload():
+    blocks = split_blocks("[Pretty Title](https://example.org/post)")
+    assert blocks == [(LINK, "https://example.org/post\tPretty Title")]
+
+
+def test_markdown_link_empty_title_collapses_to_bare_url():
+    blocks = split_blocks("[](https://example.org/x)")
+    assert blocks == [(LINK, "https://example.org/x")]
+
+
+def test_markdown_link_title_attribute_is_not_the_title():
+    # [t](url "hover") — the quoted part is the CommonMark TITLE attribute;
+    # the link TEXT is 't' (same rule as the image rule's alt text).
+    blocks = split_blocks('[t](https://example.org/x "hover")')
+    assert blocks == [(LINK, "https://example.org/x\tt")]
+
+
+def test_link_inside_paragraph_stays_prose():
+    md = "see " + YOUTUBE + " for the talk"
+    assert split_blocks(md) == [(PROSE, md)]
+
+
+def test_link_inside_fence_stays_code():
+    md = "```\n" + YOUTUBE + "\n```"
+    assert split_blocks(md) == [(CODE, YOUTUBE)]
+
+
+def test_bare_url_trailing_punctuation_is_cut_from_the_url():
+    # A standalone line has no sentence to close, but a trailing '.' or '!'
+    # is still typed punctuation, not part of the host.
+    assert split_blocks("https://example.com/a.") == [(LINK, "https://example.com/a")]
+    assert split_blocks("https://example.com/b!") == [(LINK, "https://example.com/b")]
+    # ')' is NOT cut here: https://en.wikipedia.org/wiki/Foo_(bar) would 404.
+    wiki = "https://en.wikipedia.org/wiki/Foo_(bar)"
+    assert split_blocks(wiki) == [(LINK, wiki)]
+
+
+def test_url_with_whitespace_or_other_scheme_stays_prose():
+    assert split_blocks("https://example.org/a b") == [
+        (PROSE, "https://example.org/a b")
+    ]
+    assert split_blocks("[mail](mailto:x@y.z)") == [(PROSE, "[mail](mailto:x@y.z)")]
+
+
+def test_link_blocks_cut_prose_without_splitting_runs():
+    md = "a\n\nb\n\n" + YOUTUBE + "\n\n[Title](https://ex.org/p)\n\nc\n\nd"
+    blocks = split_blocks(md)
+    assert _kinds(blocks) == [PROSE, LINK, LINK, PROSE]
+    assert blocks[0][1] == "a\n\nb"  # blank-run merge intact across the cut
+    assert blocks[3][1] == "c\n\nd"
+
+
+def test_link_order_preserved_with_image_and_code():
+    md = YOUTUBE + "\n\n![c](https://cdn.example.org/x.png)\n\n```\nx\n```\n\ntail"
+    assert _kinds(split_blocks(md)) == [LINK, IMAGE, CODE, PROSE]
+
+
+def test_split_link_payload_round_trips():
+    assert split_link_payload(YOUTUBE) == (YOUTUBE, None)
+    assert split_link_payload("https://ex.org/p\tTitle") == (
+        "https://ex.org/p",
+        "Title",
+    )
+    # A markdown title that is only whitespace must not survive as a title.
+    assert split_link_payload("https://ex.org/p\t ") == ("https://ex.org/p", None)
 
 
 # --- RTL base direction (MOBILE-ART-P1, mobile-articles-v1 §2.4) ----------
