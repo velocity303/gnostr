@@ -1895,16 +1895,16 @@ class MainWindow(Adw.ApplicationWindow):
             refresh = getattr(self, "_refresh_articles_row", None)
             if callable(refresh):
                 refresh()
+            # NIPW1123-P3: same re-evaluation for the Goals row gate.
+            refresh_goals = getattr(self, "_refresh_goals_row", None)
+            if callable(refresh_goals):
+                refresh_goals()
             # Fresh-DB reveal: a new follow may be a 30023 author the local
             # DB knows nothing about. Armed-once guard keeps this at one
             # probe REQ per login.
             probe = getattr(self, "_probe_article_evidence", None)
             if callable(probe):
                 probe()
-            # NIPW1123-P3: same re-evaluation for the Goals row gate.
-            refresh_goals = getattr(self, "_refresh_goals_row", None)
-            if callable(refresh_goals):
-                refresh_goals()
             # GNOSTR-EMPTYFEED (t_7d656db9): our follow set just churned —
             # flip the feed root between the model feed and the discovery
             # swap when shown state and the predicate disagree. Guarded per
