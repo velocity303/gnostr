@@ -348,11 +348,16 @@ class Sidebar(Gtk.Box):
         """Rebuild the click popover from the current issue list. Rebuilt on
         every state change (like the account popover) so it can never show a
         stale failure set. Long wss:// hosts wrap on the phone (G13 wrap
-        contract: WORD_CHAR + max_width_chars(1))."""
-        old = self.relay_popover.get_child()
-        if old is not None:
-            old.unparent()
-        clamp = Gtk.Clamp()
+        contract: WORD_CHAR + max_width_chars(1)).
+
+        NOTE: build the replacement child *before* touching the popover.
+        set_child() unparents the previous child itself; a manual
+        old.unparent() beforehand left the popover holding a dangling
+        pointer whenever anything below raised (Gtk.Clamp doesn't exist —
+        it's Adw.Clamp), and the next rebuild then unparented whatever
+        widget had reused that memory — FeedView's box, blanking the feed.
+        """
+        clamp = Adw.Clamp()
         clamp.set_maximum_size(320)
         clamp.set_orientation(Gtk.Orientation.HORIZONTAL)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
