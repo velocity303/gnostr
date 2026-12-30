@@ -383,3 +383,91 @@ def test_switch_feed_discovery_branch_never_arms():
     assert mw.discovery_shown == 1
     assert mw.feed_view.arms == []
     assert mw.feed_view.opens == []
+
+
+# ---------------------------------------------------------------------------
+# GNOSTR-FEEDFIX (t_db2e0171): an exhausted empty feed shows the empty state,
+# never a dead blank viewport; a throwing pull still arms the watchdog.
+# ---------------------------------------------------------------------------
+
+
+class FakePill:
+    def __init__(self):
+        self.label = ""
+        self.visible = False
+
+    def set_label(self, label):
+        self.label = label
+
+    def set_visible(self, visible):
+        self.visible = visible
+
+
+class FakeModel:
+    def __init__(self, exhausted, event_ids, new_ids=()):
+        self.exhausted = exhausted
+        self.event_ids = list(event_ids)
+        self.new_ids = list(new_ids)
+
+
+class ChromeHost:
+    """Minimal host for the ast-extracted FeedView._update_chrome."""
+
+    def __init__(self, model):
+        self.feed_model = model
+        self._pill = FakePill()
+        self._sentinel = FakeSentinel()
+        self.backfill_calls = []
+
+    def _maybe_engagement_backfill(self, ids):
+        self.backfill_calls.append(list(ids))
+
+
+def _update_chrome(host, backfill=True):
+    method = _class_method(FEED_VIEW_PATH, "FeedView", "_update_chrome")
+    method(host, backfill)
+
+
+def test_update_chrome_empty_exhausted_shows_empty_state():
+    # The reported regression: a feed that loaded ZERO events (relays
+    # erroring / fresh sync) rendered a dead blank box because the old
+    # guard hid the sentinel whenever event_ids was empty.
+    host = ChromeHost(FakeModel(exhausted=True, event_ids=[]))
+    _update_chrome(host, backfill=False)
+    assert host._sentinel.visible is True
+    assert host._sentinel.label == "You're all caught up"
+
+
+def test_update_chrome_nonempty_exhausted_shows_sentinel():
+    host = ChromeHost(FakeModel(exhausted=True, event_ids=["a" * 64]))
+    _update_chrome(host, backfill=False)
+    assert host._sentinel.visible is True
+
+
+def test_update_chrome_not_exhausted_hides_sentinel():
+    # Mid-load (not settled) must stay hidden — no premature empty state.
+    host = ChromeHost(FakeModel(exhausted=False, event_ids=[]))
+    _update_chrome(host, backfill=False)
+    assert host._sentinel.visible is False
+
+
+def test_throwing_pull_still_arms_watchdog():
+    # A relay error surfacing through the pull must not abort the sentinel
+    # path: the loading state + watchdog still arm, so the sentinel always
+    # resolves within the watchdog instead of sticking dead.
+    class RaisingMW(RecordingMW):
+        def on_empty_feed_autopull(self):
+            self.pulls += 1
+            raise RuntimeError("relay exploded")
+
+    view, mw, glib = _make_view(RaisingMW())
+    view.arm_empty_autopull(True)
+    view._autopull_check()  # must not propagate the handler exception
+    assert mw.pulls == 1
+    assert view._sentinel.label == "Loading…"
+    assert view._sentinel.visible is True
+    assert view._autopull_restore_timer is not None
+    # and the watchdog resolves it back to the empty state
+    glib.fire(view._autopull_restore_timer)
+    assert view._autopull_restore_timer is None
+    assert view._sentinel.label == "You're all caught up"

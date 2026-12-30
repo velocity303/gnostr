@@ -212,6 +212,10 @@ def main():
     def a1_open():
         mw.switch_feed("global")
         check(_rendered_count(feed) == 0, "A0 empty DB renders zero posts")
+        check(
+            feed._sentinel.get_visible() is True,
+            "A0b empty landing shows the empty state (not a dead blank box)",
+        )
         check(feed._autopull_armed is True, "A1 open arms the one-shot pull")
         check(feed._autopull_timer is not None, "A1b grace timer scheduled")
 
@@ -237,8 +241,9 @@ def main():
             "A4 watchdog restored the sentinel label",
         )
         check(
-            feed._sentinel.get_visible() is False,
-            "A4b sentinel hidden again (no fake loading)",
+            feed._sentinel.get_visible() is True,
+            "A4b empty feed lands on the empty state after the watchdog "
+            "(GNOSTR-FEEDFIX: never a dead blank viewport)",
         )
 
     def b1_badge_empty_viewport():
