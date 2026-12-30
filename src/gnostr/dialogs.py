@@ -256,14 +256,21 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         g.add(row)
 
     def on_about_clicked(self, *_a):
+        # Adw.LicenseType is absent on older libadwaita runtimes (live crash
+        # 2026-12-30, blade17: AttributeError killed the About button).
+        # Omit the property there — the dialog still opens.
+        kwargs = {}
+        lic = getattr(Adw, "LicenseType", None)
+        if lic is not None:
+            kwargs["license_type"] = lic.MIT
         dialog = Adw.AboutDialog(
             application_icon="tech.livingonlinux.gnostr",
             application_name="gnostr",
             version=app_version(),
             developer_name="LivingOnLinux",
-            license_type=Adw.LicenseType.MIT,
             website="https://github.com/velocity303/gnostr",
             issue_url="https://github.com/velocity303/gnostr/issues",
+            **kwargs,
         )
         dialog.present(self)
 
