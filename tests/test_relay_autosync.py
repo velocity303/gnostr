@@ -274,6 +274,11 @@ class AutoSyncClient(FakeClient):
         self._relay_autosync_source = None
         self._autosync_pending = False
         self._autosync_conflict_sig = None
+        self._relay_pull = None  # GNOSTR-RELAYCFG-R3 collect window
+        # _handle_eose reads these unguarded in the real client; the window
+        # fan-in test drives the real EOSE path.
+        self._dm_status_by_sub = {}
+        self._dm_status_batches = {}
         self._import_replace = False
         self._relay_pull_pending = False
         self.seen_events = set()
@@ -396,8 +401,13 @@ def test_drift_picked_up_without_sync_button():
     r = FakeRelay(A)
     c.active_relays = {A: r}
     t.fire()  # periodic tick fires the REQ — no user interaction
-    # relay answers with a newer list that added B (another client's change)
+    # relay answers with a newer list that added B (another client's change).
+    # GNOSTR-RELAYCFG-R3: the event is only a CANDIDATE until the answering
+    # relay echoes EOSE closes the collect window.
     c._handle_event(_ev10002([_remote(A), _remote(B)], T0))
+    assert c._relay_pull is not None, "window stays open until EOSE"
+    assert all(e["url"] != B for e in c.relay_entries), "no first-arrival apply"
+    c._handle_eose(r.requests[0][0], A)
     urls = [e["url"] for e in c.relay_entries]
     assert B in urls, "remote-only relay must appear without pressing Sync"
     assert c._autosync_pending is False
@@ -415,6 +425,7 @@ def test_local_delete_not_resurrected_via_event_path():
     c.active_relays = {A: r}
     t.fire()
     c._handle_event(_ev10002([_remote(A)], int(__import__("time").time()) - 3600))
+    c._handle_eose(r.requests[0][0], A)  # settle the collect window
     assert all(e["url"] != A for e in c.relay_entries)  # stays deleted
 
 

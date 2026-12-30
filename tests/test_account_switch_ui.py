@@ -140,6 +140,10 @@ class FakeClient:
     def fetch_user_relays(self, replace=False):
         self._win.calls.append(("fetch_user_relays", replace))
 
+    def pull_relay_list(self, reason="pull"):
+        # GNOSTR-RELAYCFG-R3: the forced §D pull opens the collect window.
+        self._win.calls.append(("pull_relay_list", reason))
+
     def fetch_contacts(self):
         self._win.calls.append("fetch_contacts")
 
@@ -225,7 +229,8 @@ def test_switch_order_flush_first_teardown_async_unlock_forced_pull():
     # completion on the main thread: perform_login tail + FORCED pull.
     loads[0][1]("nsec-test")
     assert win.logins == ["nsec-test"]
-    assert ("fetch_user_relays", True) in win.calls  # replace=True forced
+    assert ("pull_relay_list", "login") in win.calls  # R3: forced reconcile pull
+    assert "fetch_user_relays" not in [c[0] for c in win.calls if isinstance(c, tuple)]
     assert "fetch_contacts" in win.calls and "fetch_own_mute_list" in win.calls
     assert win.feeds == ["following"]  # §E.3 landing feed
 
