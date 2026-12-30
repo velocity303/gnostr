@@ -2325,6 +2325,10 @@ class NostrClient(GObject.Object):
         self.accounts_registry = {}
         self.current_account = None
         self.global_relay_entries = []
+        # GNOSTR-RELAYCFG-R4: per-account user rank over the merged effective
+        # view (spec relay-config-ordering-truth-v1 §2). Empty = today's
+        # implicit order (account container order, then global).
+        self.relay_order = []
         self.load_config()
         # Fresh install (no config yet): the default relays become entries
         # too, so the entry API always has a list to work with. Not saved
@@ -2346,6 +2350,7 @@ class NostrClient(GObject.Object):
         self.accounts_registry = {}
         self.current_account = None
         self.global_relay_entries = []
+        self.relay_order = []
         if os.path.exists(self.config_file):
             try:
                 with open(self.config_file, "r") as f:
@@ -2386,11 +2391,18 @@ class NostrClient(GObject.Object):
             page = data.get("settings_page")
             if isinstance(page, str) and page:
                 self.settings_page = page
+            # GNOSTR-RELAYCFG-R4: unified order over the merged view (spec
+            # relay-config-ordering-truth-v1 §2). Missing/empty = today's
+            # implicit order — no migration.
+            self.relay_order = gnostr.relay_entries.clean_relay_order(
+                data.get("relay_order")
+            )
             # Pre-login view = legacy top-level bucket; the first account to
             # bind adopts it (one-time), later accounts start from defaults.
             self._legacy_cfg = {
                 "relay_entries": getattr(self, "relay_entries", None),
                 "settings_page": getattr(self, "settings_page", None),
+                "relay_order": list(getattr(self, "relay_order", None) or []),
             }
 
     def _apply_account_config(self, pub):
@@ -2408,6 +2420,9 @@ class NostrClient(GObject.Object):
                 legacy.get("relay_entries") or []
             ) or gnostr.relay_entries.entries_from_legacy(DEFAULT_RELAYS)
             self.settings_page = legacy.get("settings_page")
+            # R4: the order is account state too — logout restores the
+            # pre-login (legacy top-level) view.
+            self.relay_order = list(legacy.get("relay_order") or [])
             # Pre-login view: the nag default (OFF) always applies logged out.
             self.ignore_backup_warning = False
             self._relay_ts = {}
@@ -2422,12 +2437,18 @@ class NostrClient(GObject.Object):
                 sec["relay_entries"] = legacy["relay_entries"]
             if legacy.get("settings_page"):
                 sec["settings_page"] = legacy["settings_page"]
+            if legacy.get("relay_order"):
+                sec["relay_order"] = legacy["relay_order"]
             accounts[pub] = sec
             self._legacy_cfg = {}
             self.save_config()
         re_ = gnostr.relay_entries.normalize_entries(sec.get("relay_entries"))
         self.relay_entries = re_ or gnostr.relay_entries.entries_from_legacy(
             DEFAULT_RELAYS
+        )
+        # R4: per-account unified order (empty = implicit order).
+        self.relay_order = gnostr.relay_entries.clean_relay_order(
+            sec.get("relay_order")
         )
         # RELAY-AUTOSYNC: the LWW clocks are account state like the relay
         # set itself — account B must never inherit account A's stamps.
@@ -2512,6 +2533,9 @@ class NostrClient(GObject.Object):
                 accounts[pub] = {
                     "relay_entries": getattr(self, "relay_entries", None) or [],
                     "settings_page": getattr(self, "settings_page", None),
+                    # R4: unified order is account state (spec
+                    # relay-config-ordering-truth-v1 §2).
+                    "relay_order": list(getattr(self, "relay_order", None) or []),
                     "ignore_backup_warning": bool(
                         getattr(self, "ignore_backup_warning", False)
                     ),
@@ -2535,6 +2559,9 @@ class NostrClient(GObject.Object):
                     payload["relays"] = list(self.relay_urls)
                 if getattr(self, "settings_page", None):
                     payload["settings_page"] = self.settings_page
+                if getattr(self, "relay_order", None):
+                    # R4: pre-login (legacy top-level) view of the order.
+                    payload["relay_order"] = list(self.relay_order)
                 if accounts:
                     payload["accounts"] = accounts
             # Device state (spec multi-account-switching-v1 §B/§C): persisted
@@ -2657,18 +2684,29 @@ class NostrClient(GObject.Object):
     # see the merged set.
 
     def _effective_relay_entries(self):
-        """Account entries ∪ global entries, order-preserving; a url present
-        in both lists uses the GLOBAL entry (its roles/enabled win)."""
+        """Account entries ∪ global entries; a url present in both lists uses
+        the GLOBAL entry (its roles/enabled win). GNOSTR-RELAYCFG-R4 (spec
+        relay-config-ordering-truth-v1 §2): the merged view is then sorted by
+        position in the per-account ``relay_order`` — membership stays in the
+        containers, order lives in the one list. Urls absent from
+        ``relay_order`` sort after all listed ones in today's implicit order
+        (Python's sort is stable); empty/missing ``relay_order`` reproduces
+        pre-R4 behavior exactly."""
         account = self.__dict__.get("relay_entries")
         glob = getattr(self, "global_relay_entries", None) or []
         if not glob:
-            return account
-        if account is None:
-            return list(glob)
-        by_url = {e["url"]: e for e in glob}
-        account_urls = {e["url"] for e in account}
-        merged = [by_url.get(e["url"], e) for e in account]
-        merged.extend(e for e in glob if e["url"] not in account_urls)
+            merged = account
+        elif account is None:
+            merged = list(glob)
+        else:
+            by_url = {e["url"]: e for e in glob}
+            account_urls = {e["url"] for e in account}
+            merged = [by_url.get(e["url"], e) for e in account]
+            merged.extend(e for e in glob if e["url"] not in account_urls)
+        order = getattr(self, "relay_order", None) or []
+        if order and merged:
+            pos = {u: i for i, u in enumerate(order)}
+            merged = sorted(merged, key=lambda e: pos.get(e["url"], len(order)))
         return merged
 
     def effective_relay_entries(self):
@@ -3167,21 +3205,28 @@ class NostrClient(GObject.Object):
         return True
 
     def move_relay_entry(self, url, delta):
-        """Reorder one entry (-1 up, +1 down); persists the new order.
-        Resolves through _entry_store so global entries reorder within
-        their own list."""
-        entries, entry = self._entry_store(url)
-        if entry is None:
+        """Reorder one entry (-1 up, +1 down) on the MERGED effective view
+        (GNOSTR-RELAYCFG-R4, spec relay-config-ordering-truth-v1 §2): swap
+        url with its adjacent entry in the view, then write the full
+        effective url order back to ``relay_order`` (materialized on first
+        move). Cross-container moves become possible — a global relay can
+        rank above account relays; membership never changes, only the order
+        list. Same-container moves keep working (they just rewrite the same
+        list). Persists + republishes the debounced 10002 (RELAY-GLOBAL-FIX:
+        reorder is a mutation too — r-tag order follows preference order)."""
+        url = str(url or "").strip().rstrip("/")
+        view = self._effective_relay_entries() or []
+        i = next((k for k, e in enumerate(view) if e["url"] == url), -1)
+        if i < 0:
             return False
-        i = entries.index(entry)
-        j = max(0, min(len(entries) - 1, i + int(delta)))
+        j = max(0, min(len(view) - 1, i + int(delta)))
         if i == j:
             return False
-        entries.insert(j, entries.pop(i))
+        view = list(view)  # never mutate a container list in place
+        view.insert(j, view.pop(i))
+        self.relay_order = [e["url"] for e in view]
         self.save_config()
         self.emit("relay-list-updated")
-        # Spec §B: reorder is a mutation too — 10002 tag order follows
-        # preference order, so re-publish (debounced).
         self._schedule_relay_list_publish()
         return True
 

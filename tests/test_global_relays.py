@@ -182,10 +182,14 @@ def test_remove_relay_entry_removes_global_entry():
 
 
 def test_move_relay_entry_reorders_global_list():
+    # R4: the move happens on the MERGED view and materializes relay_order;
+    # the container keeps membership only (order lives in the one list).
     c = FakeClient(entries=[])
     c.global_relay_entries = [_entry(G), _entry(A1)]
     assert c.move_relay_entry(A1, -1) is True
-    assert [e["url"] for e in c.global_relay_entries] == [A1, G]
+    assert [e["url"] for e in c._effective_relay_entries()] == [A1, G]
+    assert c.relay_order == [A1, G]
+    assert [e["url"] for e in c.global_relay_entries] == [G, A1]  # untouched
 
 
 def test_add_relay_entry_rejects_global_url():

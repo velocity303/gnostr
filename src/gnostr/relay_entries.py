@@ -41,6 +41,27 @@ DEFAULT_SEARCH_RELAYS = ["wss://relay.ditto.pub", "wss://search.nos.today"]
 KNOWN_AUTH_REQUIRED_READ = frozenset({"wss://aggr.nostr.land"})
 
 
+def clean_relay_order(raw):
+    """GNOSTR-RELAYCFG-R4 (spec relay-config-ordering-truth-v1 §2): coerce a
+    raw config ``relay_order`` value into a clean url list — strings only,
+    stripped, trailing slash dropped, duplicates collapsed (first wins).
+    Empty/None/bogus -> [] which means "no explicit order" (today's implicit
+    order). Membership is NOT validated: stale urls are harmless sort keys and
+    a re-added relay keeps its old rank."""
+    if not isinstance(raw, list):
+        return []
+    out = []
+    seen = set()
+    for u in raw:
+        if not isinstance(u, str):
+            continue
+        u = u.strip().rstrip("/")
+        if u and u not in seen:
+            seen.add(u)
+            out.append(u)
+    return out
+
+
 def normalize_roles(roles):
     """Canonical-order role list (read, write, dm, search, sync); unknown
     entries dropped, empty/None -> []."""
