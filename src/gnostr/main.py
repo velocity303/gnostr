@@ -1430,6 +1430,24 @@ class MainWindow(Adw.ApplicationWindow):
             self.switch_feed(self.active_feed_type)
         self.add_toast(Adw.Toast(title="Refreshing..."))
 
+    def on_empty_feed_autopull(self):
+        """GNOSTR-EMPTYFEED-PULL (t_cc5753e9): a feed page (My or Global)
+        opened rendering ZERO posts — pull once automatically instead of
+        leaving a blank page until the user finds the refresh button. Same
+        path as the manual refresh button (check_connections + switch_feed:
+        re-reads the DB — which already holds the buffered 'N new posts'
+        events, so they render — and re-fires the feed REQ), minus the
+        'Refreshing...' toast: an unasked-for toast on app start is noise.
+        FeedView's one-shot arm bounds this to one call per open;
+        _autopull_in_progress stops the switch_feed it performs from
+        re-arming that arm (loop guard)."""
+        self._autopull_in_progress = True
+        try:
+            self.client.check_connections()
+            self.switch_feed(self.active_feed_type)
+        finally:
+            self._autopull_in_progress = False
+
     def on_auto_refresh(self):
         self.client.check_connections()
         return True
@@ -2402,6 +2420,15 @@ class MainWindow(Adw.ApplicationWindow):
         if feed_type == "following" and follow_set_is_empty(contacts):
             self._show_following_discovery()
             return
+        # GNOSTR-EMPTYFEED-PULL (t_cc5753e9): arm one automatic pull for
+        # this open — if the page lands rendering zero posts, FeedView
+        # re-fires this same pull path once (see FeedView._autopull_check).
+        # The auto-pull itself re-enters switch_feed; the in-progress flag
+        # keeps that pass from re-arming, so a still-empty landing can
+        # never loop into a REQ storm.
+        self.feed_view.arm_empty_autopull(
+            not getattr(self, "_autopull_in_progress", False)
+        )
         self.feed_view.start_model_feed(feed_type)
 
     def _show_following_discovery(self):

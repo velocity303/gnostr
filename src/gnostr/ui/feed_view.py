@@ -90,6 +90,14 @@ class FeedView(Adw.NavigationPage):
         # Reset whenever a genuine value-changing scroll arrives.
         self._bottom_auto = 0
         self._top_auto = 0
+        # GNOSTR-EMPTYFEED-PULL (t_cc5753e9): one-shot auto-pull state for
+        # a feed page that opens rendering zero posts. MainWindow.switch_feed
+        # arms it per user-initiated open (suppressed on the pull's own
+        # re-entry); the timer fires the check after the open's own REQ has
+        # had a grace window to deliver. See arm_empty_autopull.
+        self._autopull_armed = False
+        self._autopull_timer = None
+        self._autopull_restore_timer = None
 
         self.box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.set_child(self.box)
@@ -1033,6 +1041,13 @@ class FeedView(Adw.NavigationPage):
         )
         self.feed_model.load_first()
         self.sync_window()
+        # GNOSTR-EMPTYFEED-PULL (t_cc5753e9): the page just opened; give
+        # the open's own REQ EMPTY_PULL_DELAY_MS to deliver, then pull ONCE
+        # if the rendered list is still empty (see _autopull_check).
+        if self._autopull_armed and self._autopull_timer is None:
+            self._autopull_timer = GLib.timeout_add(
+                self.EMPTY_PULL_DELAY_MS, self._autopull_check
+            )
 
     def end_feed(self):
         """Tear down a model-driven feed (switching to another feed type)."""
@@ -1060,6 +1075,20 @@ class FeedView(Adw.NavigationPage):
         self.clear_posts()
         self._pill.set_visible(False)
         self._sentinel.set_visible(False)
+        # GNOSTR-EMPTYFEED-PULL (t_cc5753e9): a pending auto-pull dies with
+        # the feed it was armed for (the next switch_feed re-arms). The
+        # sentinel label resets too so a "Loading…" left by a killed pull
+        # (or a killed backfill) never leaks into the next feed's sentinel.
+        self._autopull_armed = False
+        for _tid_attr in ("_autopull_timer", "_autopull_restore_timer"):
+            _tid = getattr(self, _tid_attr, None)
+            if _tid is not None:
+                try:
+                    GLib.source_remove(_tid)
+                except Exception:
+                    pass
+                setattr(self, _tid_attr, None)
+        self._sentinel.set_label("You're all caught up")
 
     def show_discovery(self, view):
         """GNOSTR-EMPTYFEED (t_7d656db9): in-place feed-state swap — show
@@ -1257,3 +1286,84 @@ class FeedView(Adw.NavigationPage):
 
     def on_refresh_clicked(self, btn):
         self.main_window.on_refresh_clicked()
+
+    # ------------------------------------------------------------------
+    # GNOSTR-EMPTYFEED-PULL (t_cc5753e9): a feed page (My or Global) that
+    # opens rendering ZERO posts pulls once by itself instead of staying
+    # blank until the user finds the refresh button (the "badge says 28
+    # new posts, viewport empty" landing state).
+    # ------------------------------------------------------------------
+
+    EMPTY_PULL_DELAY_MS = 2000  # grace for the open's own REQ before re-pulling
+    EMPTY_PULL_RESTORE_MS = 10000  # blank-after-pull sentinel watchdog
+
+    def arm_empty_autopull(self, arm=True):
+        """MainWindow.switch_feed arms exactly one automatic pull per
+        user-initiated feed open. ``arm=False`` suppresses it — the pull
+        itself re-enters switch_feed and must not re-arm (loop guard)."""
+        if self._autopull_timer is not None:
+            try:
+                GLib.source_remove(self._autopull_timer)
+            except Exception:
+                pass
+            self._autopull_timer = None
+        self._autopull_armed = bool(arm)
+
+    def _rendered_post_count(self):
+        """Post widgets currently in posts_box (sentinel excluded)."""
+        n = 0
+        child = self.posts_box.get_first_child()
+        while child is not None:
+            if child is not self._sentinel:
+                n += 1
+            child = child.get_next_sibling()
+        return n
+
+    def _autopull_check(self):
+        """Timer body of the one-shot empty pull. Posts arrived (or the
+        feed was torn down) -> the arm simply retires. Still blank -> fire
+        the manual-refresh pull path exactly once for this open; the arm
+        is consumed BEFORE the pull, so a still-empty result after it can
+        never re-trigger (no relay hammering)."""
+        self._autopull_timer = None
+        if not self._autopull_armed:
+            return False
+        self._autopull_armed = False
+        if self.feed_model is None or self._rendered_post_count() > 0:
+            return False
+        mw = self.main_window
+        handler = getattr(mw, "on_empty_feed_autopull", None)
+        if not callable(handler):
+            # older fakes / hosts without the dedicated hook: the manual
+            # refresh button's own handler IS the pull path
+            handler = getattr(mw, "on_refresh_clicked", None)
+        if not callable(handler):
+            return False
+        handler()
+        # The pull re-rendered synchronously. Still blank means the DB has
+        # nothing yet and the re-fired REQ is in flight: show the sentinel's
+        # existing loading state (same affordance the backfill path uses)
+        # so the page reads as loading, not dead — with a watchdog restore
+        # in case the relays answer nothing at all.
+        if self.feed_model is not None and self._rendered_post_count() == 0:
+            self._sentinel.set_label("Loading…")
+            self._sentinel.set_visible(True)
+            if self._autopull_restore_timer is not None:
+                try:
+                    GLib.source_remove(self._autopull_restore_timer)
+                except Exception:
+                    pass
+            self._autopull_restore_timer = GLib.timeout_add(
+                self.EMPTY_PULL_RESTORE_MS, self._autopull_restore
+            )
+        return False
+
+    def _autopull_restore(self):
+        """Watchdog: a pull that answered nothing must not leave a fake
+        'Loading…' on screen forever — hand the chrome back to the model
+        (pill + sentinel state per _update_chrome, no new REQs)."""
+        self._autopull_restore_timer = None
+        if self.feed_model is not None and self._rendered_post_count() == 0:
+            self._sentinel.set_label("You're all caught up")
+            self._update_chrome(backfill=False)
+        return False
