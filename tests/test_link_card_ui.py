@@ -96,7 +96,10 @@ def test_reader_wires_the_link_branch_with_the_generic_policy():
     assert "blocks_util.split_link_payload(text)" in src
     # Q2 policy point: unknown service -> plain linkified label, not a card.
     assert 'if meta.service == "generic":' in src
-    assert "LinkCard(url, link_title, self.main_window)" in src
+    # S6 lifted the block builder to module-level render_blocks; the reader
+    # passes its window through the main_window kwarg.
+    assert "LinkCard(url, link_title, main_window)" in src
+    assert "main_window=self.main_window" in src
 
 
 def test_css_classes_the_card_uses_are_all_painted():
