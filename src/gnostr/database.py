@@ -760,34 +760,39 @@ class Database:
                             target,
                         ),
                     )
+                    # RANKSWEEP-FIX: clamp the decay age at 0 (a future
+                    # created_at makes ? - created_at negative; exp()
+                    # overflows to Inf, 0.0 * Inf is NaN, SQLite stores
+                    # NaN as NULL -> NOT NULL violation) + COALESCE belt;
+                    # same treatment as rank_sweep.
                     cur.execute(
                         """
                         UPDATE post_stats SET
-                            own_score = CASE
+                            own_score = COALESCE(CASE
                                 WHEN ? - created_at > 604800 THEN 0.0
                                 ELSE log(2.718281828459045, 1.0 + MAX(0.0, zap_weighted))
                                      * exp(-0.6931471805599453
-                                           * (? - created_at) / 43200.0)
-                            END,
-                            score = CASE
+                                           * MAX(? - created_at, 0.0) / 43200.0)
+                            END, 0.0),
+                            score = COALESCE(CASE
                                 WHEN ? - created_at > 604800 THEN 0.0
                                 ELSE log(2.718281828459045, 1.0 + MAX(0.0, zap_weighted))
                                      * exp(-0.6931471805599453
-                                           * (? - created_at) / 43200.0)
-                            END
+                                           * MAX(? - created_at, 0.0) / 43200.0)
+                            END, 0.0)
                             + 0.25 * COALESCE((SELECT pp.own_score
                                                 FROM post_stats pp
                                                 WHERE pp.event_id =
                                                       post_stats.parent_id),
                                                0.0),
-                            eng_score = CASE
+                            eng_score = COALESCE(CASE
                                 WHEN ? - created_at > 604800 THEN 0.0
                                 ELSE log(2.718281828459045, 1.0 + MAX(0.0,
                                      3.0 * reply_count + 2.0 * reposts
                                      + reactions + zap_weighted))
                                      * exp(-0.6931471805599453
-                                           * (? - created_at) / 43200.0)
-                            END,
+                                           * MAX(? - created_at, 0.0) / 43200.0)
+                            END, 0.0),
                             updated_at = ?
                         WHERE event_id = ?
                     """,
@@ -2246,15 +2251,23 @@ class Database:
                               WHERE e2.id = post_stats.event_id), '')), 0)
                     """
                 )
+                # RANKSWEEP-FIX: a future created_at (relay spam, e.g.
+                # +5 years) makes :now - created_at negative; the exp()
+                # overflows to Inf and 0.0 * Inf is NaN, which SQLite
+                # stores as NULL -> NOT NULL violation that aborts the
+                # whole sweep (every row's self-heal froze). Clamp the
+                # decay age at 0: a future-dated row scores as if just
+                # posted (sane, not 0-by-accident) and decays normally
+                # once the clock catches up. COALESCE is the belt.
                 cur.execute(
                     """
                     UPDATE post_stats SET
-                      own_score = CASE
+                      own_score = COALESCE(CASE
                           WHEN :now - created_at > 604800 THEN 0.0
                           ELSE log(2.718281828459045, 1.0 + MAX(0.0, zap_weighted))
                                * exp(-0.6931471805599453
-                                     * (:now - created_at) / 43200.0)
-                      END,
+                                     * MAX(:now - created_at, 0.0) / 43200.0)
+                      END, 0.0),
                       updated_at = :now
                     """,
                     {"now": now},
@@ -2263,17 +2276,19 @@ class Database:
                 # highest (conversation is the stickiness signal), then
                 # reposts, reactions; zap_weighted reused as-is (already
                 # capped + follow-weighted). Same decay constants as v1.
+                # RANKSWEEP-FIX: same age clamp + COALESCE belt as the
+                # own_score statement above.
                 cur.execute(
                     """
                     UPDATE post_stats SET
-                      eng_score = CASE
+                      eng_score = COALESCE(CASE
                           WHEN :now - created_at > 604800 THEN 0.0
                           ELSE log(2.718281828459045, 1.0 + MAX(0.0,
                                3.0 * reply_count + 2.0 * reposts
                                + reactions + zap_weighted))
                                * exp(-0.6931471805599453
-                                     * (:now - created_at) / 43200.0)
-                      END,
+                                     * MAX(:now - created_at, 0.0) / 43200.0)
+                      END, 0.0),
                       updated_at = :now
                     """,
                     {"now": now},
@@ -2343,6 +2358,11 @@ class Database:
                             (me, eid),
                         ).fetchone()[0]
                         age = now - row[0]
+                        # RANKSWEEP-FIX: same clamp as the SQL path — a
+                        # negative age (future created_at) overflows
+                        # math.exp (OverflowError) or Inf-poisons the
+                        # product.
+                        age = max(age, 0.0)
                         own = (
                             0.0
                             if age > 604800
