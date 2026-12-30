@@ -25,6 +25,7 @@ Gates from the card, all deterministic:
 import ast
 import json
 import os
+import re
 import time
 import types
 from unittest.mock import MagicMock  # noqa: F401 - kept for fixture symmetry
@@ -1462,3 +1463,179 @@ class TestDraftDeleteFlow:
         published = [e for r in c.active_relays.values() for e in r.published]
         assert len(published) == 2  # 2 targets
         assert all(e["kind"] == 5 and verify_event_sig(e) for e in published)
+
+
+# --- LFCompose v1 compose builders (spec lfcompose-v1 §7, vectors V1–V6) ----
+#
+# Fixed key priv = 11×32 (same keypair as the zap fixture sender — derived
+# once via nostr_utils so no ecdsa dependency in this file). The ciphertext is
+# NOT byte-pinnable (NIP-44 v2 uses a random nonce per call); V2 pins the
+# decrypted inner JSON byte-exact instead, V3 pins the read-back through the
+# shipped parse_draft_event.
+
+LF_PRIV = "11" * 32
+LF_PUB = nostr_utils.get_public_key(LF_PRIV)
+LF_CONV_HEX = "a65131cde28eaad748cae74823789762b626ec54411e4e2f7bc125d30b689899"
+LF_TS = 1766000000
+LF_BODY = "# Hello\n\nFirst **long-form** draft."
+
+_LONGFORM_PATH = os.path.normpath(
+    os.path.join(_HERE, "..", "src", "gnostr", "longform.py")
+)
+
+
+@pytest.fixture
+def lf_clock(monkeypatch):
+    """Pin longform.time_now to the spec timestamp (V2–V4 determinism)."""
+    monkeypatch.setattr(longform, "time_now", lambda: LF_TS)
+
+
+def _lf_wrap():
+    return longform.build_draft_wrap(
+        "Hello gnostr",
+        "hello-gnostr",
+        LF_BODY,
+        ["nostr", "linux"],
+        LF_PUB,
+        LF_PRIV,
+    )
+
+
+class TestLfcomposeVectors:
+    def test_v1_self_conversation_key_pin(self):
+        # V1: self-ECDH conversation key, byte-exact (spec §7 V1).
+        assert LF_PUB == (
+            "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa"
+        )
+        conv = nip44.get_conversation_key(bytes.fromhex(LF_PRIV), bytes.fromhex(LF_PUB))
+        assert conv.hex() == LF_CONV_HEX
+
+    def test_v2_inner_json_exact(self, lf_clock):
+        # V2: exact inner unsigned-draft JSON + wrap envelope shape.
+        wrap = _lf_wrap()
+        assert wrap is not None
+        assert wrap["kind"] == 31234
+        assert wrap["pubkey"] == LF_PUB
+        assert wrap["created_at"] == LF_TS
+        assert wrap["tags"] == [["p", LF_PUB], ["k", "30023"], ["d", "hello-gnostr"]]
+        assert "id" not in wrap and "sig" not in wrap  # NEVER signs
+        conv = nip44.get_conversation_key(bytes.fromhex(LF_PRIV), bytes.fromhex(LF_PUB))
+        inner_json = nip44.decrypt(wrap["content"], conv)
+        expected = (
+            '{"kind":30023,"created_at":1766000000,"pubkey":"'
+            + LF_PUB
+            + '","tags":[["d","hello-gnostr"],["title","Hello gnostr"],'
+            '["t","nostr"],["t","linux"]],'
+            '"content":"# Hello\\n\\nFirst **long-form** draft."}'
+        )
+        assert inner_json == expected
+
+    def test_v3_roundtrip_parse_draft_event(self, lf_clock):
+        # V3: the wrap our builder emits decrypts through the SHIPPED read
+        # path into the exact DraftEntry the spec pins.
+        wrap = _lf_wrap()
+        entry = longform.parse_draft_event(
+            dict(wrap, id="ab" * 32),
+            privkey_hex=LF_PRIV,
+            self_pubkey_hex=LF_PUB,
+        )
+        assert entry is not None
+        assert entry.d == "hello-gnostr"
+        assert entry.title == "Hello gnostr"
+        assert entry.content == LF_BODY
+        assert entry.target_kind == 30023
+        assert entry.word_count == 5
+        assert entry.extra_tags == [["t", "nostr"], ["t", "linux"]]
+
+    def test_v4_publish_rebuild(self, lf_clock):
+        # V4: publish-from-draft rebuild keeps d continuity + content.
+        entry = longform.parse_draft_event(
+            dict(_lf_wrap(), id="ab" * 32),
+            privkey_hex=LF_PRIV,
+            self_pubkey_hex=LF_PUB,
+        )
+        tmpl = longform.build_article_from_draft(entry, LF_PUB)
+        assert tmpl["kind"] == 30023
+        assert [t for t in tmpl["tags"] if t[0] == "d"] == [["d", "hello-gnostr"]]
+        assert ["title", "Hello gnostr"] in tmpl["tags"]
+        assert ["published_at", str(LF_TS)] in tmpl["tags"]
+        assert [t for t in tmpl["tags"] if t[0] == "t"] == [
+            ["t", "nostr"],
+            ["t", "linux"],
+        ]
+        assert tmpl["content"] == LF_BODY
+
+    def test_v5_slugify_table(self):
+        # V5: slugify table (spec §7 V5).
+        assert longform.slugify("Hello, World! Part 2") == "hello-world-part-2"
+        assert longform.slugify("  ") == "untitled"
+        assert longform.slugify("") == "untitled"
+        assert longform.slugify("日本語") == "untitled"  # non-ASCII not d-safe
+        capped = longform.slugify("A" * 100)
+        assert len(capped) <= 64
+        assert capped == "a" * 64
+
+    def test_v6_empty_privkey_gate(self):
+        # V6: Bunker gate — no local key, no draft wrap (§2.2).
+        assert longform.build_draft_wrap("t", "t", "body", [], LF_PUB, "") is None
+
+    def test_empty_body_gate(self):
+        # §3.1: empty wrap content is the NIP-37 deleted-draft signal —
+        # the builder must never emit one.
+        assert longform.build_draft_wrap("t", "t", "", [], LF_PUB, LF_PRIV) is None
+
+    def test_malformed_key_material_gates_to_none(self):
+        assert longform.build_draft_wrap("t", "t", "b", [], "not-hex", LF_PRIV) is None
+        assert longform.build_draft_wrap("t", "t", "b", [], LF_PUB, "zz") is None
+
+    def test_build_article_template_shape(self, lf_clock):
+        # §3.2: d, title, published_at(now), t tags, optional image.
+        tmpl = longform.build_article_template(
+            "Hello gnostr",
+            "hello-gnostr",
+            LF_BODY,
+            ["nostr", "linux"],
+            LF_PUB,
+            image="https://cdn.example/cover.png",
+        )
+        assert tmpl["kind"] == 30023
+        assert tmpl["pubkey"] == LF_PUB
+        assert tmpl["created_at"] == LF_TS
+        assert tmpl["tags"] == [
+            ["d", "hello-gnostr"],
+            ["title", "Hello gnostr"],
+            ["published_at", str(LF_TS)],
+            ["t", "nostr"],
+            ["t", "linux"],
+            ["image", "https://cdn.example/cover.png"],
+        ]
+        assert tmpl["content"] == LF_BODY
+        assert "id" not in tmpl and "sig" not in tmpl  # NEVER signs
+
+    def test_article_template_matches_draft_rebuild(self, lf_clock):
+        # §3.2 "same shape build_article_from_draft already emits": with the
+        # same inputs the two builders produce identical tags/content.
+        entry = longform.parse_draft_event(
+            dict(_lf_wrap(), id="ab" * 32),
+            privkey_hex=LF_PRIV,
+            self_pubkey_hex=LF_PUB,
+        )
+        from_draft = longform.build_article_from_draft(entry, LF_PUB)
+        direct = longform.build_article_template(
+            "Hello gnostr",
+            "hello-gnostr",
+            LF_BODY,
+            ["nostr", "linux"],
+            LF_PUB,
+        )
+        assert direct["tags"] == from_draft["tags"]
+        assert direct["content"] == from_draft["content"]
+        assert direct["kind"] == from_draft["kind"]
+        assert direct["pubkey"] == from_draft["pubkey"]
+
+    def test_longform_module_stays_gtk_free(self):
+        # S1 done-when: no GTK import in longform.py (unit-testable core).
+        with open(_LONGFORM_PATH, encoding="utf-8") as f:
+            src = f.read()
+        assert not re.search(r"^\s*(from|import)\s+gi(\.|\s|$)", src, re.M)
+        assert "gi.repository" not in src

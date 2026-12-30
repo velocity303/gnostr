@@ -37,6 +37,13 @@ NIP-22/NIP-26 case discipline (spec requirement): uppercase K/E/A/P are
 ROOT pointers (the article), lowercase k/e/a/p are PARENT pointers (the
 immediately preceding comment). Both are kept distinct in CommentInfo;
 article matching considers every candidate binding value of both sets.
+
+Compose builders (spec lfcompose-v1 §4): slugify + build_draft_wrap +
+build_article_template produce the UNSIGNED templates the compose UI signs
+via the signed-then-gated boundary (client.save_draft / publish_article own
+signing). build_draft_wrap NIP-44-encrypts the inner draft to SELF with the
+same conversation key parse_draft_event reads back — write path and read
+path are pinned byte-exact by the spec's V1–V6 vectors.
 """
 
 from __future__ import annotations
@@ -552,6 +559,86 @@ def build_article_from_draft(entry: DraftEntry, self_pubkey: str) -> dict | None
         "created_at": created,
         "tags": tags,
         "content": entry.content,
+    }
+
+
+# --- compose builders (spec lfcompose-v1 §4) --------------------------------
+
+
+def slugify(title: str) -> str:
+    """d-tag-safe slug from a title (spec lfcompose-v1 §4, vector V5):
+    lowercase, runs of non-[a-z0-9] collapse to single hyphens, trimmed,
+    capped at 64 chars. Non-ASCII titles are not d-tag-safe and yield
+    "untitled" (same fallback as an empty/blank title) — the editor lets the
+    user override the auto-slug (§5.1)."""
+    s = re.sub(r"[^a-z0-9]+", "-", (title or "").lower()).strip("-")
+    return (s[:64].rstrip("-")) or "untitled"
+
+
+def build_draft_wrap(title, slug, body, t_tags, self_pubkey, self_privkey):
+    """Unsigned kind-31234 draft wrap (spec lfcompose-v1 §3.1): the inner
+    NIP-37 draft (an unsigned 30023 template, V2 pins its exact compact
+    JSON) is NIP-44 encrypted to SELF — self↔self conversation key, the
+    identical derivation parse_draft_event uses to read it back (§2.1: our
+    read path is NIP-44-only, so drafts are written NIP-44). Returns None
+    when self_privkey is empty (§2.2 Bunker gate: remote signers never hand
+    us keys) or body is empty (§3.1: the parser reads empty wrap content as
+    the NIP-37 deleted-draft signal — never save one). Malformed key
+    material also yields None (caller toasts; §2.5 content is never lost).
+    NEVER signs — client.save_draft owns signing (signed-then-gated
+    boundary, same as build_article_from_draft)."""
+    if not self_privkey or not self_pubkey or not body:
+        return None
+    now = int(time_now())
+    inner_tags = [["d", slug]]
+    if title:  # empty title omitted (house style, cf. build_article_from_draft)
+        inner_tags.append(["title", title])
+    inner_tags += [["t", t] for t in (t_tags or []) if t]
+    inner = {
+        "kind": KIND_ARTICLE,
+        "created_at": now,
+        "pubkey": self_pubkey,
+        "tags": inner_tags,
+        "content": body,
+    }
+    try:
+        conv = nip44.get_conversation_key(
+            bytes.fromhex(self_privkey), bytes.fromhex(self_pubkey)
+        )
+        ct = nip44.encrypt(
+            json.dumps(inner, separators=(",", ":"), ensure_ascii=False), conv
+        )
+    except Exception:
+        return None
+    return {
+        "pubkey": self_pubkey,
+        "kind": KIND_DRAFT_WRAP,
+        "created_at": now,
+        "tags": [["p", self_pubkey], ["k", str(KIND_ARTICLE)], ["d", slug]],
+        "content": ct,
+    }
+
+
+def build_article_template(title, slug, body, t_tags, self_pubkey, image=""):
+    """Unsigned kind-30023 article template for direct compose (spec
+    lfcompose-v1 §3.2) — the twin of build_article_from_draft with the same
+    tag order (d, title, published_at(now), t tags, optional image). The
+    spec keeps the two builders side-by-side; do not refactor the draft path.
+    NEVER signs."""
+    created = int(time_now())
+    tags = [["d", slug]]
+    if title:
+        tags.append(["title", title])
+    tags.append(["published_at", str(created)])
+    tags += [["t", t] for t in (t_tags or []) if t]
+    if image:
+        tags.append(["image", image])
+    return {
+        "pubkey": self_pubkey,
+        "kind": KIND_ARTICLE,
+        "created_at": created,
+        "tags": tags,
+        "content": body,
     }
 
 
