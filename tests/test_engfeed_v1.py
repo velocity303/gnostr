@@ -392,3 +392,67 @@ def test_engagement_source_caches_rank_meta(db):
     assert rows
     meta = src.rank_meta[rows[0]["id"]]
     assert meta["_rank_reactions"] == 4
+
+
+def test_rank_sweep_survives_negative_zap_weighted(db):
+    """A self-signed 9735 can carry a negative amount and drive
+    zap_weighted below -1, where ln(1+zw) is NULL -> the whole sweep
+    UPDATE aborted with a NOT NULL violation on own_score and froze every
+    ranked feed on the device. The sweep must self-heal instead."""
+    owner_priv, owner = _user()
+    p = _post(db, owner_priv)
+    db.conn.execute(
+        "UPDATE post_stats SET zap_weighted = -4.0 WHERE event_id = ?", (p["id"],)
+    )
+    db.conn.execute(
+        "INSERT INTO zaps (event_id, bolt11, request_id, sender, recipient,"
+        " target_event, msat, comment, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        ("z" * 64, "lnbc-neg", "rq-neg", owner, owner, p["id"], -2_000_000, "", NOW),
+    )
+    db.conn.commit()
+    db.rank_sweep(owner, now=NOW)
+    zw, own = db.conn.execute(
+        "SELECT zap_weighted, own_score FROM post_stats WHERE event_id = ?",
+        (p["id"],),
+    ).fetchone()
+    assert zw == pytest.approx(0.0)  # healed: negative zaps count as 0
+    assert own >= 0.0
+
+
+def test_save_zap_clamps_negative_amount(db):
+    """Boundary clamp: a negative amount_msat stores as 0 and never
+    subtracts from zap_weighted."""
+    owner_priv, owner = _user()
+    zap_priv, _zk = _user()
+    p = _post(db, owner_priv)
+    ev = sign_event(
+        build_event(
+            pubkey=get_public_key(zap_priv),
+            kind=9735,
+            content="",
+            tags=[["e", p["id"]], ["p", owner]],
+            created_at=NOW,
+        ),
+        zap_priv,
+    )
+    db.save_zap(
+        {
+            "event_id": ev["id"],
+            "bolt11": "lnbc-neg-" + ev["id"][:16],
+            "request_id": "z" + ev["id"][:12],
+            "sender": get_public_key(zap_priv),
+            "recipient": owner,
+            "target_e": p["id"],
+            "amount_msat": -2_000_000,
+            "comment": "",
+            "ts": NOW,
+        }
+    )
+    msat = db.conn.execute(
+        "SELECT msat FROM zaps WHERE event_id = ?", (ev["id"],)
+    ).fetchone()[0]
+    assert msat == 0
+    zw = db.conn.execute(
+        "SELECT zap_weighted FROM post_stats WHERE event_id = ?", (p["id"],)
+    ).fetchone()[0]
+    assert zw == pytest.approx(0.0)

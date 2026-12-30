@@ -691,6 +691,14 @@ class Database:
         same event) and bolt11 (rule 6: one receipt per zap request)."""
         if not self.conn:
             return
+        # A self-signed 9735 request can carry a negative amount_msat; a
+        # negative zap must never subtract from a score (log() domain →
+        # NULL → NOT NULL violation freezes the rank sweep). Clamp at the
+        # boundary so both the zaps row and the inline aggregate stay >= 0.
+        try:
+            info = {**info, "amount_msat": max(0, int(info["amount_msat"]))}
+        except (KeyError, TypeError, ValueError):
+            pass
         with self.lock:
             try:
                 cur = self.conn.cursor()
@@ -733,7 +741,7 @@ class Database:
                                 WHERE owner_pubkey = ?
                                   AND followed_pubkey = ?),
                             zap_weighted     = zap_weighted
-                                + MIN(? / 1000.0, 250.0)
+                                + MAX(0.0, MIN(? / 1000.0, 250.0))
                                 * (CASE WHEN EXISTS(SELECT 1 FROM following
                                        WHERE owner_pubkey = ?
                                          AND followed_pubkey = ?)
@@ -757,13 +765,13 @@ class Database:
                         UPDATE post_stats SET
                             own_score = CASE
                                 WHEN ? - created_at > 604800 THEN 0.0
-                                ELSE log(2.718281828459045, 1.0 + zap_weighted)
+                                ELSE log(2.718281828459045, 1.0 + MAX(0.0, zap_weighted))
                                      * exp(-0.6931471805599453
                                            * (? - created_at) / 43200.0)
                             END,
                             score = CASE
                                 WHEN ? - created_at > 604800 THEN 0.0
-                                ELSE log(2.718281828459045, 1.0 + zap_weighted)
+                                ELSE log(2.718281828459045, 1.0 + MAX(0.0, zap_weighted))
                                      * exp(-0.6931471805599453
                                            * (? - created_at) / 43200.0)
                             END
@@ -2187,7 +2195,7 @@ class Database:
                 cur.execute(
                     """
                     UPDATE post_stats SET zap_weighted = COALESCE((
-                      SELECT SUM(MIN(z.msat / 1000.0, 250.0) *
+                      SELECT SUM(MAX(0.0, MIN(z.msat / 1000.0, 250.0)) *
                                  CASE WHEN f.followed_pubkey IS NOT NULL
                                       THEN 2.0 ELSE 1.0 END)
                       FROM zaps z LEFT JOIN following f
@@ -2221,7 +2229,7 @@ class Database:
                     UPDATE post_stats SET
                       own_score = CASE
                           WHEN :now - created_at > 604800 THEN 0.0
-                          ELSE log(2.718281828459045, 1.0 + zap_weighted)
+                          ELSE log(2.718281828459045, 1.0 + MAX(0.0, zap_weighted))
                                * exp(-0.6931471805599453
                                      * (:now - created_at) / 43200.0)
                       END,
@@ -2303,7 +2311,7 @@ class Database:
                         if row is None:
                             continue
                         weighted = cur.execute(
-                            "SELECT COALESCE(SUM(MIN(z.msat / 1000.0, 250.0) * "
+                            "SELECT COALESCE(SUM(MAX(0.0, MIN(z.msat / 1000.0, 250.0)) * "
                             "CASE WHEN f.followed_pubkey IS NOT NULL "
                             "THEN 2.0 ELSE 1.0 END), 0) "
                             "FROM zaps z LEFT JOIN following f "
