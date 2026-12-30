@@ -108,11 +108,52 @@ class LinkCard(Gtk.Button):
         self.set_halign(Gtk.Align.FILL)
 
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        row.append(self._build_thumb())
+        self._thumb_slot = self._build_thumb()
+        row.append(self._thumb_slot)
         row.append(self._build_text())
         self.set_child(row)
 
+        # Slice D (link-enrichment-v1 §6.2/§6.3): the texture is fetched
+        # lazily by ThumbScheduler — NEVER at construction (zero fetch at
+        # render time, §6.4 budget).
+        self._thumb_requested = False
+        self._thumb_picture = None
+
         self.connect("clicked", self._on_clicked)
+
+    # ------------------------------------------------------------------
+    # Thumb (link-enrichment-v1 §6.2/§6.3: lazy, scheduler-driven)
+    # ------------------------------------------------------------------
+
+    def ensure_thumb(self):
+        """Fetch the service thumbnail once (idempotent). ThumbScheduler
+        calls this when the card enters the viewport+margin after the
+        scroll settles; a service with no deterministic thumb URL (v1:
+        only YouTube has one) keeps the icon placeholder forever."""
+        if self._thumb_requested:
+            return
+        self._thumb_requested = True
+        thumb_url = getattr(self.meta, "thumb_url", None)
+        if not thumb_url:
+            return
+        from ..renderer import ImageLoader  # lazy: renderer is heavy
+
+        ImageLoader.load_thumb(thumb_url, self._on_thumb_ready)
+
+    def _on_thumb_ready(self, texture):
+        """Main-thread swap (ImageLoader hands back via idle_add). None =
+        failure or negative-cache: keep the icon placeholder — the card
+        degrades silently, no error UI (spec §6.2 step 4). The texture
+        overlays the FIXED 120x68 slot, so the swap can never shift the
+        layout (§6.4: "layout shift on thumb arrival: 0")."""
+        if texture is None or self._thumb_picture is not None:
+            return
+        pic = Gtk.Picture.new_for_paintable(texture)
+        pic.set_content_fit(Gtk.ContentFit.COVER)
+        pic.set_can_shrink(True)
+        pic.set_size_request(THUMB_WIDTH, THUMB_HEIGHT)
+        self._thumb_slot.add_overlay(pic)
+        self._thumb_picture = pic
 
     # ------------------------------------------------------------------
     # Layout (spec §5.2)

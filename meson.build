@@ -339,6 +339,14 @@ if xvfb_run.found() and gtk_python.found()
   test('test_link_card_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_link_card_gtk_real.py'],
     timeout: 120)
+  # Real-GTK thumb pipeline harness (LFLINKS-D, link-enrichment-v1 §6):
+  # placeholder before load, texture swap after a faked-network fetch with
+  # zero layout shift, real-timer debounce (zero fetch during scroll),
+  # offline degrades to a plain card, warm-restart disk hit with zero
+  # network calls.
+  test('test_link_thumb_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_link_thumb_gtk_real.py'],
+    timeout: 120)
   # Real-GTK RTL direction harness (MOBILE-ART-P1, mobile-articles-v1 §2.4):
   # Arabic reader content box get_direction()==RTL + title/byline follow it,
   # Latin resolves LTR, code labels pinned LTR in both documents, card rows

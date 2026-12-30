@@ -506,6 +506,15 @@ class ArticleReaderPage(Gtk.Box):
         scroll.set_child(clamp)
         self.append(scroll)
 
+        # link-enrichment-v1 §6.3: lazy near-viewport thumbs for this
+        # reader's scroll window. The map handler feeds the same settle
+        # debounce as scroll ticks — one sweep after the first frame is
+        # laid out (page is short; the debounce never blocks the open).
+        from .thumb_scheduler import ThumbScheduler
+
+        self._thumb_scheduler = ThumbScheduler(scroll)
+        self.connect("map", lambda *_a: self._thumb_scheduler.note_scroll())
+
         title = Gtk.Label(label=card.title or card.d)
         title.add_css_class("title-1")
         title.set_wrap(True)
@@ -1078,7 +1087,11 @@ class ArticleReaderPage(Gtk.Box):
                     plain.connect("activate-link", self._on_prose_activate_link)
                     self._blocks_box.append(plain)
                 else:
-                    self._blocks_box.append(LinkCard(url, link_title, self.main_window))
+                    card = LinkCard(url, link_title, self.main_window)
+                    sched = getattr(self, "_thumb_scheduler", None)
+                    if sched is not None:
+                        sched.register(card)  # §6.3: fetch on settle, not now
+                    self._blocks_box.append(card)
             else:  # blocks_util.IMAGE — text is the http(s) URL
                 img_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
                 img_box.set_halign(Gtk.Align.FILL)
