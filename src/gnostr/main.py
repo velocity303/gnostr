@@ -3141,6 +3141,26 @@ class GnostrApp(Adw.Application):
             " border: 1px solid alpha(#f5f2ea, 0.35); border-radius: 999px;"
             " font-weight: bold; }"
             ".badge-monogram-lg { font-size: 36px; }"
+            # link-enrichment-v1 §5.2: LinkCard in the article reader. The
+            # card IS a flat Gtk.Button carrying the house .card chrome, so
+            # only the radius is restated here. The thumb slot's 120x68 size
+            # is ALSO set in code (set_size_request) — the CSS mins are the
+            # spec's belt, the code size is the brace that can never be
+            # overridden by a theme (G13 overflow class).
+            ".link-card { border-radius: 12px; }"
+            ".link-card:hover { background-color: alpha(@text_color, 0.06); }"
+            # Thumb slot background = the placeholder, visible until slice D
+            # swaps in a real texture over the centered service icon.
+            ".link-card-thumb { min-width: 120px; min-height: 68px;"
+            " border-radius: 8px;"
+            " background-color: alpha(@text_color, 0.06);"
+            " color: alpha(@text_color, 0.7); }"
+            # Service pill: same 999px shape as .pill-low-trust, accent-tinted
+            # so it reads as 'this is YouTube', not a warning. Named theme
+            # colors only (follows the accent picker + light/dark).
+            ".link-card-service { border-radius: 999px; padding: 2px 10px;"
+            " background-color: alpha(@accent_bg_color, 0.18);"
+            " color: @accent_color; }"
         )
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION

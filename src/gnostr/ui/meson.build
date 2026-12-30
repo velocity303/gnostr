@@ -29,6 +29,7 @@ install_data(
     'compose_box.py',
     'failure_card.py',
     'invoice_card.py',
+    'link_card.py',
     'qr.py',
     'wallet_page.py',
     'find_people.py',
