@@ -142,6 +142,7 @@ def test_local_svgs_meet_symbolic_contract():
         f"{APP_ID}-symbolic",  # symbolic app icon (mirrors brand shape)
         "gnostr-goal-symbolic",  # sidebar Goals nav glyph
         "gnostr-zap-symbolic",  # zap fallback glyph
+        "gnostr-globe-symbolic",  # sidebar Global Feed nav glyph
     }
     present = local_icon_names()
     assert (
@@ -177,6 +178,24 @@ def test_svg_roots_inside_flatpak_sniff_window():
             "flatpak-validate-icon only sniffs the first 256 bytes; move any "
             "comment after the root element or into ATTRIBUTION.md"
         )
+
+
+def test_every_local_symbolic_svg_is_installed():
+    """A local SVG that is never installed renders blank in the flatpak even
+    though every src-side reference resolves in tests (the glyph is only found
+    at runtime from the *installed* hicolor tree). Every app-local symbolic SVG
+    must therefore be listed in data/icons/meson.build's install_data(). This
+    guards the exact gap that would have shipped the globe glyph unbundled."""
+    meson = (REPO / "data" / "icons" / "meson.build").read_text()
+    installed = set(re.findall(r"'([a-z0-9][a-z0-9._-]*\.svg)'", meson))
+    # The app-id symbolic is referenced as (application_id + '-symbolic.svg').
+    installed.add(f"{APP_ID}-symbolic.svg")
+    local = {p.name for p in LOCAL_ICON_DIR.glob("*.svg")}
+    missing = local - installed
+    assert not missing, (
+        f"local symbolic SVGs not in install_data(): {sorted(missing)} — "
+        "they would render blank on device"
+    )
 
 
 def test_symbolic_app_icon_mirrors_app_basename():
