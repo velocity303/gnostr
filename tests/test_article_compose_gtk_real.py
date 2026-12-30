@@ -350,6 +350,11 @@ def run_checks():
         "New Draft hidden under Bunker (§2.2 gate)",
         not page_b.btn_new_draft.get_visible(),
     )
+    check(
+        "New Draft gating tooltip (§2.2)",
+        page_b.btn_new_draft.get_tooltip_text()
+        == "Drafts need a local key — publishing still works",
+    )
 
     # clicking New Draft opens a real ArticleComposeWindow
     holder = []
@@ -566,6 +571,11 @@ def run_checks():
     pump()
     eb2 = buttons_by_label(page_b2.list_box.get_first_child())["Edit"][0]
     check("Edit hidden under Bunker (§2.2)", not eb2.get_visible())
+    check(
+        "Edit gating tooltip (§2.2)",
+        eb2.get_tooltip_text()
+        == "Drafts need a local key — publishing still works",
+    )
     page_b2.run_dispose()
     drafts_page.run_dispose()
 
