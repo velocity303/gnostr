@@ -13,8 +13,13 @@ sys.path.insert(
     0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src")
 )
 
-from gnostr.markup import (SUPPORTED_FEATURES, apply_marker, emphasis_to_pango,
-                           insert_at)
+from gnostr.markup import (
+    SUPPORTED_FEATURES,
+    apply_marker,
+    emphasis_to_pango,
+    insert_at,
+    linkify_to_pango,
+)
 
 # -- emphasis_to_pango -------------------------------------------------------
 
@@ -139,3 +144,89 @@ def test_renderer_applies_emphasis_to_plain_text():
     import re
 
     assert len(re.findall(r"emphasis_to_pango\(\s*GLib\.markup_escape_text\(", flat)) >= 6
+
+
+# -- linkify_to_pango (link-enrichment-v1 §0/§4) -----------------------------
+
+LINKIFY_CASES = [
+    # (escaped input, expected pango)
+    # §0 vector: URL-internal underscores are NEVER emphasis tokens.
+    (
+        "see https://example.com/a_b_c end",
+        'see <a href="https://example.com/a_b_c">https://example.com/a_b_c</a> end',
+    ),
+    # no URL: identical to emphasis_to_pango
+    ("**bold** text", "<b>bold</b> text"),
+    ("plain text", "plain text"),
+    # emphasis OUTSIDE the URL still applies
+    ("**bold** https://x.com", '<b>bold</b> <a href="https://x.com">https://x.com</a>'),
+    # trailing sentence punctuation stripped from BOTH display and href
+    # (spec §4 set: . , ; : ! ? ))
+    (
+        "see https://example.com/x.",
+        'see <a href="https://example.com/x">https://example.com/x</a>.',
+    ),
+    (
+        "https://a.example/c!!",
+        '<a href="https://a.example/c">https://a.example/c</a>!!',
+    ),
+    ("https://a.example/c:", '<a href="https://a.example/c">https://a.example/c</a>:'),
+    (
+        "(https://a.example/c)",
+        '(<a href="https://a.example/c">https://a.example/c</a>)',
+    ),
+    # interior punctuation is part of the URL, never stripped
+    (
+        "https://example.com/a.b?x=1#frag",
+        '<a href="https://example.com/a.b?x=1#frag">'
+        "https://example.com/a.b?x=1#frag</a>",
+    ),
+    # escaped input contract: & stays &amp; in href (no double-escape)
+    (
+        "https://e.com/?a=1&amp;b=2",
+        '<a href="https://e.com/?a=1&amp;b=2">https://e.com/?a=1&amp;b=2</a>',
+    ),
+    # entity guard: a URL-final '&' sits as '&amp;' — its ';' is NOT
+    # sentence punctuation (stripping it would break the whole label parse)
+    (
+        "https://e.com/?a=1&amp;",
+        '<a href="https://e.com/?a=1&amp;">https://e.com/?a=1&amp;</a>',
+    ),
+    # markers inside URLs are never touched (ordering contract)
+    ("https://e.com/a**b", '<a href="https://e.com/a**b">https://e.com/a**b</a>'),
+    ("https://e.com/_x_", '<a href="https://e.com/_x_">https://e.com/_x_</a>'),
+    # scheme required: bare domains are not links
+    ("visit example.com/x", "visit example.com/x"),
+    # word-char before the scheme is not a link boundary (renderer shape)
+    ("athttps://example.com", "athttps://example.com"),
+    # http:// works too
+    ("http://e.com/p", '<a href="http://e.com/p">http://e.com/p</a>'),
+    # multiple URLs in one run
+    (
+        "a https://x.com b https://y.org c",
+        'a <a href="https://x.com">https://x.com</a> b'
+        ' <a href="https://y.org">https://y.org</a> c',
+    ),
+    # escaped angle brackets: the URL-final '&gt;' is indistinguishable from
+    # a URL-final '&amp;' after escaping — the entity guard keeps it (cutting
+    # the ';' would leave a broken entity and Pango would reject the WHOLE
+    # label). Slightly greedy link, always-parseable label: the safe trade.
+    ("&lt;https://e.com&gt;", '&lt;<a href="https://e.com&gt;">https://e.com&gt;</a>'),
+]
+
+
+def test_linkify_table():
+    for src, want in LINKIFY_CASES:
+        got = linkify_to_pango(src)
+        assert got == want, f"input {src!r}: want {want!r}, got {got!r}"
+
+
+def test_linkify_no_double_escape():
+    # input is already markup-escaped: '<' must never appear raw in output
+    out = linkify_to_pango("a &lt;b&gt; https://e.com/?q=1&amp;2")
+    assert "<b>" not in out.replace("<a ", "").replace("</a>", "")
+    assert "&amp;" in out and "&amp;amp;" not in out
+
+
+def test_linkify_empty():
+    assert linkify_to_pango("") == ""
