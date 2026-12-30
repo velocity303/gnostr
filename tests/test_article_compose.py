@@ -9,8 +9,12 @@ chooser, focus) lives in tests/test_article_compose_gtk_real.py.
 
 import ast
 import re
+import time
 from pathlib import Path
 from types import SimpleNamespace
+
+import gnostr.longform as longform
+import gnostr.nostr_utils as nostr_utils
 
 ROOT = Path(__file__).resolve().parent.parent
 COMPOSE = ROOT / "src" / "gnostr" / "ui" / "article_compose.py"
@@ -69,6 +73,8 @@ def _compose_ns():
         "MAX_TAGS": 8,
         "slugify": _slugify,
         "Adw": FAKE_ADW,
+        "build_draft_wrap": longform.build_draft_wrap,
+        "build_article_template": longform.build_article_template,
     }
     ns["slug_valid"] = _compile(_extract(tree, "slug_valid"), ns)
     ns["parse_tags"] = _compile(_extract(tree, "parse_tags"), ns)
@@ -151,9 +157,15 @@ class FakeDialog:
         self.presented_to = parent
 
 
+class FakeToast:
+    def __init__(self, title=""):
+        self.title = title
+
+
 FAKE_ADW = SimpleNamespace(
     AlertDialog=FakeDialog,
     ResponseAppearance=SimpleNamespace(DESTRUCTIVE="destructive"),
+    Toast=FakeToast,
 )
 
 NS = _compose_ns()
@@ -172,10 +184,14 @@ _METHODS = (
     "_update_slug_error",
     "_on_body_changed",
     "_sync_action_sensitivity",
+    "_toast",
+    "_effective_slug",
+    "_on_save_clicked",
+    "_on_publish_clicked",
 )
 
 
-def make_window(initial=None):
+def make_window(initial=None, client=None, main_window=None):
     """Fake self carrying every attribute the extracted methods touch (a
     missing attr inside a worker would be a swallowed AttributeError — bind
     them all up front)."""
@@ -190,16 +206,92 @@ def make_window(initial=None):
         publish_btn=FakeBtn(),
         edited_wrap_id="",
         destroyed=False,
+        closed=False,
         _initial_state=(),
         _slug_user_edited=False,
         _syncing_slug=False,
+        client=client,
+        on_saved=None,
+        on_published=None,
+        toasts=[],
+        main_toasts=[],
     )
     s.destroy = lambda: setattr(s, "destroyed", True)
+    s.close = lambda: setattr(s, "closed", True)
+    s._toast_overlay = SimpleNamespace(add_toast=lambda t: s.toasts.append(t.title))
+    # The publish-success toast rides the main window's overlay (the modal
+    # is gone by then); default to a recorder so tests can assert on it.
+    s.main_window = (
+        main_window
+        if main_window is not None
+        else SimpleNamespace(add_toast=lambda t: s.main_toasts.append(t.title))
+    )
     for name in _METHODS:
         fn = _compile(_extract(tree, name, cls="ArticleComposeWindow"), NS)
         setattr(s, name, fn.__get__(s))
     s._initial_state = s._field_state() if initial is None else initial
     return s
+
+
+# --- S4 fakes: the client boundary (the UI hands UNSIGNED events) ---------
+
+TEST_PRIV = "11" * 32
+TEST_PUB = "4f355bdcb7cc0af728ef3cceb9615d90684bb5b2ca5f859ab0f0b704075871aa"
+
+
+class FakeClient:
+    """Stand-in for the client's sign+publish boundary (V7: the UI never
+    signs). sign=True runs the REAL nostr_utils.sign_event so downstream
+    parsers see a real signed event; otherwise the accepted id is a
+    deterministic stand-in."""
+
+    def __init__(
+        self,
+        privkey=TEST_PRIV,
+        pubkey=TEST_PUB,
+        save_ok=True,
+        publish_ok=True,
+        sign=False,
+    ):
+        self.my_privkey = privkey
+        self.my_pubkey = pubkey
+        self.save_ok = save_ok
+        self.publish_ok = publish_ok
+        self.sign = sign
+        self.saved = []  # (event, old_wrap_id)
+        self.published = []  # (event, wrap_id)
+
+    def save_draft(self, event, old_wrap_id=""):
+        self.saved.append((event, old_wrap_id))
+        if self.save_ok:
+            if self.sign:
+                nostr_utils.sign_event(event, self.my_privkey)
+            else:
+                event["id"] = f"{len(self.saved):064x}"
+        return self.save_ok
+
+    def publish_draft_article(self, event, wrap_id=""):
+        self.published.append((event, wrap_id))
+        if self.publish_ok and self.sign:
+            nostr_utils.sign_event(event, self.my_privkey)
+        return self.publish_ok
+
+
+# Real DraftsPage row builder (ast-extracted, same harness pattern) so the
+# integration test asserts the real save -> row data path end to end.
+_AGO_NS = {"time": time}
+exec(
+    compile(
+        ast.Module(body=[_extract(_parse(ARTICLES), "_ago")], type_ignores=[]),
+        "<ago>",
+        "exec",
+    ),
+    _AGO_NS,
+)
+_DRAFT_ROWS = _compile(
+    _extract(_parse(ARTICLES), "_draft_rows", cls="DraftsPage"),
+    {"_ago": _AGO_NS["_ago"]},
+)
 
 
 # --- tag parsing (spec §5.1) ----------------------------------------------------
@@ -393,6 +485,244 @@ def test_empty_body_disables_save_and_publish():
     assert w.save_btn.sensitive is False
 
 
+# --- S4 wiring: Save Draft (spec §5.5) --------------------------------------------
+
+
+def _filled(client=None, **fields):
+    w = make_window(client=client if client is not None else FakeClient())
+    for name, text in fields.items():
+        getattr(w, name).set_text(text)
+    return w
+
+
+def _seed(
+    client,
+    title="Hello gnostr",
+    slug="hello-gnostr",
+    body="# Hello\n\nFirst **long-form** draft.",
+    tags="nostr, linux",
+    cover="",
+):
+    """Window with representative content filled in."""
+    return _filled(
+        client=client,
+        title_row=title,
+        slug_row=slug,
+        compose=body,
+        tags_row=tags,
+        cover_row=cover,
+    )
+
+
+def test_save_builds_unsigned_wrap_and_hands_it_to_client():
+    c = FakeClient()
+    w = _seed(c)
+    w._on_save_clicked(None)
+    assert len(c.saved) == 1
+    wrap, old = c.saved[0]
+    assert wrap["kind"] == 31234
+    assert wrap["pubkey"] == TEST_PUB
+    assert ["d", "hello-gnostr"] in wrap["tags"]
+    assert ["p", TEST_PUB] in wrap["tags"]
+    assert ["k", "30023"] in wrap["tags"]
+    assert old == ""  # first save: no supersede chain yet (§2.3)
+    # NIP-44 ciphertext — the raw body is never sent in the clear
+    assert wrap["content"] != "# Hello\n\nFirst **long-form** draft."
+    assert "sig" not in wrap  # V7: the UI handed an UNSIGNED event
+
+
+def test_save_ok_toasts_stays_open_and_chains_wrap_id():
+    c = FakeClient()
+    w = _seed(c)
+    w._on_save_clicked(None)
+    assert w.toasts == ["Draft saved"]
+    assert w.closed is False
+    assert w.edited_wrap_id == w.client.saved[0][0]["id"]  # chain fires (§5.5)
+    assert w.is_dirty() is False  # accepted content is no longer "unsaved"
+
+
+def test_second_save_supersedes_the_previous_wrap():
+    c = FakeClient()
+    w = _seed(c)
+    w._on_save_clicked(None)
+    first_id = w.edited_wrap_id
+    w.compose.set_text("edited body")
+    w._on_save_clicked(None)
+    assert c.saved[1][1] == first_id  # save_draft(old_wrap_id=...) chains
+    assert w.edited_wrap_id == c.saved[1][0]["id"]
+    assert w.edited_wrap_id != first_id
+
+
+def test_save_failure_keeps_window_open_content_and_chain():
+    c = FakeClient(save_ok=False)
+    w = _seed(c)
+    w._on_save_clicked(None)
+    assert w.toasts == ["Could not save draft"]
+    assert w.closed is False
+    assert w.compose.get_text() == "# Hello\n\nFirst **long-form** draft."
+    assert w.is_dirty() is True  # §2.5: content is never lost
+    assert w.edited_wrap_id == ""
+
+
+def test_save_without_local_key_toasts_and_saves_nothing():
+    c = FakeClient(privkey="")  # Bunker session: no local key (§2.2)
+    w = _seed(c)
+    w._on_save_clicked(None)
+    assert c.saved == []
+    assert w.toasts == ["Cannot save draft — needs a local key"]
+    assert w.closed is False
+
+
+def test_save_invalid_slug_toasts_without_calling_client():
+    c = FakeClient()
+    w = _seed(c, slug="Bad Slug!")
+    w._on_save_clicked(None)
+    assert c.saved == []
+    assert w.toasts == ["Slug must be lowercase letters, numbers, or hyphens"]
+    assert w.closed is False
+
+
+def test_save_empty_title_falls_back_to_untitled_slug():
+    c = FakeClient()
+    w = _filled(client=c)
+    w.compose.set_text("body")
+    w._on_save_clicked(None)
+    wrap, _ = c.saved[0]
+    assert ["d", "untitled"] in wrap["tags"]  # §6: slug falls back to untitled
+
+
+def test_save_without_client_toasts():
+    w = make_window(client=None)
+    w.compose.set_text("body")
+    w._on_save_clicked(None)
+    assert w.toasts == ["Cannot save draft — not signed in"]
+
+
+def test_empty_body_handler_noop_belt_and_braces():
+    # §6 disables the buttons; the handler is the belt.
+    c = FakeClient()
+    w = _filled(client=c, title_row="T", slug_row="t")
+    w._on_save_clicked(None)
+    w._on_publish_clicked(None)
+    assert c.saved == [] and c.published == []
+    assert w.toasts == []
+
+
+def test_save_fires_on_saved_refresh_hook():
+    c = FakeClient()
+    w = _seed(c)
+    hits = []
+    w.on_saved = lambda: hits.append(1)
+    w._on_save_clicked(None)
+    assert hits == [1]  # DraftsPage passes _fetch: row appears (§5.5)
+    w2 = _seed(FakeClient(save_ok=False))
+    hits2 = []
+    w2.on_saved = lambda: hits2.append(1)
+    w2._on_save_clicked(None)
+    assert hits2 == []  # failure does not refresh
+
+
+# --- S4 wiring: Publish now (spec §5.5) -----------------------------------------
+
+
+def test_publish_builds_template_closes_toasts_and_refreshes():
+    c = FakeClient()
+    w = _seed(c)
+    hits = []
+    w.on_published = lambda: hits.append(1)
+    w._on_publish_clicked(None)
+    assert len(c.published) == 1
+    template, wrap_id = c.published[0]
+    assert template["kind"] == 30023
+    assert template["pubkey"] == TEST_PUB
+    assert ["d", "hello-gnostr"] in template["tags"]
+    assert ["title", "Hello gnostr"] in template["tags"]
+    assert ["t", "nostr"] in template["tags"]
+    assert any(t[0] == "published_at" for t in template["tags"])
+    assert template["content"] == "# Hello\n\nFirst **long-form** draft."
+    assert "sig" not in template  # V7: template handed UNSIGNED
+    assert wrap_id == ""  # never saved: no wrap to supersede
+    assert w.closed is True
+    assert w.main_toasts == ["Published"]  # main-window overlay (§5.5)
+    assert hits == [1]  # Drafts refresh fires (wrap is kind-5'd client-side)
+
+
+def test_publish_supersedes_the_saved_wrap():
+    c = FakeClient()
+    w = _seed(c)
+    w._on_save_clicked(None)
+    saved_id = w.edited_wrap_id
+    w._on_publish_clicked(None)
+    assert c.published[0][1] == saved_id  # wrap_id=edited_wrap_id (§5.5)
+
+
+def test_publish_carries_cover_image_tag():
+    c = FakeClient()
+    w = _seed(c, cover="https://cdn.example/cover.jpg")
+    w._on_publish_clicked(None)
+    assert ["image", "https://cdn.example/cover.jpg"] in c.published[0][0]["tags"]
+
+
+def test_publish_failure_keeps_window_open_and_content():
+    c = FakeClient(publish_ok=False)
+    w = _seed(c)
+    hits = []
+    w.on_published = lambda: hits.append(1)
+    w._on_publish_clicked(None)
+    assert w.toasts == ["Could not publish"]
+    assert w.closed is False
+    assert w.is_dirty() is True
+    assert w.main_toasts == []
+    assert hits == []
+
+
+def test_publish_invalid_slug_toasts_without_calling_client():
+    c = FakeClient()
+    w = _seed(c, slug="Bad Slug!")
+    w._on_publish_clicked(None)
+    assert c.published == []
+    assert w.toasts == ["Slug must be lowercase letters, numbers, or hyphens"]
+    assert w.closed is False
+
+
+def test_publish_without_client_toasts():
+    w = make_window(client=None)
+    w.compose.set_text("body")
+    w._on_publish_clicked(None)
+    assert w.toasts == ["Cannot publish — not signed in"]
+    assert w.closed is False
+
+
+# --- S4 integration: Save -> a real row in the Drafts list (done-when) ----------
+
+
+def test_integration_save_lands_a_drafts_row():
+    """Click Save -> real NIP-44 wrap -> real client sign -> real
+    parse_draft_event -> the real DraftsPage row builder emits a titled
+    row. (The real-widget version runs in test_article_compose_gtk_real.)"""
+    c = FakeClient(sign=True)
+    w = _filled(
+        client=c,
+        title_row="Integration Draft",
+        slug_row="integration-draft",
+        compose="one two three four five",
+    )
+    w._on_save_clicked(None)
+    assert w.toasts == ["Draft saved"]
+    signed_wrap = c.saved[0][0]
+    assert "sig" in signed_wrap and len(signed_wrap["id"]) == 64
+    entry = longform.parse_draft_event(
+        signed_wrap, privkey_hex=TEST_PRIV, self_pubkey_hex=TEST_PUB
+    )
+    assert entry is not None
+    assert entry.title == "Integration Draft"
+    assert entry.d == "integration-draft"
+    assert entry.word_count == 5
+    rows = _DRAFT_ROWS([entry])
+    assert rows and rows[0][0] == "Integration Draft"
+    assert "5 words" in rows[0][1]
+
+
 # --- V7 ast guard (spec §7): the UI never signs ------------------------------------------
 
 
@@ -441,6 +771,9 @@ def test_draftspage_on_new_draft_opens_window():
     assert ".present()" in body_src
     # lazy import keeps the module import surface unchanged (harness rule)
     assert "from .article_compose import" in body_src
+    # S4 (§5.5): the window re-fetches the list on accepted save/publish
+    assert "on_saved=self._fetch" in body_src
+    assert "on_published=self._fetch" in body_src
 
 
 def test_article_compose_is_installed_by_meson():
