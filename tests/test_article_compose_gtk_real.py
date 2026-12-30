@@ -605,6 +605,98 @@ def run_checks():
     )
     win6.destroy()
 
+    # --- S6: Preview toggle renders through the reader's renderer ------------
+    V2_BODY = "# Hello\n\nFirst **long-form** draft.\n\n```py\nprint('hi')\n```\n"
+    client_s6 = FakeClient()
+    mw_s6 = compose_main(client_s6)
+    win7 = make_window(parent=mw_s6)
+    check("preview toggle is live (S6)", win7.preview_btn.get_sensitive())
+    win7.title_row.set_text("Preview Check")
+    win7.slug_row.set_text("preview-check")
+    win7.compose.set_text(V2_BODY)
+    pump()
+    win7.preview_btn.set_active(True)  # emits toggled through the real handler
+    pump()
+    check(
+        "Preview click swaps the stack to the preview page",
+        win7._stack.get_visible_child_name() == "preview",
+    )
+    labels, scrolls = [], []
+    child = win7._preview_box.get_first_child()
+    while child is not None:
+        if isinstance(child, Gtk.Label):
+            labels.append(child)
+        elif isinstance(child, Gtk.ScrolledWindow):
+            scrolls.append(child)
+        child = child.get_next_sibling()
+    joined = "\n".join(lbl.get_text() for lbl in labels)
+    check(
+        "preview shows the heading text (markdown-as-plaintext policy)",
+        "# Hello" in joined,
+    )
+    check(
+        "preview renders bold via Pango (markers consumed, tags parsed)",
+        "First long-form draft." in joined
+        and "**" not in joined
+        and "<b>" not in joined,
+    )
+    code_lbl = scrolls[0].get_child()
+    if isinstance(code_lbl, Gtk.Viewport):  # ScrolledWindow auto-wraps labels
+        code_lbl = code_lbl.get_child()
+    check(
+        "preview renders fenced code in its own monospace scroll block",
+        len(scrolls) == 1
+        and code_lbl.get_text() == "print('hi')"
+        and "monospace" in code_lbl.get_css_classes(),
+    )
+    # §6 row: Save while Preview is visible must read the RichComposeBox
+    # buffer — real button click, real wrap, decrypted back.
+    win7.save_btn.emit("clicked")
+    pump(300)
+    wrap7, _, unsigned7 = client_s6.saved[0]
+    entry7 = longform.parse_draft_event(
+        dict(wrap7), privkey_hex=priv, self_pubkey_hex=pub
+    )
+    check(
+        "Save while Preview active reads the buffer (§6)",
+        unsigned7 and entry7.content == V2_BODY,
+    )
+    win7.preview_btn.set_active(False)
+    pump()
+    check(
+        "Preview off swaps back to the editor page",
+        win7._stack.get_visible_child_name() == "editor",
+    )
+    # Tags-cap inline hint through the real changed signal.
+    win7.tags_row.set_text("a, b, c, d, e, f, g, h, i, j")
+    pump()
+    check(
+        "tags hint names the dropped tags",
+        win7._tags_hint.get_visible()
+        and win7._tags_hint.get_text() == "2 dropped (8 max)",
+    )
+    win7.tags_row.set_text("nostr, linux")
+    pump()
+    check("tags hint clears under the cap", not win7._tags_hint.get_visible())
+    # Cover row carries the Attach button; https rule gates Publish.
+    check(
+        "cover row carries the Attach button",
+        win7.cover_attach_btn.get_visible()
+        and win7.cover_attach_btn.get_parent() is not None,
+    )
+    win7.cover_row.set_text("http://insecure/x.png")
+    pump()
+    win7.publish_btn.emit("clicked")
+    pump()
+    check(
+        "publish rejects a non-https cover (§5.1)",
+        client_s6.published == []
+        and TOAST_LOG.get(id(win7._toast_overlay), [])[-1]
+        == "Cover image must be an https:// URL"
+        and win7.get_mapped(),
+    )
+    win7.destroy()
+
 
 app.connect("activate", on_activate)
 code = app.run([])

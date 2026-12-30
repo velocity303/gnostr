@@ -63,9 +63,135 @@ def _slugify(title):
     return ns["slugify"](title)
 
 
+# --- S6 preview fakes ----------------------------------------------------------
+# render_blocks (extracted from articles_page) only needs a handful of Gtk
+# surface from tier-1: recording widgets so the block stream (prose label
+# markup, code scroll) is assertable without a display.
+
+import html as _html  # noqa: E402  (GLib.markup_escape_text stand-in)
+
+import gnostr.markup as markup  # noqa: E402  (real markdown-lite converter)
+from gnostr.util import bididir, blocks as blocks_util  # noqa: E402
+
+
+class _RecWidget:
+    """Child widget stand-in: knows its parent box so get_next_sibling
+    (used by _render_preview's clear loop) walks the recording list."""
+
+    _parent = None
+
+    def set_hexpand(self, v):
+        pass
+
+    def get_next_sibling(self):
+        p = self._parent
+        if p is None or self not in p.children:
+            return None
+        i = p.children.index(self)
+        return p.children[i + 1] if i + 1 < len(p.children) else None
+
+
+class _RecLabel(_RecWidget):
+    def __init__(self, label="", **kw):
+        self.text = label
+        self.markup = None
+        self.classes = set()
+        self.selectable = None
+        self.direction = None
+
+    def set_selectable(self, v):
+        self.selectable = v
+
+    def set_xalign(self, v):
+        pass
+
+    def set_yalign(self, v):
+        pass
+
+    def set_direction(self, d):
+        self.direction = d
+
+    def set_markup(self, m):
+        self.markup = m
+
+    def add_css_class(self, c):
+        self.classes.add(c)
+
+
+class _RecScroll(_RecWidget):
+    def __init__(self, **kw):
+        self.child = None
+
+    def set_policy(self, *a):
+        pass
+
+    def set_max_content_height(self, h):
+        self.max_h = h
+
+    def set_hexpand(self, v):
+        pass
+
+    def set_child(self, c):
+        self.child = c
+
+
+class _RecBox(_RecWidget):
+    def __init__(self, **kw):
+        self.children = []
+        self.direction = None
+
+    def append(self, w):
+        w._parent = self
+        self.children.append(w)
+
+    def remove(self, w):
+        self.children.remove(w)
+
+    def get_first_child(self):
+        return self.children[0] if self.children else None
+
+    def set_direction(self, d):
+        self.direction = d
+
+    def set_halign(self, a):
+        pass
+
+    def set_hexpand(self, v):
+        pass
+
+
+class FakeStack:
+    """Gtk.Stack stand-in recording the visible page name."""
+
+    def __init__(self):
+        self.visible = "editor"
+
+    def set_visible_child_name(self, name):
+        self.visible = name
+
+    def get_visible_child_name(self):
+        return self.visible
+
+
+FAKE_PREVIEW_GTK = SimpleNamespace(
+    Label=_RecLabel,
+    ScrolledWindow=_RecScroll,
+    Box=_RecBox,
+    PolicyType=SimpleNamespace(AUTOMATIC="auto", NEVER="never"),
+    Orientation=SimpleNamespace(VERTICAL="vertical"),
+    Align=SimpleNamespace(FILL="fill"),
+    TextDirection=SimpleNamespace(LTR="ltr", RTL="rtl"),
+)
+FAKE_PREVIEW_GLIB = SimpleNamespace(markup_escape_text=lambda s: _html.escape(s or ""))
+FAKE_PREVIEW_PANGO = SimpleNamespace(WrapMode=SimpleNamespace(WORD_CHAR="word-char"))
+
+
 def _compose_ns():
     """Namespace the extracted methods share: real slugify/slug_valid/
-    parse_tags logic + a fake Adw that captures guard dialogs."""
+    parse_tags logic + a fake Adw that captures guard dialogs. S6 adds the
+    preview render path: the REAL render_blocks from articles_page against
+    a recording fake Gtk (the block stream reaching the box is tier-1
+    provable; pixel rendering is the real-GTK harness's job)."""
     tree = _parse(COMPOSE)
     ns = {
         "re": re,
@@ -75,9 +201,19 @@ def _compose_ns():
         "Adw": FAKE_ADW,
         "build_draft_wrap": longform.build_draft_wrap,
         "build_article_template": longform.build_article_template,
+        "tags_overflow": None,
+        "bididir": bididir,
+        "_PREVIEW_WIDTH": 600,
+        "Gtk": FAKE_PREVIEW_GTK,
+        "GLib": FAKE_PREVIEW_GLIB,
+        "Pango": FAKE_PREVIEW_PANGO,
+        "blocks_util": blocks_util,
+        "markup": markup,
     }
     ns["slug_valid"] = _compile(_extract(tree, "slug_valid"), ns)
     ns["parse_tags"] = _compile(_extract(tree, "parse_tags"), ns)
+    ns["tags_overflow"] = _compile(_extract(tree, "tags_overflow"), ns)
+    ns["render_blocks"] = _compile(_extract(_parse(ARTICLES), "render_blocks"), ns)
     return ns
 
 
@@ -88,6 +224,7 @@ class FakeRow:
     def __init__(self, text=""):
         self._text = text
         self.classes = set()
+        self.subtitle = None
 
     def get_text(self):
         return self._text
@@ -100,6 +237,24 @@ class FakeRow:
 
     def remove_css_class(self, c):
         self.classes.discard(c)
+
+    def add_suffix(self, w):
+        self.suffixes = getattr(self, "suffixes", [])
+        self.suffixes.append(w)
+
+
+class FakeLbl:
+    """Dim caption hint label stand-in (tags-cap inline hint)."""
+
+    def __init__(self):
+        self.text = ""
+        self.visible = True
+
+    def set_text(self, t):
+        self.text = t
+
+    def set_visible(self, v):
+        self.visible = v
 
 
 class FakeCompose:
@@ -116,9 +271,13 @@ class FakeCompose:
 class FakeBtn:
     def __init__(self):
         self.sensitive = True
+        self.tooltip = None
 
     def set_sensitive(self, s):
         self.sensitive = s
+
+    def set_tooltip_text(self, t):
+        self.tooltip = t
 
 
 class FakeDialog:
@@ -170,6 +329,7 @@ FAKE_ADW = SimpleNamespace(
 
 NS = _compose_ns()
 parse_tags = NS["parse_tags"]
+tags_overflow = NS["tags_overflow"]
 slug_valid = NS["slug_valid"]
 
 
@@ -189,6 +349,10 @@ _METHODS = (
     "_effective_slug",
     "_on_save_clicked",
     "_on_publish_clicked",
+    "_on_preview_toggled",
+    "_render_preview",
+    "_update_tags_hint",
+    "_on_cover_upload_done",
 )
 
 
@@ -205,6 +369,12 @@ def make_window(initial=None, client=None, main_window=None):
         compose=FakeCompose(),
         save_btn=FakeBtn(),
         publish_btn=FakeBtn(),
+        cover_attach_btn=FakeBtn(),
+        _tags_hint=FakeLbl(),
+        _stack=FakeStack(),
+        _preview_box=_RecBox(),
+        _sign_fn=None,
+        _cover_uploading=False,
         edited_wrap_id="",
         destroyed=False,
         closed=False,
@@ -984,3 +1154,140 @@ def test_e2e_legacy_30024_edit_upgrades_to_wrap():
     assert tmpl["kind"] == 30023
     assert c.publish_draft_article(tmpl, entries[0].wrap_id)
     assert _draft_entries(c) == []
+
+
+# --- S6: tags-cap inline hint (spec §5.1) --------------------------------------
+
+
+def test_tags_overflow_table():
+    # (field text, unique tags kept, dropped) — the inline-hint source table
+    cases = [
+        ("", 0),
+        ("one,two", 0),
+        (", ".join(f"t{i}" for i in range(8)), 0),
+        (", ".join(f"t{i}" for i in range(12)), 4),
+        ("a,b,c,d,e,f,g,h,a,b", 0),  # dupes never count as dropped
+        ("#A, #b, C, d, e, f, g, h, i", 1),  # shared normalization
+        (" a , A ,a, ", 0),  # case/space folds to one tag
+    ]
+    for text, want_dropped in cases:
+        assert tags_overflow(text) == want_dropped, text
+
+
+def test_tags_hint_shows_only_on_truncation():
+    s = make_window()
+    s.tags_row.set_text(", ".join(f"t{i}" for i in range(10)))
+    s._update_tags_hint()
+    assert s._tags_hint.visible is True
+    assert s._tags_hint.text == "2 dropped (8 max)"
+    s.tags_row.set_text("one, two")
+    s._update_tags_hint()
+    assert s._tags_hint.visible is False
+
+
+# --- S6: Preview toggle (spec §5.1; §6 save-from-preview pin) -------------------
+
+# V2 body sample (spec §7) extended with a fenced block so the CODE branch
+# is exercised too: heading + bold + code.
+V2_BODY = "# Hello\n\nFirst **long-form** draft.\n\n```py\nprint('hi')\n```\n"
+
+
+def _toggle(s, on):
+    s._on_preview_toggled(SimpleNamespace(get_active=lambda: on))
+
+
+def test_preview_renders_heading_bold_code_from_buffer():
+    s = _seed(FakeClient(), body=V2_BODY)
+    _toggle(s, True)
+    assert s._stack.visible == "preview"
+    labels = [w for w in s._preview_box.children if isinstance(w, _RecLabel)]
+    markups = " ".join(lbl.markup or "" for lbl in labels)
+    # markdown-as-plaintext policy: the heading TEXT reaches the render
+    # (reader shows the source markers; preview == reader, structurally)
+    assert "# Hello" in markups
+    assert "<b>long-form</b>" in markups  # bold -> Pango via emphasis_to_pango
+    scrolls = [w for w in s._preview_box.children if isinstance(w, _RecScroll)]
+    assert scrolls and scrolls[0].child.text == "print('hi')"
+    assert "monospace" in scrolls[0].child.classes
+
+
+def test_preview_toggles_back_to_editor():
+    s = _seed(FakeClient(), body=V2_BODY)
+    _toggle(s, True)
+    _toggle(s, False)
+    assert s._stack.visible == "editor"
+
+
+def test_preview_rerenders_from_current_buffer_each_activation():
+    s = _seed(FakeClient(), body=V2_BODY)
+    _toggle(s, True)
+    s.compose.set_text("Later **edits** only.")
+    _toggle(s, False)
+    _toggle(s, True)
+    markups = " ".join(
+        w.markup or "" for w in s._preview_box.children if isinstance(w, _RecLabel)
+    )
+    assert "<b>edits</b>" in markups
+    assert "long-form" not in markups  # box was cleared and re-painted
+
+
+def test_save_while_preview_visible_reads_buffer():
+    # §6 row: "save reads RichComposeBox buffer regardless of visible stack
+    # page" — structurally true (Save reads the buffer, not the stack),
+    # pinned here so a future refactor cannot quietly break it.
+    c = FakeClient(sign=True)
+    s = _seed(c, tags="nostr", body=V2_BODY)
+    _toggle(s, True)
+    assert s._stack.visible == "preview"
+    s._on_save_clicked(None)
+    assert len(c.saved) == 1
+    # the 31234 wrap carries the buffer NIP-44-encrypted to self — decrypt
+    # back to prove the PREVIEWED body is what was saved.
+    entry = longform.parse_draft_event(
+        c.saved[0][0], privkey_hex=TEST_PRIV, self_pubkey_hex=TEST_PUB
+    )
+    assert entry.content == V2_BODY
+
+
+# --- S6: cover upload result handling (spec §5.1 https rule) --------------------
+
+
+def test_cover_upload_done_fills_row_and_reenables():
+    s = make_window()
+    s.cover_attach_btn.sensitive = False
+    assert s._on_cover_upload_done("https://cdn.example/x.png", "") is False
+    assert s.cover_row.get_text() == "https://cdn.example/x.png"
+    assert s.cover_attach_btn.sensitive is True
+    assert s.toasts == []
+
+
+def test_cover_upload_error_toasts_and_keeps_row():
+    s = make_window()
+    s._on_cover_upload_done("", "network down")
+    assert s.toasts == ["Cover upload failed: network down"]
+    assert s.cover_row.get_text() == ""
+    assert s.cover_attach_btn.sensitive is True
+
+
+def test_cover_upload_non_https_rejected():
+    # parse_article_event drops non-https images -> refuse to fill the row
+    s = make_window()
+    s._on_cover_upload_done("http://cdn.example/x.png", "")
+    assert s.cover_row.get_text() == ""
+    assert s.toasts == ["Upload server returned a non-https URL"]
+
+
+def test_publish_rejects_non_https_cover():
+    c = FakeClient()
+    s = _seed(c, title="T", slug="t", body="b", cover="http://insecure/x.png")
+    s._on_publish_clicked(None)
+    assert c.published == []
+    assert s.toasts == ["Cover image must be an https:// URL"]
+    assert s.destroyed is False
+
+
+def test_publish_accepts_https_cover():
+    c = FakeClient()
+    s = _seed(c, title="T", slug="t", body="b", cover="https://cdn.example/x.png")
+    s._on_publish_clicked(None)
+    assert len(c.published) == 1

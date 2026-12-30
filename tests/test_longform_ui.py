@@ -538,7 +538,11 @@ def test_reader_renders_all_fields_for_fixture_event():
                                extra)
         # AW-BLOCKS Phase B: body painting moved into _build_blocks (one G13
         # label per prose run); bind the real methods so the standalone fake
-        # paints real labels instead of MagicMock no-ops.
+        # paints real labels instead of MagicMock no-ops. S6: _build_blocks
+        # is a thin wrapper over the module-level render_blocks helper —
+        # bind it with the same fake Gtk/GLib so the recording assertions
+        # still see the painted labels.
+        extra["render_blocks"] = _module_func(_ARTICLES, "render_blocks", extra)
         for _m in ("_clamp_width", "_build_blocks"):
             setattr(fake, _m, types.MethodType(
                 _class_method(_ARTICLES, "ArticleReaderPage", _m, extra),
@@ -1598,6 +1602,10 @@ def test_reader_draft_mode_renders_banner_and_skips_comments():
     # AW-BLOCKS Phase B: body painting moved into _build_blocks (one G13
     # label per prose run); bind the real methods so the draft body reaches
     # a real set_markup instead of the MagicMock no-op.
+    # S6: _build_blocks is a thin wrapper over the module-level
+    # render_blocks helper — bind it with the same fake Gtk/GLib so the
+    # recording assertions still see the painted labels.
+    extra["render_blocks"] = _module_func(_ARTICLES, "render_blocks", extra)
     for _m in ("_clamp_width", "_build_blocks"):
         setattr(fake, _m, types.MethodType(
             _class_method(_ARTICLES, "ArticleReaderPage", _m, extra), fake))

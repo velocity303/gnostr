@@ -439,6 +439,77 @@ class ArticlesPage(Gtk.Box):
             self.client.open_article_section()
 
 
+def render_blocks(box, markdown_text, doc_direction=None, width_hint=600):
+    """Paint util/blocks.split_blocks output into `box` — the shared
+    markdown-lite block renderer (AW-BLOCKS Phase B, article-width strategy
+    §4.2; extracted from ArticleReaderPage._build_blocks for lfcompose-v1
+    §5.1 so the compose Preview page renders EXACTLY what the reader does).
+
+    prose: one G13 label per run — WORD_CHAR breaks a single over-long
+    word (bare URL, base64 blob), max_width_chars=1 keeps the natural
+    width tiny so the clamp column decides the wrap (G13 contract,
+    ui/AGENTS.md). emphasis_to_pango as the old single label did.
+    code: ScrolledWindow(AUTOMATIC, NEVER) + non-wrapping monospace
+    label capped at 300 px — the horizontal scroll lives HERE ONLY; the
+    viewport absorbs the wide line's minimum so it never propagates to the
+    NEVER-hpolicy reader viewport (util/width_audit.py prunes here).
+    image: real picture through the shared loader at the clamp column
+    (width_hint replaces the loader's hardcoded 600 fallback).
+
+    doc_direction: base direction for prose (RTL docs pin code LTR);
+    None = LTR. width_hint: the column the image loader sizes against."""
+    from ..renderer import ImageLoader
+
+    if doc_direction is None:
+        doc_direction = Gtk.TextDirection.LTR
+    for kind, text in blocks_util.split_blocks(markdown_text):
+        if kind == blocks_util.PROSE:
+            content = Gtk.Label(
+                wrap=True,
+                wrap_mode=Pango.WrapMode.WORD_CHAR,
+                max_width_chars=1,
+                hexpand=True,
+            )
+            content.set_selectable(True)
+            content.set_xalign(0)
+            content.set_yalign(0)
+            # Prose follows the document direction (no GTK4 inheritance
+            # — see _render_page); the code branch below stays pinned.
+            content.set_direction(doc_direction)
+            # markdown-as-plaintext: escape, then map **bold** / _italic_
+            # to Pango markup (house markup module) and hand it over via
+            # set_markup — a bare set_text does NOT parse Pango markup in
+            # GTK4 and would render the <b>/<i> tags literally (real-GTK
+            # harness test_longform_gtk_real.py caught this).
+            content.set_markup(markup.emphasis_to_pango(
+                GLib.markup_escape_text(text)))
+            box.append(content)
+        elif kind == blocks_util.CODE:
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
+            scroll.set_max_content_height(300)
+            scroll.set_hexpand(True)
+            code = Gtk.Label(label=text, wrap=False)
+            code.add_css_class("monospace")
+            code.set_selectable(True)
+            code.set_xalign(0)
+            code.set_yalign(0)
+            code.set_hexpand(True)
+            # Code stays LTR inside an RTL document (mobile-articles-v1
+            # §2.4): pin it explicitly so the body's RTL never flips it.
+            code.set_direction(Gtk.TextDirection.LTR)
+            scroll.set_child(code)
+            box.append(scroll)
+        else:  # blocks_util.IMAGE — text is the http(s) URL
+            img_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            img_box.set_halign(Gtk.Align.FILL)
+            img_box.set_hexpand(True)
+            box.append(img_box)
+            ImageLoader.load_image_into_widget(
+                text, img_box, None, width_hint=width_hint
+            )
+
+
 class ArticleReaderPage(Gtk.Box):
     """One article: markdown-as-plaintext reader + NIP-22 comments thread."""
 
@@ -979,67 +1050,15 @@ class ArticleReaderPage(Gtk.Box):
         return column - 24
 
     def _build_blocks(self, markdown_text):
-        """Paint util/blocks.split_blocks output into self._blocks_box
-        (AW-BLOCKS Phase B, article-width strategy §4.2).
-
-        prose: one G13 label per run — WORD_CHAR breaks a single over-long
-        word (bare URL, base64 blob), max_width_chars=1 keeps the natural
-        width tiny so the clamp column decides the wrap (G13 contract,
-        ui/AGENTS.md). emphasis_to_pango as the old single label did.
-        code: ScrolledWindow(AUTOMATIC, NEVER) + non-wrapping monospace
-        label capped at 300 px — the horizontal scroll lives HERE ONLY; the
-        viewport absorbs the wide line's minimum so it never propagates to
-        the NEVER-hpolicy reader viewport (util/width_audit.py prunes here).
-        image: real picture through the shared loader at the clamp column
-        (width_hint replaces the loader's hardcoded 600 fallback)."""
-        from ..renderer import ImageLoader
-
-        for kind, text in blocks_util.split_blocks(markdown_text):
-            if kind == blocks_util.PROSE:
-                content = Gtk.Label(
-                    wrap=True,
-                    wrap_mode=Pango.WrapMode.WORD_CHAR,
-                    max_width_chars=1,
-                    hexpand=True,
-                )
-                content.set_selectable(True)
-                content.set_xalign(0)
-                content.set_yalign(0)
-                # Prose follows the document direction (no GTK4 inheritance
-                # — see _render_page); the code branch below stays pinned.
-                content.set_direction(
-                    getattr(self, "_doc_direction", Gtk.TextDirection.LTR))
-                # markdown-as-plaintext: escape, then map **bold** / _italic_
-                # to Pango markup (house markup module) and hand it over via
-                # set_markup — a bare set_text does NOT parse Pango markup in
-                # GTK4 and would render the <b>/<i> tags literally (real-GTK
-                # harness test_longform_gtk_real.py caught this).
-                content.set_markup(markup.emphasis_to_pango(
-                    GLib.markup_escape_text(text)))
-                self._blocks_box.append(content)
-            elif kind == blocks_util.CODE:
-                scroll = Gtk.ScrolledWindow()
-                scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.NEVER)
-                scroll.set_max_content_height(300)
-                scroll.set_hexpand(True)
-                code = Gtk.Label(label=text, wrap=False)
-                code.add_css_class("monospace")
-                code.set_selectable(True)
-                code.set_xalign(0)
-                code.set_yalign(0)
-                code.set_hexpand(True)
-                # Code stays LTR inside an RTL document (mobile-articles-v1
-                # §2.4): pin it explicitly so the body's RTL never flips it.
-                code.set_direction(Gtk.TextDirection.LTR)
-                scroll.set_child(code)
-                self._blocks_box.append(scroll)
-            else:  # blocks_util.IMAGE — text is the http(s) URL
-                img_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-                img_box.set_halign(Gtk.Align.FILL)
-                img_box.set_hexpand(True)
-                self._blocks_box.append(img_box)
-                ImageLoader.load_image_into_widget(
-                    text, img_box, None, width_hint=self._clamp_width())
+        """Paint the block stream into self._blocks_box via the shared
+        render_blocks helper (S6 extraction, lfcompose-v1 §5.1: the compose
+        Preview page paints the same stream into its own box)."""
+        render_blocks(
+            self._blocks_box,
+            markdown_text,
+            doc_direction=getattr(self, "_doc_direction", Gtk.TextDirection.LTR),
+            width_hint=self._clamp_width(),
+        )
 
     def _on_body_toggle(self, _btn):
         """House collapse toggle (brief §2.2.7), Phase B shape (article-width
