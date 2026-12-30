@@ -95,12 +95,20 @@ class LinkCard(Gtk.Button):
     instead (Q2 policy point, articles_page).
     """
 
-    def __init__(self, url, title=None, main_window=None):
+    def __init__(self, url, title=None, main_window=None, activation_gate=None):
         super().__init__()
         self.url = url
         self.title = title
         self.meta = classify(url)
         self._main_window = main_window
+        # Slice E (link-enrichment-v1 §7): the FEED injects a predicate
+        # (ContentRenderer._activation_gated) so a press during the
+        # touch-scroll glide cooldown is treated as a swipe, not a tap
+        # (issues #18/#22 — same contract as video/image activation). The
+        # reader passes no gate: only the feed page is gated. The widget
+        # still decides nothing — it only calls what it was handed
+        # (ui/AGENTS.md: widgets render, they don't decide).
+        self._activation_gate = activation_gate
 
         self.add_css_class("card")  # house card chrome (failure_card:49)
         self.add_css_class("link-card")
@@ -217,6 +225,11 @@ class LinkCard(Gtk.Button):
     # ------------------------------------------------------------------
 
     def _on_clicked(self, _btn):
+        # Feed tap gating (slice E, issues #18/#22): the injected predicate
+        # returns True while the feed's touch-scroll glide is cooling down —
+        # that press is a swipe, so swallow the click (no launch, no toast).
+        if self._activation_gate is not None and self._activation_gate():
+            return
         launcher = Gtk.UriLauncher(uri=self.url)
         launcher.launch(self.get_root(), None, self._on_launch_done)
 

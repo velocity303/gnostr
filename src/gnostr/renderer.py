@@ -30,6 +30,7 @@ from . import proxy_env
 from . import proxy_settings
 from . import longform as gnostr_longform
 from .markup import emphasis_to_pango
+from .util.linkmeta import classify
 
 # GNOSTR-BOLT11: pasted-invoice detection (regex + decode guard, see
 # zaps/bolt11.py). A lnbc... token in post/thread text becomes a payable
@@ -717,7 +718,21 @@ class ContentRenderer:
                             box, clean_part, window_ref, clean_part
                         )
                     else:
-                        ContentRenderer._add_link(box, clean_part)
+                        # link-enrichment-v1 §7 slice E: a standalone link to
+                        # a KNOWN service (podcast/music host, audio file)
+                        # becomes a LinkCard; unknown services keep the plain
+                        # link (Q2 policy — same rule as the reader's LINK
+                        # branch). This else runs only AFTER is_image_url /
+                        # is_video_url / _is_youtube above, so existing media
+                        # promotion always wins over the card (e.g. a .mp4
+                        # never reaches classify's video/audio rules).
+                        meta = classify(clean_part)
+                        if meta is not None and meta.service != "generic":
+                            ContentRenderer._add_link_card(
+                                box, clean_part, meta, window_ref
+                            )
+                        else:
+                            ContentRenderer._add_link(box, clean_part)
                     if trailing:
                         text_fragments.append(
                             (None, emphasis_to_pango(GLib.markup_escape_text(trailing)))
@@ -842,6 +857,28 @@ class ContentRenderer:
         lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         lbl.set_ellipsize(Pango.EllipsizeMode.END)
         box.append(lbl)
+
+    @staticmethod
+    def _add_link_card(box, url, meta, window_ref):
+        """link-enrichment-v1 §7 slice E: known-service link -> LinkCard in
+        the feed (icon + title + service label; the card itself decides
+        nothing beyond the classify() result it is handed).
+
+        The tap is ScrollGate-gated like every other feed activation
+        (issues #18/#22): while the touch-scroll glide cools down a press is
+        a swipe, so the injected predicate swallows the click. Local import:
+        link_card imports this module lazily (renderer is heavy) — a
+        top-level import here would be a cycle (articles_page precedent).
+        """
+        from .ui.link_card import LinkCard
+
+        card = LinkCard(
+            url,
+            None,
+            window_ref,
+            activation_gate=lambda: ContentRenderer._activation_gated(window_ref),
+        )
+        box.append(card)
 
     @staticmethod
     def _image_press(_gesture, _n_press, x, y, window_ref):
