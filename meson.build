@@ -301,6 +301,13 @@ if xvfb_run.found() and gtk_python.found()
   test('test_longform_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_longform_gtk_real.py'],
     timeout: 120)
+  # Real-GTK article-compose harness (LFCompose S3): ArticleComposeWindow
+  # opens empty (fields, pill/ghost buttons, empty-body gating); the dirty
+  # close-request presents the real Adw.AlertDialog guard (Keep keeps,
+  # Discard closes); DraftsPage New Draft entry + §2.2 local-key gate.
+  test('test_article_compose_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_article_compose_gtk_real.py'],
+    timeout: 120)
   # Real-GTK article width harness (AW-BLOCKS): the reader built from a
   # fixture 30023 carrying EVERY overflow vector (120-char URL, 200-char
   # code-fence line, ASCII table, <img width=800>, nested quotes, base64
