@@ -139,6 +139,67 @@ def classify_rejection(message: str) -> str:
     return "generic"
 
 
+def is_connection_shaped(message: str) -> bool:
+    """True when a publish failure is CONNECTION noise, not a verdict on the
+    user's own event (GNOSTR-RELAYSTATUS-FIX).
+
+    The status-bar indicator owns recurring connection/sync errors; the
+    failure card keeps genuine one-shot rejections (the user posted and a
+    server said no). A failure is connection-shaped when no sync server
+    answered at all (the sweep's 'no relay acknowledged' / an empty settle)
+    or its own words say the link was down — deliberately the SAME bucket
+    classify_rejection() already uses for the auto-retry round, so the
+    routing decision can never drift from the retry behaviour.
+    """
+    return classify_rejection(message) == "timeout"
+
+
+def subscribe_note(reason: str) -> str:
+    """Plain-language status-bar note for a refused live subscription.
+
+    A refused subscription is not the user's own action, so there is no
+    Retry story here — the note says what the user might notice (missing
+    content) or which server policy caused it. Buckets come from
+    classify_rejection() so the wording tracks the client's own decision.
+    """
+    bucket = classify_rejection(reason)
+    if bucket == "auth":
+        return "Sign-in needed to read from this server"
+    if bucket == "blocked":
+        return "This server blocked the request"
+    if bucket == "rate_limit":
+        return "This server is busy — some content may be missing"
+    if bucket == "not_allowed":
+        return "This server does not accept that request"
+    return BODY_SUBSCRIBE
+
+
+def connect_error_text(exc) -> str:
+    """Plain-language reason for a websocket connection failure.
+
+    websocket-client hands back raw exceptions ('[Errno 111] Connection
+    refused', 'ping/pong timed out', SSL errors). The status-bar popover is a
+    summary surface, so it shows one plain phrase; the raw text stays in the
+    Settings relay log.
+    """
+    s = str(exc or "").lower()
+    if not s:
+        return "Connection problem"
+    if "ping/pong" in s:
+        return "Stopped responding"
+    if "refused" in s:
+        return "Connection refused"
+    if "getaddrinfo" in s or "name or service" in s or "nodename" in s:
+        return "Server name could not be resolved"
+    if "ssl" in s or "certificate" in s or "handshake" in s:
+        return "Secure connection failed"
+    if "timed out" in s or "timeout" in s:
+        return "Connection timed out"
+    if "lost" in s:
+        return "Connection lost"
+    return "Connection problem"
+
+
 def short_server(url: str) -> str:
     """Shorten-only server name (doctrine rule 3).
 

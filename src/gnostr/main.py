@@ -10,7 +10,7 @@ import gi
 
 import gnostr
 
-from . import media_resolver, proxy_env, vocab
+from . import failure_copy, media_resolver, proxy_env, vocab
 from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
@@ -2121,6 +2121,20 @@ class MainWindow(Adw.ApplicationWindow):
                 return
             self.add_toast(Adw.Toast(title=f"{label} ✓"))
             return
+        # GNOSTR-RELAYSTATUS-FIX: a publish no sync server answered is
+        # recurring CONNECTION noise, not a verdict on the user's own event.
+        # The client already parked the event in the device outbox and replays
+        # it on reconnect, so it rides the status-bar indicator instead of the
+        # window-disrupting card — an offline device must never re-paint a
+        # failure card on every auto-retry round. A genuine policy rejection
+        # of the user's event (blocked / not allowed / payment …) still gets
+        # the card below, with Retry now / Later.
+        if failure_copy.is_connection_shaped(str(message or "")):
+            self._relay_notes["__publish__"] = (
+                "Couldn't reach your sync servers — your post is saved on this device"
+            )
+            self._refresh_relay_indicator()
+            return
         # NIPW-UA 3.7 (spec legible-failures-v1 §2): the plain-language card
         # replaces the old "{label} failed: <raw OK message>" toast. Nothing
         # is lost — the raw frames stay one tap away in the card's Details
@@ -2180,22 +2194,22 @@ class MainWindow(Adw.ApplicationWindow):
             )
             self._refresh_relay_indicator()
             return
-        # A live subscription was refused and could not be re-opened: the feed
-        # may be INCOMPLETE, so the user must know it (spec §4). The CLOSED
-        # line itself stays in Details.
-        card = getattr(self, "failure_card", None)
-        if card is None:
-            return
-        frames = []
-        try:
-            frames = list(client.relay_log)[-8:]
-        except Exception:
-            pass
-        card.show_subscribe_failure(relay_url=relay_url, reason=reason, frames=frames)
+        # GNOSTR-RELAYSTATUS-FIX: a refused live subscription is recurring
+        # connection/sync noise, not the user's own action — the client
+        # replays live subscriptions on reconnect, so there is nothing to
+        # retry by hand. It rides the status-bar indicator (click for the
+        # plain-language reason) instead of the window-disrupting failure
+        # card; the raw CLOSED line stays in the Settings relay log.
+        host = str(relay_url or "").split("//")[-1].split("/")[0] or relay_url
+        self._relay_notes[str(relay_url or host)] = failure_copy.subscribe_note(reason)
+        self._refresh_relay_indicator()
 
     def on_device_queue_updated(self, client, count):
         # The queue line lives on the failure card; 0 hides it (and the card
-        # if nothing else is pending on it).
+        # if nothing else is pending on it). GNOSTR-RELAYSTATUS-FIX: a bare
+        # backlog no longer paints the card by itself (see FailureCard.
+        # set_queue_count) — waiting posts are connection noise and ride the
+        # status-bar indicator, so an offline device stays quiet.
         card = getattr(self, "failure_card", None)
         if card is not None:
             card.set_queue_count(count if isinstance(count, int) else 0)
@@ -2236,6 +2250,9 @@ class MainWindow(Adw.ApplicationWindow):
         client = getattr(self, "client", None)
         last_err = getattr(client, "relay_last_error", None) or {}
         last_pub = getattr(client, "relay_last_publish", None) or {}
+        # Pseudo-relay advisories (not tied to one server) get a plain heading
+        # so the popover never shows a raw "__sync__"-style key as a hostname.
+        friendly = {"__sync__": "Relay sync", "__publish__": "Publishing"}
         issues = []
         for url, err in last_err.items():
             issues.append(
@@ -2248,7 +2265,7 @@ class MainWindow(Adw.ApplicationWindow):
         for url, note in getattr(self, "_relay_notes", {}).items():
             issues.append(
                 {
-                    "relay": "Relay sync" if url == "__sync__" else str(url),
+                    "relay": friendly.get(str(url), str(url)),
                     "error": str(note),
                     "last_publish": str(last_pub.get(url, "") or ""),
                 }

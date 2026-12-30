@@ -656,9 +656,11 @@ def test_main_routes_every_failure_through_the_card():
     # Quote-agnostic: ast.unparse renders f-strings in single quotes.
     assert pub.count("failed: {message}") == 1
 
-    # Subscribe failures render the card too.
+    # GNOSTR-RELAYSTATUS-FIX: a refused live subscription is recurring
+    # connection noise — it rides the status-bar indicator, never the card.
     sub = ast.unparse(_cls_method(src, "MainWindow", "on_subscribe_failed"))
-    assert "show_subscribe_failure" in sub
+    assert "show_subscribe_failure" not in sub
+    assert "_refresh_relay_indicator" in sub
 
     # Retry now: manual flush + re-REQ, in that order of intent.
     retry = ast.unparse(_cls_method(src, "MainWindow", "_on_failure_retry"))

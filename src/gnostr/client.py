@@ -996,7 +996,22 @@ class NostrRelay(GObject.Object):
                     self.on_connect_error(e)
                 except Exception:
                     pass
-            GLib.idle_add(self.on_status, self.url, ConnectionState.WARNING)
+            # GNOSTR-RELAYSTATUS-FIX: park a plain-language reason, not the raw
+            # websocket exception — _handle_status stores `details` into
+            # relay_last_error and the status-bar popover renders it verbatim,
+            # so it must read like a sentence. The raw text stays in the
+            # Settings relay log.
+            try:
+                from .failure_copy import connect_error_text
+
+                detail = connect_error_text(e)
+            except Exception:
+                detail = str(e) or "Connection problem"
+            GLib.idle_add(
+                self.on_status,
+                self.url,
+                ConnectionState(status="WARNING", details=detail),
+            )
 
         def on_close(ws, c, m):
             self.is_connected = False
