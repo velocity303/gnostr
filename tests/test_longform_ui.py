@@ -1055,9 +1055,61 @@ def test_client_probe_article_evidence_shape():
     assert '"kinds": [30023]' in seg
     assert '"limit": 1' in seg
     assert "[:300]" in seg  # authors cap
-    assert "self.watch_sub(" in seg
+    # watch_sub lives on NostrRelay — the probe must register the collector
+    # per read relay (self.watch_sub on the client is an AttributeError that
+    # the caller's guard swallows; live miss 2026-12-30).
+    assert "r.watch_sub(sub_id, _hit)" in seg
+    assert "self._read_relays()" in seg
+    assert "self.watch_sub(" not in seg
     assert "self.request_once(" in seg
     assert "open_article_section" not in seg  # never opens the live sub
+
+
+def test_client_probe_registers_watch_on_read_relays():
+    """Functional: probe registers its collector on every read relay (not on
+    the client), sends ONE bounded REQ, and fires the callback exactly once
+    when a relay hit arrives."""
+    import os as _os
+    import time as _time
+    fired = []
+    glib = type("G", (), {"idle_add": staticmethod(lambda cb, *a: cb(*a))})
+    probe = _class_method(
+        _CLIENT, "NostrClient", "probe_article_evidence",
+        extra_ns={"nip01_sub_id": lambda s: str(s)[:64], "os": _os,
+                  "time": _time, "GLib": glib},
+    )
+
+    class _R:
+        def __init__(self):
+            self.watched = {}
+
+        def watch_sub(self, sub_id, cb):
+            self.watched[sub_id] = cb
+
+    class _C:
+        def __init__(self):
+            self.relays = {"a": _R(), "b": _R()}
+            self.reqs = []
+
+        def _read_relays(self):
+            return self.relays
+
+        def request_once(self, sub_id, filters):
+            self.reqs.append((sub_id, filters))
+
+    c = _C()
+    probe(c, ["a" * 64] * 400, lambda ok: fired.append(ok))
+    assert len(c.reqs) == 1
+    sub_id, filt = c.reqs[0]
+    assert filt[0]["kinds"] == [30023] and filt[0]["limit"] == 1
+    assert len(filt[0]["authors"]) == 300
+    # Every read relay carries the REQ, so every read relay owns the hit.
+    for r in c.relays.values():
+        assert sub_id in r.watched
+    r_hit = next(iter(c.relays.values()))
+    r_hit.watched[sub_id]({"kind": 30023})
+    r_hit.watched[sub_id]({"kind": 30023})  # second hit must not refire
+    assert fired == [True]
 
 
 def test_probe_wired_into_login_and_follow_change():

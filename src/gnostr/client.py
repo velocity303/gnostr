@@ -6858,7 +6858,8 @@ class NostrClient(GObject.Object):
         any followed author within the last 90 days, read-role relays only.
         Fires callback(True) once on the first hit via the per-sub collector
         (watch_sub self-cleans at EOSE); no hit -> no callback (the reveal is
-        one-way and the caller arms the probe once per login)."""
+        one-way and the caller arms the probe once per login).
+        """
         authors = [a for a in (authors or []) if a][:300]
         if not authors:
             return
@@ -6870,7 +6871,14 @@ class NostrClient(GObject.Object):
                 fired.append(ev)
                 GLib.idle_add(callback, True)
 
-        self.watch_sub(sub_id, _hit)
+        # watch_sub lives on NostrRelay, NOT on the client — register the
+        # collector on every read relay that will carry the REQ (mirrors the
+        # getattr(r, "watch_sub") pattern in the search fan-out). Calling
+        # self.watch_sub here raised AttributeError into the caller's guard
+        # and the probe silently never fired (live miss 2026-12-30, blade17:
+        # fresh DB -> DB gate closed -> probe was the only reveal path).
+        for r in self._read_relays().values():
+            r.watch_sub(sub_id, _hit)
         since = int(time.time()) - 90 * 86400
         self.request_once(
             sub_id, [{"kinds": [30023], "authors": authors, "limit": 1,
