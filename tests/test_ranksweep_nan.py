@@ -6,7 +6,8 @@ constraint violation on post_stats.own_score. The violation rolled back
 the whole rank_sweep, so every sweep cycle aborted and ALL feed ranking
 went stale. Pins: (a) a future-dated row sweeps clean, (b) one bad row
 no longer aborts scoring for the others, (c) the clamp leaves normal
-decay untouched, plus the save_zap inline path.
+decay untouched, plus the save_zap inline path and the save_events
+ingest guard.
 
 Fixture clock and helpers mirror tests/test_engfeed_v1.py.
 """
@@ -201,3 +202,71 @@ def test_save_zap_future_dated_target(db, capsys):
     assert score is not None and math.isfinite(score)
     # 21 sats, age clamped to 0 -> fresh-post score
     assert own == pytest.approx(math.log(22.0), rel=1e-6)
+
+
+# ---------------------------------------------------------------------------
+# ingest guard: save_events rejects future-stamped kind-1 (now + 600 s)
+# ---------------------------------------------------------------------------
+
+
+def test_ingest_guard_rejects_future_kind1(db, capsys):
+    priv, pub = _user()
+    far = sign_event(
+        build_event(
+            pubkey=pub, kind=1, content="spam", tags=[],
+            created_at=NOW + 5 * YEAR,
+        ),
+        priv,
+    )
+    near = sign_event(
+        build_event(
+            pubkey=pub, kind=1, content="clock skew", tags=[],
+            created_at=NOW + 300,
+        ),
+        priv,
+    )
+    db.save_events([far, near])
+    assert "future-dated kind-1" in capsys.readouterr().out
+    assert (
+        db.conn.execute(
+            "SELECT COUNT(*) FROM events WHERE id = ?", (far["id"],)
+        ).fetchone()[0]
+        == 0
+    )
+    assert (
+        db.conn.execute(
+            "SELECT COUNT(*) FROM post_stats WHERE event_id = ?", (far["id"],)
+        ).fetchone()[0]
+        == 0
+    )
+    # within the 600 s skew slack: stored normally
+    assert (
+        db.conn.execute(
+            "SELECT COUNT(*) FROM events WHERE id = ?", (near["id"],)
+        ).fetchone()[0]
+        == 1
+    )
+    assert (
+        db.conn.execute(
+            "SELECT COUNT(*) FROM post_stats WHERE event_id = ?", (near["id"],)
+        ).fetchone()[0]
+        == 1
+    )
+
+
+def test_ingest_guard_leaves_other_kinds_alone(db):
+    priv, pub = _user()
+    react = sign_event(
+        build_event(
+            pubkey=pub, kind=7, content="+", tags=[["e", "e" * 64]],
+            created_at=NOW + 5 * YEAR,
+        ),
+        priv,
+    )
+    db.save_events([react])
+    assert (
+        db.conn.execute(
+            "SELECT COUNT(*) FROM events WHERE id = ?", (react["id"],)
+        ).fetchone()[0]
+        == 1
+    )

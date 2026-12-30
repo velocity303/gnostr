@@ -467,6 +467,39 @@ class Database:
         (missing keys) are skipped with a log line, same as save_event."""
         if not self.conn or not events:
             return
+        # RANKSWEEP-FIX ingest guard: relays carry spam stamped years in
+        # the future, and a future created_at poisons the decay sweep
+        # (see rank_sweep). Mainstream relays reject kind-1 events stamped
+        # ahead of the clock; we match that at save time with 600 s of
+        # clock-skew slack. The event is simply not stored - relays keep
+        # serving it, so it lands normally once its stamp ages - and no
+        # post_stats row is ever created for it (this is the single
+        # persistence gate, so relay re-delivery/reconcile paths cannot
+        # resurrect a skipped row). Stamp-normalizing is NOT done: the
+        # stored event must stay byte-identical to its id/sig.
+        now = int(time.time())
+        kept = []
+        skipped_future = 0
+        for event in events:
+            try:
+                if (
+                    isinstance(event, dict)
+                    and event.get("kind") == 1
+                    and int(event.get("created_at") or 0) > now + 600
+                ):
+                    skipped_future += 1
+                    continue
+            except (TypeError, ValueError):
+                pass  # malformed stamp falls into the malformed-row skip
+            kept.append(event)
+        if skipped_future:
+            print(
+                f"⚠️ DB Save Events skipped {skipped_future} "
+                f"future-dated kind-1 event(s)"
+            )
+        events = kept
+        if not events:
+            return
         rows = []
         for event in events:
             try:
