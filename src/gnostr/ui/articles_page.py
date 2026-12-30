@@ -1325,6 +1325,18 @@ class DraftsPage(Gtk.Box):
         btn_refresh.set_tooltip_text("Reload drafts")
         btn_refresh.connect("clicked", self._on_refresh)
         bar.append(btn_refresh)
+        # LFCompose S3 (§5.2): compose entry point beside Refresh.
+        btn_new = Gtk.Button(label="New Draft")
+        btn_new.set_tooltip_text("Write a new long-form article")
+        btn_new.connect("clicked", self._on_new_draft)
+        # §2.2 local-key gate: draft wraps are NIP-44 encrypted to self,
+        # which needs the local secret key — a Bunker session has none, so
+        # the entry point is hidden there (Publish on existing rows still
+        # works: signing goes through the Bunker worker). The predicate
+        # lives on the client so this file never names key material (C4).
+        btn_new.set_visible(self.client.has_local_key())
+        bar.append(btn_new)
+        self.btn_new_draft = btn_new
         self.append(bar)
 
         clamp = AdwClamp()
@@ -1357,6 +1369,15 @@ class DraftsPage(Gtk.Box):
 
     def _on_refresh(self, _btn):
         self._fetch()
+
+    def _on_new_draft(self, _btn):
+        """LFCompose S3 (§5.2): open the empty ArticleComposeWindow. Lazy
+        import — house pattern for UI->UI windows; it also keeps this
+        module's import surface unchanged for the standalone harnesses."""
+        from .article_compose import ArticleComposeWindow
+
+        win = ArticleComposeWindow(self.main_window)
+        win.present()
 
     def _fetch(self):
         self._settled = False

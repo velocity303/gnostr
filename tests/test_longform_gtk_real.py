@@ -1125,6 +1125,11 @@ def main():
         def fetch_drafts(self, cb):
             cb(list(self.entries), {})
 
+        def has_local_key(self):
+            # LFCompose S3 §2.2 gate: this harness models a local-key
+            # session, so the New Draft entry point is visible.
+            return True
+
         def publish_draft_article(self, template, wrap_id):
             self.published.append((template, wrap_id))
             return True

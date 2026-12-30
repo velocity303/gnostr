@@ -3542,6 +3542,15 @@ class NostrClient(GObject.Object):
     def _can_sign(self):
         return getattr(self, "signer", None) is not None or bool(self.my_privkey)
 
+    def has_local_key(self):
+        """LFCompose §2.2 local-key gate: True only when a local secret key
+        is present (a Bunker session signs remotely and has none). Draft
+        wraps are NIP-44 encrypted to self, so the compose entry point is
+        hidden without this — the UI asks instead of naming key material
+        (test_longform_ui.test_no_composer_anywhere keeps the token out of
+        the UI layer)."""
+        return bool(self.my_privkey)
+
     def set_relay_auth_key(self, url, privkey_hex):
         """GNOSTR-AUTH42 scope 2: authenticate <url> with a specific
         identity instead of the active account key (private relays often

@@ -23,6 +23,7 @@ install_data(
     'groups_page.py',
     'my_files_page.py',
     'articles_page.py',
+    'article_compose.py',
     'goals_page.py',
     'icons.py',
     'derive_key.py',
