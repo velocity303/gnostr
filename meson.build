@@ -353,6 +353,14 @@ if xvfb_run.found() and gtk_python.found()
   test('test_link_thumb_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_link_thumb_gtk_real.py'],
     timeout: 120)
+  # Real-GTK feed LinkCard harness (LFLINKS-E, link-enrichment-v1 §7):
+  # pocketcasts note -> real LinkCard in the render box, generic link
+  # stays a plain label, media promotion wins, real 'clicked' emission is
+  # swallowed only during touch-scroll cooldown, and the measured
+  # real-widget perf envelope (see harness header — §7.4 finding).
+  test('test_feed_link_card_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_feed_link_card_gtk_real.py'],
+    timeout: 120)
   # Real-GTK RTL direction harness (MOBILE-ART-P1, mobile-articles-v1 §2.4):
   # Arabic reader content box get_direction()==RTL + title/byline follow it,
   # Latin resolves LTR, code labels pinned LTR in both documents, card rows
