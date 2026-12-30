@@ -697,6 +697,72 @@ def run_checks():
     )
     win7.destroy()
 
+    # --- S7: §5.4 d-collision confirm on the REAL dialog ---------------------
+    class CollidingClient(FakeClient):
+        """FakeClient + a db whose point query always hits: every Publish
+        must confirm first (spec §5.4)."""
+
+        def __init__(self):
+            super().__init__()
+            self.db = SimpleNamespace(
+                get_event_by_a=lambda kind, pubkey, d: {"id": "e" * 64}
+            )
+
+    client_s7 = CollidingClient()
+    win8 = make_window(parent=compose_main(client_s7))
+    win8.title_row.set_text("Replace Me")
+    win8.slug_row.set_text("replace-me")
+    win8.compose.set_text("second edition")
+    pump()
+    SpyDialog.made.clear()
+    win8.publish_btn.emit("clicked")
+    pump()
+    check(
+        "collision presents the replace confirm",
+        len(SpyDialog.made) == 1
+        and SpyDialog.made[0].get_mapped()
+        and SpyDialog.made[0].get_body()
+        == "This replaces your existing article — continue?",
+    )
+    check(
+        "replace confirm defaults to Cancel",
+        SpyDialog.made[-1].get_default_response() == "cancel",
+    )
+    SpyDialog.made[-1].emit("response", "cancel")
+    SpyDialog.made[-1].close()  # a real button press closes the dialog too
+    pump()
+    check(
+        "Cancel publishes nothing, window survives",
+        client_s7.published == [] and win8.get_mapped(),
+    )
+    win8.publish_btn.emit("clicked")
+    pump()
+    SpyDialog.made[-1].emit("response", "replace")
+    SpyDialog.made[-1].close()
+    pump(300)
+    check(
+        "Replace publishes the kind-30023 and closes",
+        len(client_s7.published) == 1
+        and client_s7.published[0][0]["kind"] == 30023
+        and not win8.get_realized(),
+    )
+    # Save with a colliding d never confirms (§5.4: same-d draft
+    # replacement is the feature).
+    client_s7b = CollidingClient()
+    win9 = make_window(parent=compose_main(client_s7b))
+    win9.title_row.set_text("Replace Me")
+    win9.slug_row.set_text("replace-me")
+    win9.compose.set_text("draft edition")
+    pump()
+    SpyDialog.made.clear()
+    win9.save_btn.emit("clicked")
+    pump()
+    check(
+        "Save with colliding d saves without a dialog",
+        SpyDialog.made == [] and len(client_s7b.saved) == 1,
+    )
+    win9.destroy()
+
 
 app.connect("activate", on_activate)
 code = app.run([])

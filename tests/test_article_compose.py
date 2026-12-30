@@ -198,6 +198,7 @@ def _compose_ns():
         "SLUG_RE": re.compile(r"^[a-z0-9-]+$"),
         "MAX_TAGS": 8,
         "slugify": _slugify,
+        "KIND_ARTICLE": longform.KIND_ARTICLE,
         "Adw": FAKE_ADW,
         "build_draft_wrap": longform.build_draft_wrap,
         "build_article_template": longform.build_article_template,
@@ -293,6 +294,7 @@ class FakeDialog:
         self.default = None
         self.close_resp = None
         self.handler = None
+        self.closed_handler = None
         self.presented_to = None
         FakeDialog.made.append(self)
 
@@ -309,8 +311,18 @@ class FakeDialog:
         self.close_resp = response_id
 
     def connect(self, signal, handler):
-        assert signal == "response"
-        self.handler = handler
+        assert signal in ("response", "closed")
+        if signal == "closed":
+            self.closed_handler = handler
+        else:
+            self.handler = handler
+
+    def respond(self, response):
+        """Mimics a real AdwDialog button press: the response is emitted,
+        then the dialog closes (the §5.4 publish rides the closed signal)."""
+        self.handler(self, response)
+        if self.closed_handler is not None:
+            self.closed_handler(self)
 
     def present(self, parent):
         self.presented_to = parent
@@ -323,7 +335,9 @@ class FakeToast:
 
 FAKE_ADW = SimpleNamespace(
     AlertDialog=FakeDialog,
-    ResponseAppearance=SimpleNamespace(DESTRUCTIVE="destructive"),
+    ResponseAppearance=SimpleNamespace(
+        DESTRUCTIVE="destructive", SUGGESTED="suggested"
+    ),
     Toast=FakeToast,
 )
 
@@ -349,6 +363,10 @@ _METHODS = (
     "_effective_slug",
     "_on_save_clicked",
     "_on_publish_clicked",
+    "_existing_article",
+    "_confirm_replace",
+    "_on_replace_closed",
+    "_publish_slug",
     "_on_preview_toggled",
     "_render_preview",
     "_update_tags_hint",
@@ -423,12 +441,14 @@ class FakeClient:
         save_ok=True,
         publish_ok=True,
         sign=False,
+        db=None,
     ):
         self.my_privkey = privkey
         self.my_pubkey = pubkey
         self.save_ok = save_ok
         self.publish_ok = publish_ok
         self.sign = sign
+        self.db = db  # §5.4 collision check reads client.db (None = no check)
         self.saved = []  # (event, old_wrap_id)
         self.published = []  # (event, wrap_id)
 
@@ -446,6 +466,23 @@ class FakeClient:
         if self.publish_ok and self.sign:
             nostr_utils.sign_event(event, self.my_privkey)
         return self.publish_ok
+
+
+class FakeDb:
+    """§5.4: get_event_by_a stands for the point query — returns `article`
+    (None = no collision), or raises when `raises` (a broken check must
+    never block publishing)."""
+
+    def __init__(self, article=None, raises=False):
+        self.article = article
+        self.raises = raises
+        self.calls = []
+
+    def get_event_by_a(self, kind, pubkey, d_tag):
+        self.calls.append((kind, pubkey, d_tag))
+        if self.raises:
+            raise RuntimeError("db on fire")
+        return self.article
 
 
 # Real DraftsPage row builder (ast-extracted, same harness pattern) so the
@@ -1291,3 +1328,69 @@ def test_publish_accepts_https_cover():
     s = _seed(c, title="T", slug="t", body="b", cover="https://cdn.example/x.png")
     s._on_publish_clicked(None)
     assert len(c.published) == 1
+
+
+# --- S7: §5.4 d-collision confirm ------------------------------------------
+
+
+def test_publish_collision_confirms_before_publishing():
+    FakeDialog.made.clear()
+    c = FakeClient(db=FakeDb(article={"id": "e" * 64, "kind": 30023}))
+    w = _seed(c)
+    w._on_publish_clicked(None)
+    assert c.published == []  # gated until the confirm
+    assert len(FakeDialog.made) == 1
+    dlg = FakeDialog.made[-1]
+    assert dlg.body == "This replaces your existing article — continue?"
+    assert ("replace", "Replace") in dlg.responses
+    assert ("cancel", "Cancel") in dlg.responses
+    assert dlg.default == "cancel" and dlg.close_resp == "cancel"
+    assert dlg.appearances.get("replace") == "suggested"
+    assert dlg.presented_to is w
+    # the point query addressed the right NIP-33 triple
+    assert c.db.calls == [(30023, TEST_PUB, "hello-gnostr")]
+    dlg.respond("replace")
+    assert len(c.published) == 1
+    assert ["d", "hello-gnostr"] in c.published[0][0]["tags"]
+    assert w.closed is True
+    assert w.main_toasts == ["Published"]
+
+
+def test_publish_collision_cancel_keeps_window_and_draft():
+    FakeDialog.made.clear()
+    c = FakeClient(db=FakeDb(article={"id": "e" * 64}))
+    w = _seed(c)
+    w._on_publish_clicked(None)
+    FakeDialog.made[-1].respond("cancel")
+    assert c.published == []
+    assert w.closed is False
+    assert w.compose.get_text() == "# Hello\n\nFirst **long-form** draft."
+
+
+def test_publish_no_collision_publishes_directly():
+    FakeDialog.made.clear()
+    c = FakeClient(db=FakeDb(article=None))
+    w = _seed(c)
+    w._on_publish_clicked(None)
+    assert FakeDialog.made == []
+    assert len(c.published) == 1
+
+
+def test_publish_collision_check_failure_does_not_block():
+    # A broken check must never block the publish path (§5.4 belt).
+    FakeDialog.made.clear()
+    c = FakeClient(db=FakeDb(raises=True))
+    w = _seed(c)
+    w._on_publish_clicked(None)
+    assert FakeDialog.made == []
+    assert len(c.published) == 1
+
+
+def test_save_never_confirms_collision():
+    # §5.4: same-d draft replacement is the feature — Save is exempt.
+    FakeDialog.made.clear()
+    c = FakeClient(db=FakeDb(article={"id": "e" * 64}))
+    w = _seed(c)
+    w._on_save_clicked(None)
+    assert FakeDialog.made == []
+    assert len(c.saved) == 1
