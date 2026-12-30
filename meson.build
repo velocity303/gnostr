@@ -184,6 +184,16 @@ if xvfb_run.found() and gtk_python.found()
     args: ['-a', '-s', '-screen 0 1024x768x24', gtk_python,
            meson.project_source_root() / 'tests/test_emptyfeed_gtk_real.py'],
     timeout: 120)
+  # Real-GTK EMPTYFEED-PULL timing harness (t_cc5753e9): a feed page that
+  # opens rendering zero posts fires the refresh pull EXACTLY once per open
+  # (arm -> fire -> no re-trigger on a still-empty result), shows the
+  # sentinel loading state with a watchdog restore, and fires even when the
+  # 'N new posts' badge is up while the viewport is blank. ~16 s of real
+  # timer waits; no screenshots needed (timing assertions).
+  test('test_emptyfeed_autopull_gtk_real', xvfb_run,
+    args: ['-a', '-s', '-screen 0 1024x768x24', gtk_python,
+           meson.project_source_root() / 'tests/test_emptyfeed_autopull_gtk_real.py'],
+    timeout: 120)
   # Real-GTK layout-fill harness (FLX1 half-height regression): the
   # main_stack inside the banner root box must allocate the full window.
   test('test_layout_fill_gtk_real', xvfb_run,
