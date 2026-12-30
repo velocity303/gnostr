@@ -1,16 +1,18 @@
 """ArticleComposeWindow — long-form article editor (spec lfcompose-v1 §5.1).
 
-S3 shell + S4 wiring + S6 preview: fields, slug auto-fill, unsaved-changes
-close guard (§5.3), the New Draft entry point on DraftsPage (§5.2), and the
-§5.5 result handling — Save Draft builds the kind-31234 wrap and hands it to
-client.save_draft (toast "Draft saved", window stays open, the accepted
-wrap id chains the next save's supersede); Publish now builds the kind-
-30023 template and hands it to client.publish_draft_article (close +
-"Published" on the main window + Drafts refresh). The §5.4 d-collision
-confirm is S7 scope. S6 adds: the Preview toggle (Gtk.Stack swapping the
-editor for the reader's own block renderer), the cover Attach button
-(uploader.upload_file on a worker thread -> https URL in the row), and the
-tags-cap inline hint.
+S3 shell + S4 wiring + S6 preview + S7 collision confirm: fields, slug
+auto-fill, unsaved-changes close guard (§5.3), the New Draft entry point on
+DraftsPage (§5.2), and the §5.5 result handling — Save Draft builds the
+kind-31234 wrap and hands it to client.save_draft (toast "Draft saved",
+window stays open, the accepted wrap id chains the next save's supersede);
+Publish now builds the kind-30023 template and hands it to
+client.publish_draft_article (close + "Published" on the main window +
+Drafts refresh), gated by the §5.4 d-collision confirm: an own 30023
+already at this d in the local DB asks "This replaces your existing
+article — continue?" before publishing. S6 adds: the Preview toggle
+(Gtk.Stack swapping the editor for the reader's own block renderer), the
+cover Attach button (uploader.upload_file on a worker thread -> https URL
+in the row), and the tags-cap inline hint.
 
 V7 ast guard (spec §7): this module NEVER imports signer/key_manager and
 NEVER calls sign_event — the UI never signs (signed-then-gated boundary;
@@ -28,6 +30,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, GLib, Gtk  # noqa: E402
 
 from ..longform import (  # noqa: E402  (pure logic layer, never signs)
+    KIND_ARTICLE,
     build_article_template,
     build_draft_wrap,
     slugify,
@@ -433,8 +436,8 @@ class ArticleComposeWindow(Adw.Window):
         client.publish_draft_article(template, wrap_id) (client signs once;
         the wrap is kind-5'd client-side once the article lands). ok ->
         close + 'Published' on the main window's overlay (this window is
-        gone) + Drafts refresh. Failure -> toast, window stays open. The
-        §5.4 d-collision confirm is S7 scope."""
+        gone) + Drafts refresh. Failure -> toast, window stays open. §5.4:
+        an own 30023 already at this d confirms first (see below)."""
         body = self.compose.get_text()
         if not body.strip():
             return  # §6
@@ -452,13 +455,68 @@ class ArticleComposeWindow(Adw.Window):
         if self.client is None:
             self._toast("Cannot publish — not signed in")
             return
+        # §5.4 d-collision confirm: NIP-33 replacement by (pubkey, kind, d)
+        # is the intended edit path, but the app cannot tell an intended
+        # replace from an accidental overwrite — so an own 30023 already at
+        # this d always confirms. Draft saves never confirm: same-d draft
+        # replacement is the feature (§2.3).
+        if self._existing_article(slug) is not None:
+            self._confirm_replace(slug)
+            return
+        self._publish_slug(slug)
+
+    def _existing_article(self, slug):
+        """§5.4 point query: own published 30023 with the same d in the
+        local DB (the same address the reader resolves). A DB surprise
+        reads as no-collision — a broken check must never block the
+        publish path."""
+        db = getattr(self.client, "db", None)
+        if db is None:
+            return None
+        try:
+            return db.get_event_by_a(KIND_ARTICLE, self.client.my_pubkey, slug)
+        except Exception:
+            return None
+
+    def _confirm_replace(self, slug):
+        """§5.4 confirm dialog. Cancel is the default: an accidental
+        overwrite is data loss, so the safe response is the loud one. The
+        publish is deferred to the dialog's 'closed' signal on purpose:
+        AdwWindow treats close() while a dialog is still presented as
+        'close the dialog' (back-button semantics), so publishing straight
+        from the response handler would leave the compose window open
+        after a successful publish."""
+        dialog = Adw.AlertDialog(
+            heading="Replace existing article?",
+            body="This replaces your existing article — continue?",
+        )
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("replace", "Replace")
+        dialog.set_response_appearance("replace", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("cancel")
+        dialog.set_close_response("cancel")
+        choice = []
+        dialog.connect("response", lambda _d, resp: choice.append(resp))
+        dialog.connect(
+            "closed", lambda _d, slug=slug: self._on_replace_closed(choice, slug)
+        )
+        dialog.present(self)
+
+    def _on_replace_closed(self, choice, slug):
+        if choice and choice[-1] == "replace":
+            self._publish_slug(slug)
+
+    def _publish_slug(self, slug):
+        """The actual §5.5 publish (direct when no collision, or after the
+        §5.4 confirm). The slug is captured before the dialog opens; the
+        modal dialog blocks field edits, so it cannot drift."""
         template = build_article_template(
             self.title_row.get_text(),
             slug,
-            body,
+            self.compose.get_text(),
             parse_tags(self.tags_row.get_text()),
             self.client.my_pubkey or "",
-            image=cover,
+            image=self.cover_row.get_text().strip(),
         )
         if not self.client.publish_draft_article(template, self.edited_wrap_id):
             self._toast("Could not publish")
