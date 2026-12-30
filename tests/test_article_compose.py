@@ -177,6 +177,7 @@ _METHODS = (
     "_field_state",
     "is_dirty",
     "mark_saved",
+    "_apply_prefill",
     "_on_close_request",
     "_on_guard_response",
     "_on_title_changed",
@@ -779,3 +780,207 @@ def test_draftspage_on_new_draft_opens_window():
 def test_article_compose_is_installed_by_meson():
     mb = (ROOT / "src" / "gnostr" / "ui" / "meson.build").read_text()
     assert "'article_compose.py'," in mb
+
+
+# --- S5: Edit prefill + d-tag continuity + supersede chaining -----------------
+
+
+def test_init_routes_prefill_through_apply_prefill():
+    src = COMPOSE.read_text(encoding="utf-8")
+    assert "self._apply_prefill(title, slug, body, tags, cover)" in src
+    # signals must connect AFTER prefill so prefill never reads as an edit
+    assert src.index("self._apply_prefill(") < src.index(
+        'self.title_row.connect("changed"'
+    )
+
+
+def test_prefill_fills_fields_and_pins_slug():
+    """§5.2 prefill lands in every field; §2.3 d continuity: a prefilled
+    slug is the draft's identity — title edits must not silently re-key it
+    (manual Slug edits still take effect)."""
+    w = make_window()
+    w._apply_prefill("Chain Draft", "chain-draft", "body words", ["nostr", "linux"], "")
+    assert w.title_row.get_text() == "Chain Draft"
+    assert w.slug_row.get_text() == "chain-draft"
+    assert w.compose.get_text() == "body words"
+    assert w.tags_row.get_text() == "nostr, linux"
+    assert w._slug_user_edited is True
+    w.title_row.set_text("Renamed Title")
+    w._on_title_changed()
+    assert w.slug_row.get_text() == "chain-draft"
+
+
+def test_prefill_without_slug_keeps_title_autoslug():
+    """A draft with no d (foreign wrap) keeps the S3 auto-slug behavior."""
+    w = make_window()
+    w._apply_prefill("Draft", "", "body words", [], "")
+    assert w._slug_user_edited is False
+    w.title_row.set_text("Fresh Title")
+    w._on_title_changed()
+    assert w.slug_row.get_text() == "fresh-title"
+
+
+def test_draft_t_tags_extracts_t_values_only():
+    entry = longform.DraftEntry(
+        wrap_id="a" * 64,
+        nevent_id=None,
+        target_kind=30023,
+        d="x",
+        created_at=1,
+        title="X",
+        content="body words",
+        extra_tags=[["t", "nostr"], ["t", "linux"], ["image", "u"], ["t"]],
+    )
+    assert longform.draft_t_tags(entry) == ["nostr", "linux"]
+    bare = longform.DraftEntry(
+        wrap_id="b" * 64,
+        nevent_id=None,
+        target_kind=30023,
+        d="y",
+        created_at=1,
+        title="",
+        content="c",
+    )
+    assert longform.draft_t_tags(bare) == []
+
+
+class FakeRelayClient(FakeClient):
+    """FakeClient + a minimal relay model for the S5 done-when E2E:
+    addressable kinds replace by (kind, d) (NIP-33) and kind-5 deletes its
+    target (NIP-01) — the two real mechanisms that make 'exactly one Drafts
+    row per d' true on relays. fetch_drafts delivers parsed DraftEntry rows
+    exactly like the real client's settle path does."""
+
+    def __init__(self):
+        super().__init__(sign=True)
+        self.relay = {}  # (kind, d) -> signed event
+        self.dead = set()  # ids kind-5'd (supersede or publish cleanup)
+
+    def save_draft(self, event, old_wrap_id=""):
+        ok = super().save_draft(event, old_wrap_id)
+        if ok:
+            d = next((t[1] for t in event["tags"] if t[0] == "d"), "")
+            self.relay[(event["kind"], d)] = event
+            if old_wrap_id:
+                self.dead.add(old_wrap_id)
+        return ok
+
+    def publish_draft_article(self, event, wrap_id=""):
+        ok = super().publish_draft_article(event, wrap_id)
+        if ok and wrap_id:
+            self.dead.add(wrap_id)
+        return ok
+
+    def fetch_drafts(self, callback):
+        rows = []
+        for ev in self.relay.values():
+            if ev.get("id") in self.dead:
+                continue
+            row = longform.parse_draft_event(
+                ev, privkey_hex=TEST_PRIV, self_pubkey_hex=TEST_PUB
+            )
+            if row is not None:
+                rows.append(row)
+        callback(rows, {})
+
+
+def _draft_entries(client):
+    out = []
+    client.fetch_drafts(lambda rows, meta: out.extend(rows))
+    return out
+
+
+def test_e2e_edit_save_publish_one_row_per_d():
+    """S5 done-when: edit -> save -> exactly one Drafts row per d -> publish
+    -> wrap gone. Real wrap builders + real NIP-44 + real parse_draft_event
+    + the real DraftsPage row builder over the relay model."""
+    c = FakeRelayClient()
+    # 1. first save (S4 path): wrap A, d = chain-draft
+    w = _filled(
+        client=c,
+        title_row="Chain Draft",
+        slug_row="chain-draft",
+        compose="first body words",
+        tags_row="nostr, linux",
+    )
+    w._on_save_clicked(None)
+    entries = _draft_entries(c)
+    assert len(entries) == 1
+    entry_a = entries[0]
+    assert entry_a.d == "chain-draft"
+
+    # 2. Edit: prefill exactly as DraftsPage._on_edit maps the entry
+    #    (source test test_draftspage_on_edit_prefills_window pins the map)
+    w2 = make_window(client=c)
+    w2._apply_prefill(
+        entry_a.title,
+        entry_a.d,
+        entry_a.content,
+        longform.draft_t_tags(entry_a),
+        "",
+    )
+    w2._initial_state = w2._field_state()  # the real window's contract
+    w2.edited_wrap_id = entry_a.wrap_id
+    assert w2.is_dirty() is False
+    assert w2.tags_row.get_text() == "nostr, linux"
+
+    # 3. re-save: same d, chains the old wrap for supersede (§2.3)
+    w2.compose.set_text("edited body words now")
+    w2._on_save_clicked(None)
+    assert c.saved[1][1] == entry_a.wrap_id
+    entries = _draft_entries(c)
+    rows = _DRAFT_ROWS(entries)
+    assert len(rows) == 1  # exactly one row per d
+    assert rows[0][0] == "Chain Draft"
+    entry_b = entries[0]
+    assert entry_b.d == "chain-draft"  # d continuity
+    assert entry_b.content == "edited body words now"
+
+    # 4. publish the surviving draft: wrap gone from Drafts
+    tmpl = longform.build_article_from_draft(entry_b, TEST_PUB)
+    assert tmpl is not None and tmpl["kind"] == 30023
+    assert c.publish_draft_article(tmpl, entry_b.wrap_id)
+    assert _draft_entries(c) == []
+
+
+def test_e2e_legacy_30024_edit_upgrades_to_wrap():
+    """§6: legacy 30024 draft — Edit works (parse handles it); re-save
+    writes a 31234 wrap and kind-5's the old plaintext draft; publish emits
+    30023 (silent upgrade)."""
+    c = FakeRelayClient()
+    legacy = {
+        "kind": 30024,
+        "created_at": 1766000000,
+        "pubkey": TEST_PUB,
+        "tags": [["d", "old-post"], ["title", "Old Post"], ["t", "linux"]],
+        "content": "plaintext legacy body words",
+        "id": "e" * 64,
+    }
+    entry_l = longform.parse_draft_event(
+        legacy, privkey_hex=TEST_PRIV, self_pubkey_hex=TEST_PUB
+    )
+    assert entry_l is not None and entry_l.legacy
+    # Edit prefill (the _on_edit mapping)
+    w = make_window(client=c)
+    w._apply_prefill(
+        entry_l.title,
+        entry_l.d,
+        entry_l.content,
+        longform.draft_t_tags(entry_l),
+        "",
+    )
+    w._initial_state = w._field_state()
+    w.edited_wrap_id = entry_l.wrap_id
+    assert w.tags_row.get_text() == "linux"
+    # re-save -> real 31234 wrap, same d, chains the legacy event id
+    # (FakeRelayClient already stored it + kind-5'd the legacy event)
+    w._on_save_clicked(None)
+    wrap, old_id = c.saved[0]
+    assert wrap["kind"] == 31234 and old_id == entry_l.wrap_id
+    entries = _draft_entries(c)
+    assert len(entries) == 1 and entries[0].d == "old-post"
+    # publish emits 30023 (silent upgrade), wrap cleaned up
+    tmpl = longform.build_article_from_draft(entries[0], TEST_PUB)
+    assert tmpl["kind"] == 30023
+    assert c.publish_draft_article(tmpl, entries[0].wrap_id)
+    assert _draft_entries(c) == []

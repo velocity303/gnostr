@@ -477,6 +477,96 @@ def run_checks():
         "saved draft appears as a real Drafts row after refresh",
         titles == ["Real Harness Draft"],
     )
+
+    # --- S5: row Edit button -> prefilled compose window -----------------
+    def buttons_by_label(root):
+        out = {}
+        stack = [root]
+        while stack:
+            w = stack.pop()
+            child = w.get_first_child()
+            while child is not None:
+                if isinstance(child, Gtk.Button):
+                    out.setdefault(child.get_label(), []).append(child)
+                stack.append(child)
+                child = child.get_next_sibling()
+        return out
+
+    row0 = drafts_page.list_box.get_first_child()
+    btns = buttons_by_label(row0)
+    check(
+        "row cluster carries View/Edit/Publish/Delete",
+        all(lbl in btns for lbl in ("View", "Edit", "Publish", "Delete")),
+    )
+    edit_btn = btns["Edit"][0]
+    check(
+        "Edit visible for readable draft + local key",
+        edit_btn.get_visible(),
+    )
+    holder2 = []
+
+    class EditWatchWindow(real_cls):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            holder2.append(self)
+
+    article_compose.ArticleComposeWindow = EditWatchWindow
+    edit_btn.emit("clicked")
+    pump()
+    ew = holder2[-1] if holder2 else None
+    check(
+        "Edit opens prefilled Edit Draft window (chained wrap id)",
+        ew is not None
+        and ew.get_mapped()
+        and ew.get_title() == "Edit Draft"
+        and ew.title_row.get_text() == "Real Harness Draft"
+        and ew.slug_row.get_text() == "real-harness-draft"
+        and ew.compose.get_text() == "one two three four five"
+        and ew.edited_wrap_id == wrap.get("id", ""),
+    )
+    check(
+        "Edit prefill never reads as dirty",
+        ew is not None and ew.is_dirty() is False,
+    )
+    if ew is not None:
+        ew.title_row.set_text("Renamed")
+        check(
+            "prefilled slug pinned: title edit does not re-key d",
+            ew.slug_row.get_text() == "real-harness-draft",
+        )
+        ew.destroy()
+    article_compose.ArticleComposeWindow = real_cls
+
+    # Edit hidden: undecryptable row (no readable body) and Bunker session.
+    readable = longform.parse_draft_event(
+        dict(wrap), privkey_hex=priv, self_pubkey_hex=pub
+    )
+    enc_entry = longform.DraftEntry(
+        wrap_id="c" * 64,
+        nevent_id=None,
+        target_kind=31234,
+        d="secret",
+        created_at=1,
+        title="Secret",
+        content="",
+    )
+    mw_e = fake_main("aa" * 32)
+    mw_e.client.fetch_drafts = lambda cb: cb([enc_entry], {})
+    page_e = articles_page.DraftsPage(mw_e)
+    page_e._fetch()
+    pump()
+    eb = buttons_by_label(page_e.list_box.get_first_child())["Edit"][0]
+    check("Edit hidden for undecryptable wrap", not eb.get_visible())
+    page_e.run_dispose()
+
+    mw_b2 = fake_main(None)
+    mw_b2.client.fetch_drafts = lambda cb: cb([readable], {})
+    page_b2 = articles_page.DraftsPage(mw_b2)
+    page_b2._fetch()
+    pump()
+    eb2 = buttons_by_label(page_b2.list_box.get_first_child())["Edit"][0]
+    check("Edit hidden under Bunker (§2.2)", not eb2.get_visible())
+    page_b2.run_dispose()
     drafts_page.run_dispose()
 
     # Publish click: chained wrap_id, unsigned template, main-window toast,

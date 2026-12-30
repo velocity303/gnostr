@@ -1331,6 +1331,28 @@ class DraftsPage(Gtk.Box):
         )
         win.present()
 
+    def _on_edit(self, _btn, entry, _row):
+        """LFCompose S5 (§5.2): open the compose window prefilled from the
+        already-decrypted DraftEntry (title, body, t tags, slug=entry.d,
+        edited_wrap_id=entry.wrap_id). slug + edited_wrap_id give d-tag
+        continuity + supersede chaining (§2.3): re-saving keeps the same d
+        and kind-5's the old wrap. Legacy 30024 drafts take this same path
+        — re-saving writes a 31234 wrap and kind-5's the old plaintext
+        draft (silent upgrade)."""
+        from .article_compose import ArticleComposeWindow
+
+        win = ArticleComposeWindow(
+            self.main_window,
+            title=entry.title or "",
+            slug=entry.d or "",
+            body=entry.content,
+            tags=longform.draft_t_tags(entry),
+            edited_wrap_id=entry.wrap_id,
+            on_saved=self._fetch,
+            on_published=self._fetch,
+        )
+        win.present()
+
     def _fetch(self):
         self._settled = False
         self.err_lbl.set_visible(False)
@@ -1363,6 +1385,15 @@ class DraftsPage(Gtk.Box):
         self._settled = True
         self._disarm_deadline()
         self._render_drafts(entries, meta)
+
+    @staticmethod
+    def _edit_available(entry, has_local_key):
+        """§5.2 + §2.2 + §6: Edit is offered only when the draft's body is
+        readable (empty content = nevent-pointer row or undecryptable wrap —
+        nothing to prefill) and the session holds a local key (re-saving
+        re-encrypts the wrap with NIP-44 self↔self; Bunker never gives us
+        the key)."""
+        return bool(getattr(entry, "content", "")) and bool(has_local_key)
 
     @staticmethod
     def _draft_rows(entries):
@@ -1408,6 +1439,16 @@ class DraftsPage(Gtk.Box):
             btn_view = Gtk.Button(label="View")
             btn_view.connect("clicked",
                              lambda b, en=entry, ro=r: self._on_view(b, en, ro))
+            btn_edit = Gtk.Button(label="Edit")
+            btn_edit.connect(
+                "clicked", lambda b, en=entry, ro=r: self._on_edit(b, en, ro)
+            )
+            # §5.2/§2.2: hidden for nevent-pointer rows, undecryptable wraps,
+            # and under Bunker (see _edit_available). Plain flat like View —
+            # Publish stays the cluster's only suggested-action verb.
+            btn_edit.set_visible(
+                self._edit_available(entry, self.client.has_local_key())
+            )
             btn_pub = Gtk.Button(label="Publish")
             # NIPW-LFUX-3 + brief amendment A1 (card t_9ed68254): Publish is
             # the Drafts surface's single affirmative verb -> suggested-action,
@@ -1433,9 +1474,10 @@ class DraftsPage(Gtk.Box):
             btn_del.connect("clicked",
                             lambda b, en=entry, ro=r: self._on_delete(b, en,
                                                                       ro))
-            for b in (btn_view, btn_del):
+            for b in (btn_view, btn_edit, btn_del):
                 b.add_css_class("flat")
             actions.append(btn_view)
+            actions.append(btn_edit)
             actions.append(btn_pub)
             actions.append(btn_del)
             r.add_suffix(actions)

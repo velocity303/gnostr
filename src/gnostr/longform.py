@@ -534,6 +534,16 @@ def draft_d(entry: DraftEntry) -> str:
     return entry.d or f"draft-{(entry.wrap_id or '')[:8]}"
 
 
+def draft_t_tags(entry: DraftEntry) -> list:
+    """The draft's t-tag values (S5 Edit prefill, spec §5.2: the editor's
+    Tags row is the comma-joined list of these)."""
+    return [
+        str(t[1])
+        for t in (entry.extra_tags or [])
+        if isinstance(t, (list, tuple)) and len(t) >= 2 and t[0] == "t"
+    ]
+
+
 def build_article_from_draft(entry: DraftEntry, self_pubkey: str) -> dict | None:
     """Unsigned kind-30023 template rebuilt from a draft (C4 publish flow):
     title/content ride straight through, d comes from draft_d(), the draft's
