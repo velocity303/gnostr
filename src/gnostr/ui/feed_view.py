@@ -723,7 +723,22 @@ class FeedView(Adw.NavigationPage):
             self._pill.set_visible(True)
         else:
             self._pill.set_visible(False)
-        self._sentinel.set_visible(bool(m.exhausted) and bool(m.event_ids))
+        # GNOSTR-FEEDFIX (t_db2e0171): an exhausted feed with ZERO events
+        # must show the empty state, never a dead blank box. The pre-fix
+        # guard (``and bool(m.event_ids)``) hid the sentinel for an empty
+        # window, so a feed that loaded nothing — relays erroring, fresh
+        # sync, empty follow set that still passes the discovery gate —
+        # rendered nothing at all (the reported blank feed). The sentinel
+        # is the feed's only empty affordance; show it whenever the model
+        # has settled at end-of-DB, empty or not. The autopull's "Loading…"
+        # and backfill's "Loading more…" are set AFTER this point (and
+        # backfill only ever runs on a non-empty window), so neither is
+        # clobbered here.
+        if m.exhausted and not m.event_ids:
+            self._sentinel.set_label("You're all caught up")
+            self._sentinel.set_visible(True)
+        else:
+            self._sentinel.set_visible(bool(m.exhausted) and bool(m.event_ids))
         # 4b. Engagement backfill (DB-SEEDED-METRICS, audit Q3): the feed REQ
         # is kinds:[1] only, so historical likes/reposts for the visible
         # window exist on relays but were never fetched. One throttled REQ
@@ -1339,7 +1354,15 @@ class FeedView(Adw.NavigationPage):
             handler = getattr(mw, "on_refresh_clicked", None)
         if not callable(handler):
             return False
-        handler()
+        try:
+            handler()
+        except Exception:
+            # GNOSTR-FEEDFIX (t_db2e0171): a pull that throws (a relay
+            # error surfacing through check_connections/switch_feed) must
+            # not abort the sentinel path — fall through so the loading
+            # state + watchdog below still arm and the page never sticks
+            # in a dead state.
+            pass
         # The pull re-rendered synchronously. Still blank means the DB has
         # nothing yet and the re-fired REQ is in flight: show the sentinel's
         # existing loading state (same affordance the backfill path uses)
