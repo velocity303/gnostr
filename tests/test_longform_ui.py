@@ -1394,6 +1394,7 @@ def _drafts_fake(pub_key="ab" * 32, publish_ok=True, delete_ok=True,
             _class_method(_ARTICLES, "DraftsPage", m, ns), fake))
     fake._draft_rows = _class_method(_ARTICLES, "DraftsPage", "_draft_rows",
                                      ns)
+    fake._edit_available = _class_method(_ARTICLES, "DraftsPage", "_edit_available", ns)
     return fake, ns
 
 
@@ -1419,14 +1420,55 @@ def test_draft_rows_c4_word_count_and_legacy_labels():
     assert "legacy" not in rows[2][1]                # 31234 not labelled
 
 
-def test_drafts_render_rows_carry_view_publish_delete_buttons():
+def test_drafts_render_rows_carry_view_edit_publish_delete_buttons():
     fake, ns = _drafts_fake()
     fake._render_drafts(
         [_c4_draft("a" * 64), _c4_draft("b" * 64, legacy=True, d=None)], {})
     assert fake.list_box.append.call_count == 2
     assert set(fake._rows_by_wrap) == {"a" * 64, "b" * 64}
     labels = [c.kwargs.get("label") for c in ns["Gtk"].Button.call_args_list]
-    assert labels == ["View", "Publish", "Delete"] * 2
+    # S5 (§5.2): Edit joins the cluster between View and Publish; Publish
+    # stays the cluster's only suggested-action verb (amendment A1).
+    assert labels == ["View", "Edit", "Publish", "Delete"] * 2
+
+
+def test_edit_available_gate_readable_body_and_local_key():
+    """§5.2 + §2.2 + §6 truth table: Edit needs a readable body (empty
+    content = nevent-pointer row or undecryptable wrap) and a local key."""
+    fn = _class_method(_ARTICLES, "DraftsPage", "_edit_available", dict(_NS))
+    readable = _c4_draft("a" * 64)
+    assert readable.content  # sanity: the fixture is a readable draft
+    assert fn(readable, True) is True
+    # undecryptable wrap / nevent pointer: parse yields content == ""
+    assert fn(_c4_draft("b" * 64, nevent=None, content=""), True) is False
+    # Bunker session: no local key -> no Edit (Publish still works)
+    assert fn(readable, False) is False
+    assert fn(readable, None) is False
+
+
+def test_draftspage_on_edit_prefills_compose_window():
+    """§5.2 mapping: Edit opens ArticleComposeWindow prefilled from the
+    already-decrypted DraftEntry — slug=entry.d + edited_wrap_id=entry.wrap_id
+    carry d continuity + supersede chaining (§2.3)."""
+    tree = ast.parse(open(_ARTICLES, encoding="utf-8").read())
+    cls = next(
+        n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "DraftsPage"
+    )
+    fn = next(
+        n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "_on_edit"
+    )
+    body_src = ast.unparse(fn)
+    assert "ArticleComposeWindow" in body_src
+    assert "from .article_compose import" in body_src  # lazy import (house)
+    assert "title=entry.title" in body_src
+    assert "entry.d" in body_src  # slug=entry.d (unparse may parenthesize `or`)
+    assert "slug=" in body_src
+    assert "body=entry.content" in body_src
+    assert "draft_t_tags" in body_src  # t tags via the longform helper
+    assert "edited_wrap_id=entry.wrap_id" in body_src
+    assert "on_saved=self._fetch" in body_src
+    assert "on_published=self._fetch" in body_src
+    assert ".present()" in body_src
 
 
 def test_drafts_publish_hands_unsigned_template_to_client():

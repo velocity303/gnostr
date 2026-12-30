@@ -186,21 +186,11 @@ class ArticleComposeWindow(Adw.Window):
         self.cover_row.add_suffix(attach_btn)
         self.rows_bottom.append(self.cover_row)
 
-        # Prefill (S5 wires the Drafts-row Edit button to these kwargs).
-        if title:
-            self.title_row.set_text(title)
-        if slug:
-            self.slug_row.set_text(slug)
-        if body:
-            self.compose.set_text(body)
-        if tags:
-            self.tags_row.set_text(", ".join(tags))
-        if cover:
-            self.cover_row.set_text(cover)
-
-        # Signals connect AFTER prefill so prefill never reads as an edit.
         self._slug_user_edited = False
         self._syncing_slug = False
+        self._apply_prefill(title, slug, body, tags, cover)
+
+        # Signals connect AFTER prefill so prefill never reads as an edit.
         self.title_row.connect("changed", self._on_title_changed)
         self.slug_row.connect("changed", self._on_slug_changed)
         self.compose.text_view.get_buffer().connect("changed", self._on_body_changed)
@@ -214,6 +204,25 @@ class ArticleComposeWindow(Adw.Window):
     # ------------------------------------------------------------------
     # Field state + dirty tracking (spec §5.3)
     # ------------------------------------------------------------------
+
+    def _apply_prefill(self, title, slug, body, tags, cover):
+        """S5 Edit path (§5.2): fill the fields from an already-decrypted
+        DraftEntry. Called from __init__ BEFORE signals connect, so prefill
+        never reads as an edit. A prefilled slug pins the draft's d identity
+        (§2.3 d-tag continuity: title edits must not silently re-key the
+        draft); manual Slug edits still take effect."""
+        if title:
+            self.title_row.set_text(title)
+        if slug:
+            self.slug_row.set_text(slug)
+        if body:
+            self.compose.set_text(body)
+        if tags:
+            self.tags_row.set_text(", ".join(tags))
+        if cover:
+            self.cover_row.set_text(cover)
+        if slug:
+            self._slug_user_edited = True
 
     def _field_state(self):
         return (
