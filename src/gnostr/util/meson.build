@@ -8,6 +8,7 @@ install_data(
     'collapse.py',
     'linkmeta.py',
     'scroll_gate.py',
+    'thumb_cache.py',
     'width_audit.py',
     'tor_state.py',
   ],

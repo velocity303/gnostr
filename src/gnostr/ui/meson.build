@@ -30,6 +30,7 @@ install_data(
     'failure_card.py',
     'invoice_card.py',
     'link_card.py',
+    'thumb_scheduler.py',
     'qr.py',
     'wallet_page.py',
     'find_people.py',
