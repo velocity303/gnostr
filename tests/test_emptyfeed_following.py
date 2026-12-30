@@ -130,6 +130,10 @@ class _FakeFeedView:
         self.update_raw_pill = lambda: None
         # FILTER-ICON: reveal-toggle push likewise out of scope here.
         self.update_filter_toggle = lambda: None
+        # GNOSTR-EMPTYFEED-PULL: the one-shot empty-pull arm is out of
+        # scope for the discovery-branch tests (pinned in
+        # test_emptyfeed_autopull.py) — silent no-op for the same reason.
+        self.arm_empty_autopull = lambda arm=True: None
 
     # surface used by MainWindow (the real end_feed needs model/db plumbing;
     # the EMPTYFEED-relevant half — detach + restore — is reproduced exactly)

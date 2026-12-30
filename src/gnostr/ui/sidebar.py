@@ -46,7 +46,7 @@ class Sidebar(Gtk.Box):
         self.rows = {}
         items = [
             ("following", "My Feed", "system-users"),
-            ("global", "Global Feed", "network-server"),
+            ("global", "Global Feed", "gnostr-globe"),
             ("profile", "Profile", "avatar-default"),
             # Find your people (nipw-find-your-people-v1): share card +
             # friend-add + opt-in interest packs.
@@ -180,6 +180,34 @@ class Sidebar(Gtk.Box):
         self.filter_button.set_visible(False)
         self.filter_button.connect("clicked", self.on_filter_toggle_clicked)
         self.status_row.append(self.filter_button)
+        # GNOSTR-RELAYSTATUS: relay health indicator. Reuses the network-server
+        # glyph the Global Feed used to carry (the feed now shows a globe). This
+        # is the quiet, on-demand replacement for the recurring top-of-window
+        # relay-sync/failure toasts: normal = dim/neutral, warning = colored +
+        # a corner badge when any relay has an error; hover tooltip summarizes,
+        # click opens a popover listing each relay's error + last publish state
+        # so users troubleshoot without UX interference. Same status-area slot +
+        # 44px touch target as the filter toggle (the muted-posts precedent).
+        self.relay_button = Gtk.MenuButton()
+        self.relay_button.add_css_class("flat")
+        self.relay_button.set_size_request(44, 44)  # Librem 5 touch target
+        self.relay_button.set_tooltip_text("All relays connected")
+        _relay_ov = Gtk.Overlay()
+        self.relay_icon = Gtk.Image.new_from_icon_name("network-server-symbolic")
+        self.relay_icon.add_css_class("dim-label")
+        _relay_ov.set_child(self.relay_icon)
+        # dialog-warning-symbolic is runtime-verified (tests/runtime-icons-51.txt).
+        self.relay_badge = Gtk.Image.new_from_icon_name("dialog-warning-symbolic")
+        self.relay_badge.add_css_class("warning")
+        self.relay_badge.set_halign(Gtk.Align.END)
+        self.relay_badge.set_valign(Gtk.Align.END)
+        self.relay_badge.set_visible(False)
+        _relay_ov.add_overlay(self.relay_badge)
+        self.relay_button.set_child(_relay_ov)
+        self.relay_popover = Gtk.Popover()
+        self.relay_popover.set_child(Gtk.Box())
+        self.relay_button.set_popover(self.relay_popover)
+        self.status_row.append(self.relay_button)
         # Logout (tux Q3): a real button (not a bare icon), visually
         # separated from the informational status glyphs by the group
         # spacing, tooltip "Log out". Click opens the confirm dialog on
@@ -283,6 +311,93 @@ class Sidebar(Gtk.Box):
         handler = getattr(self.main_window, "on_word_reveal_toggle", None)
         if callable(handler):
             handler()
+
+    # --- GNOSTR-RELAYSTATUS relay health indicator -------------------------
+
+    def set_relay_status(self, issues):
+        """Relay-status indicator in the footer status row.
+
+        `issues` is a list of dicts {relay, error, last_publish} describing the
+        relays currently in a failed/degraded state (empty = healthy). Normal
+        state is a dim neutral glyph; any issue flips it to the warning color
+        plus a corner badge and summarizes the count in the tooltip. The
+        popover lists every relay's error + last publish state so the user can
+        troubleshoot on demand. This is the quiet replacement for the old
+        top-of-window relay-sync/failure toasts (GNOSTR-RELAYSTATUS).
+        """
+        issues = [i for i in (issues or []) if i]
+        warning = bool(issues)
+        # Clear both state classes first (same discipline as update_status) so a
+        # healthy glyph never keeps a stale warning color after recovery.
+        self.relay_icon.remove_css_class("dim-label")
+        self.relay_icon.remove_css_class("warning")
+        if warning:
+            self.relay_icon.add_css_class("warning")
+            self.relay_badge.set_visible(True)
+            n = len(issues)
+            self.relay_button.set_tooltip_text(
+                f"{n} relay problem{'s' if n != 1 else ''} — tap for details"
+            )
+        else:
+            self.relay_icon.add_css_class("dim-label")
+            self.relay_badge.set_visible(False)
+            self.relay_button.set_tooltip_text("All relays connected")
+        self._rebuild_relay_popover(issues)
+
+    def _rebuild_relay_popover(self, issues):
+        """Rebuild the click popover from the current issue list. Rebuilt on
+        every state change (like the account popover) so it can never show a
+        stale failure set. Long wss:// hosts wrap on the phone (G13 wrap
+        contract: WORD_CHAR + max_width_chars(1))."""
+        old = self.relay_popover.get_child()
+        if old is not None:
+            old.unparent()
+        clamp = Gtk.Clamp()
+        clamp.set_maximum_size(320)
+        clamp.set_orientation(Gtk.Orientation.HORIZONTAL)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        box.set_margin_top(10)
+        box.set_margin_bottom(10)
+        box.set_margin_start(12)
+        box.set_margin_end(12)
+        if not issues:
+            ok = Gtk.Label(label="All relays connected")
+            ok.add_css_class("dim-label")
+            ok.set_xalign(0)
+            box.append(ok)
+        else:
+            for it in issues:
+                box.append(self._relay_issue_row(it))
+        clamp.set_child(box)
+        self.relay_popover.set_child(clamp)
+        clamp.show()
+
+    def _relay_issue_row(self, it):
+        """One relay's detail row: host (heading), error, last publish state."""
+        row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        host = Gtk.Label(xalign=0)
+        host.add_css_class("heading")
+        host.set_wrap(True)
+        host.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        host.set_max_width_chars(1)
+        host.set_text(str(it.get("relay") or "Relay"))
+        row.append(host)
+        err = Gtk.Label(xalign=0)
+        err.set_wrap(True)
+        err.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        err.set_max_width_chars(1)
+        err.set_text(str(it.get("error") or "Error"))
+        row.append(err)
+        pub = it.get("last_publish")
+        if pub:
+            publbl = Gtk.Label(xalign=0)
+            publbl.add_css_class("dim-label")
+            publbl.set_wrap(True)
+            publbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            publbl.set_max_width_chars(1)
+            publbl.set_text(f"Last publish: {pub}")
+            row.append(publbl)
+        return row
 
     def append_relay_log(self, line):
         """No-op shim (spec §C): the Relay Activity log moved to the

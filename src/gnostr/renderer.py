@@ -30,6 +30,7 @@ from . import proxy_env
 from . import proxy_settings
 from . import longform as gnostr_longform
 from .markup import emphasis_to_pango
+from .util.linkmeta import classify
 
 # GNOSTR-BOLT11: pasted-invoice detection (regex + decode guard, see
 # zaps/bolt11.py). A lnbc... token in post/thread text becomes a payable
@@ -717,7 +718,21 @@ class ContentRenderer:
                             box, clean_part, window_ref, clean_part
                         )
                     else:
-                        ContentRenderer._add_link(box, clean_part)
+                        # link-enrichment-v1 §7 slice E: a standalone link to
+                        # a KNOWN service (podcast/music host, audio file)
+                        # becomes a LinkCard; unknown services keep the plain
+                        # link (Q2 policy — same rule as the reader's LINK
+                        # branch). This else runs only AFTER is_image_url /
+                        # is_video_url / _is_youtube above, so existing media
+                        # promotion always wins over the card (e.g. a .mp4
+                        # never reaches classify's video/audio rules).
+                        meta = classify(clean_part)
+                        if meta is not None and meta.service != "generic":
+                            ContentRenderer._add_link_card(
+                                box, clean_part, meta, window_ref
+                            )
+                        else:
+                            ContentRenderer._add_link(box, clean_part)
                     if trailing:
                         text_fragments.append(
                             (None, emphasis_to_pango(GLib.markup_escape_text(trailing)))
@@ -842,6 +857,28 @@ class ContentRenderer:
         lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
         lbl.set_ellipsize(Pango.EllipsizeMode.END)
         box.append(lbl)
+
+    @staticmethod
+    def _add_link_card(box, url, meta, window_ref):
+        """link-enrichment-v1 §7 slice E: known-service link -> LinkCard in
+        the feed (icon + title + service label; the card itself decides
+        nothing beyond the classify() result it is handed).
+
+        The tap is ScrollGate-gated like every other feed activation
+        (issues #18/#22): while the touch-scroll glide cools down a press is
+        a swipe, so the injected predicate swallows the click. Local import:
+        link_card imports this module lazily (renderer is heavy) — a
+        top-level import here would be a cycle (articles_page precedent).
+        """
+        from .ui.link_card import LinkCard
+
+        card = LinkCard(
+            url,
+            None,
+            window_ref,
+            activation_gate=lambda: ContentRenderer._activation_gated(window_ref),
+        )
+        box.append(card)
 
     @staticmethod
     def _image_press(_gesture, _n_press, x, y, window_ref):
@@ -1380,6 +1417,27 @@ def _parse_image_view_cap():
         return 2048, 2048
 
 
+# link-enrichment-v1 §6.2: thumb-class network budget. The 10 s timeout and
+# the 512 KB response cap are THUMB-CLASS ONLY — a 512 KB cap on inline
+# photos would reject legitimate full-size images, so avatars/banners/
+# inline images keep the plain uncapped path (decision recorded on the
+# GNOSTR-LFLINKS-D card).
+_THUMB_TIMEOUT_S = 10
+_THUMB_MAX_BYTES = 512 * 1024
+
+
+def _thumb_get(url):
+    """Thumb-class network GET (spec §6.2 step 3): shared SOCKS5-aware
+    opener (proxy_opener.proxy_opener(), Tor honored), 10 s timeout, 512 KB
+    response cap — returns None when the response is larger (abort; never
+    download megabytes for a 120x68 slot)."""
+    req = urllib.request.Request(url)  # UA forced by the opener
+    opener = proxy_opener.proxy_opener()
+    with opener.open(req, timeout=_THUMB_TIMEOUT_S) as r:
+        data = r.read(_THUMB_MAX_BYTES + 1)
+    return data if len(data) <= _THUMB_MAX_BYTES else None
+
+
 class ImageLoader:
     _executor = concurrent.futures.ThreadPoolExecutor(max_workers=6)
     _cache = OrderedDict()  # bounded LRU: evicts oldest beyond _CACHE_MAX
@@ -1387,6 +1445,7 @@ class ImageLoader:
     _ongoing = {}
     _ongoing_lock = threading.Lock()
     _CACHE_MAX = 64  # keep texture memory bounded on mobile
+    _thumb_disk_cache = None  # None=uninit, False=disabled, else ThumbCache
     MAX_WIDHT = (
         800  # max inline image dimension (main.py detect_display_metrics may override)
     )
@@ -1394,6 +1453,32 @@ class ImageLoader:
     @staticmethod
     def load_avatars(url, callback):
         ImageLoader._request_image(url, callback, size=(64, 64))
+
+    @staticmethod
+    def load_thumb(url, callback):
+        """Thumb-class load (link-enrichment-v1 §6.2): mem LRU -> disk tier
+        -> capped network GET, all on the shared 6-worker pool (no new
+        pool, single-flight unchanged). callback(texture-or-None) runs on
+        the main thread; None means the caller keeps its placeholder —
+        deliberately NO image-missing icon here (that swap belongs to
+        load_image_into_widget's inline contract; a link card degrades
+        silently per spec §6.2 step 4)."""
+        ImageLoader._request_image(url, callback, thumb=True)
+
+    @staticmethod
+    def _thumb_disk():
+        """Shared ThumbCache for the disk tier, or None when the cache dir
+        is unusable (then thumbs are network-only — still correct, just
+        not warm across restarts). Tests inject
+        ImageLoader._thumb_disk_cache = ThumbCache(tmpdir)."""
+        if ImageLoader._thumb_disk_cache is None:
+            try:
+                from .util.thumb_cache import ThumbCache
+
+                ImageLoader._thumb_disk_cache = ThumbCache()
+            except Exception:
+                ImageLoader._thumb_disk_cache = False
+        return ImageLoader._thumb_disk_cache or None
 
     @staticmethod
     def load_full_image(url, callback, author_pk=None):
@@ -1481,7 +1566,9 @@ class ImageLoader:
         ImageLoader._request_image(url, on_ready, size=None, author_pk=author_pk)
 
     @staticmethod
-    def _request_image(url, callback, size=None, author_pk=None, full=False):
+    def _request_image(
+        url, callback, size=None, author_pk=None, full=False, thumb=False
+    ):
         if not url:
             callback(None)
             return
@@ -1492,6 +1579,14 @@ class ImageLoader:
                 callback(ImageLoader._cache[key])
                 return
 
+        if thumb:
+            # Negative cache (spec §6.1): a URL that failed this session is
+            # not retried — scrolling must not re-hit broken thumbnails.
+            _cache = ImageLoader._thumb_disk()
+            if _cache is not None and _cache.is_negative(url):
+                callback(None)
+                return
+
         with ImageLoader._ongoing_lock:
             if key in ImageLoader._ongoing:
                 ImageLoader._ongoing[key].append((callback, size))
@@ -1500,23 +1595,45 @@ class ImageLoader:
                 ImageLoader._ongoing[key] = [(callback, size)]
 
         ImageLoader._executor.submit(
-            ImageLoader._worker_fetch, url, size, author_pk, full
+            ImageLoader._worker_fetch, url, size, author_pk, full, thumb
         )
 
     @staticmethod
-    def _worker_fetch(url, size=None, author_pk=None, full=False):
+    def _worker_fetch(url, size=None, author_pk=None, full=False, thumb=False):
         texture = None
         data = None
+        # link-enrichment-v1 §6.2: the thumb class adds the disk tier +
+        # negative cache + response cap; every other image class keeps the
+        # plain network path untouched.
+        cache = ImageLoader._thumb_disk() if thumb else None
         try:
             if url.startswith("http"):
-                req = urllib.request.Request(url)  # UA forced by the opener
-                # Media routes through the shared SOCKS5 opener when the
-                # proxy is on (spec gnostr-tor-onion-support-v1 §3 T7: an
-                # unrouted image fetch leaks the user IP to every image
-                # host). Disabled (default) = plain direct opener.
-                opener = proxy_opener.proxy_opener()
-                with opener.open(req, timeout=15) as r:
-                    data = r.read()
+                if thumb:
+                    if cache is not None:
+                        path = cache.path_for(url)
+                        if os.path.exists(path):
+                            # Disk hit: decode on this worker thread
+                            # (new_from_filename, spec §6.2 step 2 — 1-3 ms
+                            # for an mqdefault jpg on aarch64).
+                            texture = Gdk.Texture.new_from_filename(path)
+                            if texture is None:
+                                cache.discard(url)  # corrupt file: refetch
+                        if texture is None:
+                            data = cache.fetch(url, _thumb_get)
+                    elif texture is None:
+                        try:
+                            data = _thumb_get(url)
+                        except Exception:
+                            data = None
+                else:
+                    req = urllib.request.Request(url)  # UA forced by the opener
+                    # Media routes through the shared SOCKS5 opener when the
+                    # proxy is on (spec gnostr-tor-onion-support-v1 §3 T7: an
+                    # unrouted image fetch leaks the user IP to every image
+                    # host). Disabled (default) = plain direct opener.
+                    opener = proxy_opener.proxy_opener()
+                    with opener.open(req, timeout=15) as r:
+                        data = r.read()
         except Exception:
             data = None
         if not data and author_pk:
@@ -1547,6 +1664,10 @@ class ImageLoader:
                     texture = Gdk.Texture.new_for_pixbuf(pix)
             except Exception:
                 texture = None
+            if texture is None and cache is not None:
+                # Bytes arrived but are not a decodable image: same
+                # session-dead as a failed GET (spec §6.2 step 4).
+                cache.mark_negative(url)
         GLib.idle_add(
             ImageLoader._notify_main_thread,
             ImageLoader._cache_key(url, full),

@@ -4,6 +4,7 @@
 - **Author:** miku (researcher) — 2026-12-30
 - **Repo state:** verified line-by-line against `origin/main @ 6a3480a`
 - **Status:** SPEC — ready for code-cat; slices A–E are implementation-sized, F is backlog
+- **Revision:** 2026-12-30 — §7.4 perf budget restated after slice E's real-GTK measurement (card t_2b5c43cf); scope of slices A–E unchanged
 - **Card:** GNOSTR-LFLINKS (t_fb6da10a)
 
 ---
@@ -53,7 +54,8 @@
     "Q2: Should generic http(s) links also render cards (globe + host)? v1 default: NO.",
     "Q3: mqdefault chosen over hqdefault (true 16:9, no letterbox, ~half bytes); flip via GNOSTR_YT_THUMB_TIER=hq if James prefers.",
     "Q4: Pocket Casts URL shapes (pc.app vs pocketcasts.com/web/pub) need real-world samples to complete the table.",
-    "Q5: Confirm Gtk.UriLauncher portal path works under the phone's Flatpak/Phosh (one manual check in slice B)."
+    "Q5: Confirm Gtk.UriLauncher portal path works under the phone's Flatpak/Phosh (one manual check in slice B).",
+    "Q6: Real-feed card density is UNMEASURED (desktop + phone databases sampled 2026-12-30 hold 0 events). §7.4 B3's 2.5 % reference density is an assumption until the feed-density audit runs against a live feed (share of kind-1 notes whose links classify to a known service). If the audit lands above 2.5 %, §7.4's deferred viewport-deferred construction lever becomes a scheduled slice, not a lever."
   ]
 }
 ```
@@ -397,12 +399,81 @@ else:
   post_widget.py:64) and `safe_truncate`
   never cuts URLs mid-URL (collapse.py:11–13), so no half-URL risk.
   Slice E adds a perf test: render 200 mixed notes with the branch vs
-  without; assert delta < 10% on desktop CI.
+  without; assert delta < 10% on desktop CI. **The budget stated in that
+  sentence was falsified on real widgets by slice E and is restated, with
+  measurements, in §7.4.**
 
 Acceptance: link-only note (`https://pocketcasts.com/...`) renders a card
 in the feed; generic link unchanged; perf delta asserted; existing
 image/video/YouTube-player promotion tests untouched (test_video_gating.py
 green).
+
+### §7.4 Perf budget (restated 2026-12-30 — supersedes the single "< 10 %" sentence above)
+
+Slice E measured the requirement-5 verdict two ways. The tier-1 mock-CI gate
+passes (~4.9 %), but the **real-widget reading of the original sentence is
+falsified**: ≤ 10 % holds only below ~3 % card density. Restated below so the
+budget is falsifiable per widget change instead of per feed sample.
+
+Measured on the reference desktop (GTK 4.20, xvfb, 200 notes, min-of-7; two
+independent runs on 2026-12-30 — slice E's
+`tests/test_feed_link_card_gtk_real.py` and the spec-owner density probe on
+card t_2b5c43cf):
+
+| quantity | measured | note |
+|---|---|---|
+| `classify()` per URL | 3.8 – 4.7 µs | inside the ≤ 5 µs budget, < 25 % margin |
+| `LinkCard` construction | 185 – 191 µs | includes its own `classify()` call |
+| the link label it replaces | 14 – 18 µs | `_add_link`'s `<a>` label |
+| **net added cost per card-bearing note** | **128 – 172 µs (≈ 145 µs)** | flat across 0.5 %–60 % density → additive, not superlinear |
+| relative feed-render delta | 7.2 % @2 %, 10.2 % @3 %, 14.0 % @5 %, 28 % @10 %, 49 % @20 % | break-even for 10 % measured 3.0 % (probe) / 3.5 % (slice-E harness) |
+
+The delta is `density × ~145 µs ÷ baseline per-note cost`. A bare percentage
+is the wrong shape for this: the same widget cost reads as 14 % or 3 %
+depending on how wordy the sample's notes are, so a % gate can be broken by
+the *sample* changing while a card doubles in weight unnoticed. The budget is
+therefore three clauses:
+
+* **B1 — recognizer (unchanged).** `classify()` ≤ 5 µs/URL, asserted by
+  slice A's perf vector (< 5 ms/1000).
+* **B2 — per-card construction (normative for every later slice).** Added
+  render cost per card-bearing note ≤ **250 µs** on the reference desktop,
+  measured as `(T_branch_on − T_branch_off) / n_cards` in the gtk_real
+  harness. Measured 145 µs → ~1.7× headroom. Density-independent: it cannot
+  be passed by a sparse sample nor broken by one.
+* **B3 — feed-render relative gate at reference density.** At card density
+  ≤ **2.5 %** (≤ 5 card-bearing notes per 200-note page), real-widget feed
+  render is **< 10 %** slower than the same notes rendered without the
+  branch. Above the reference density the allowance scales linearly with
+  density (≈ 4 %/point of density) and stays bounded by B2 — a heavier card
+  must be caught by B2, never by a sparser feed sample.
+* **B4 — tier-1 CI gate (unchanged).** mock-gi 200-note render delta < 10 %
+  (measured ~4.9 %). Kept as the cheap always-on tripwire; mock widgets cost
+  ~0, so it measures `classify()` + branch dispatch only and is **not**
+  evidence about real widget cost.
+
+Interim machine-check: slice E's gtk_real envelope (`< 75 %` added render at
+60 % card density; measured 62.2 % on the reference desktop) is the shipped
+guard until a B2 assertion exists in-tree. Adding that assertion is a
+follow-up card, **not** a rework of slice E.
+
+**Sanctioned lever if real feeds run denser than the reference density**
+(deferred, NOT v1): viewport-deferred card construction — reuse slice D's
+`ThumbScheduler` visibility window (viewport ± 1 viewport height, 150 ms
+settle) to build the fixed 120×68 placeholder at render time and swap the
+full card in on the settle sweep. The zero-shift doctrine holds because the
+slot is fixed from frame one (§6.3). Prerequisite: the feed-density audit
+(open Q6) — there is no real-feed density evidence yet (the desktop and phone
+databases sampled on 2026-12-30 hold 0 events).
+
+**Slice F constraint:** oEmbed metadata must add zero per-card work on the
+render path (fetch only in the settle sweep, §6.4), and any added label must
+keep the card inside B2's 250 µs.
+
+**Not licensed by this restatement:** no relaxation of B1/B4, and no
+card-shape regression — trimming the card (Button + Box + 3 labels + icon)
+has < 40 µs of measured headroom and cannot reach the label's 14–18 µs
+without abandoning the §5.2 design, which is slice C's contract.
 
 ---
 
@@ -424,7 +495,8 @@ be markup-escaped before hitting labels.
 | **LFLINKS-B** | `markup.linkify_to_pango` + reader PROSE wiring + activate-link + tests | §4 vectors; test_markup green; gtk_real click |
 | **LFLINKS-C** | blocks LINK kind + `ui/link_card.py` (icon-only, placeholder slot) + `_build_blocks` + CSS + tests | §5.3; G13/collapse checks green |
 | **LFLINKS-D** | `util/thumb_cache.py` + ImageLoader disk tier + ThumbScheduler + thumb in LinkCard + tests | §6.4; offline degrade proven |
-| **LFLINKS-E** | feed else-branch + gate + perf test | §7; video gating tests green |
+| **LFLINKS-E** | feed else-branch + gate + perf test | §7; §7.4 B1 + B4 + the gtk_real envelope; video gating tests green |
+| **LFLINKS-E2** (follow-up, post-merge) | gtk_real assertion for §7.4 B2 (per-card ≤ 250 µs) + the Q6 feed-density audit against a live feed | §7.4 B2 measured in-tree; audit number recorded in this spec |
 | **LFLINKS-F** | oEmbed titles (backlog) | after Q1 verified |
 
 Order: A → B → C → D → E. B and C are independent after A; D depends on C;

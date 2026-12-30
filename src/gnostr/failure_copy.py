@@ -51,6 +51,7 @@ BODY_SIGNER = "No key or signer is connected on this device"
 HEADLINE_SIGNER = "Couldn't sign your post"
 HEADLINE_ALREADY = "Already posted"
 BODY_ALREADY = "Your post is already on your sync servers"
+BODY_REPLACED = "Post saved on this device — a sync server already has a newer version."
 
 # Protocol vocabulary that must NEVER reach a user-facing sentence.
 # Kept inline (not a data file) so the guard test and the copy live together.
@@ -94,6 +95,7 @@ _BUCKET_BODIES = {
     # innocent English — the sentence says the same thing without jargon.
     "not_allowed": "Post saved on this device — a sync server does not accept posts like this.",
     "duplicate": BODY_ALREADY,
+    "replaced": BODY_REPLACED,
     "timeout": BODY_SAVED,
     "generic": BODY_SAVED,
 }
@@ -103,9 +105,9 @@ def classify_rejection(message: str) -> str:
     """Bucket a raw OK/CLOSED message into a policy class.
 
     Returns one of: rate_limit | payment | auth | blocked | not_allowed |
-    duplicate | timeout | generic. Numeric NIP-01 prefixes ('2: payment
-    required', '4: blocked:') are matched on their code too, because many
-    relays send only the bare code.
+    duplicate | replaced | timeout | generic. Numeric NIP-01 prefixes
+    ('2: payment required', '4: blocked:') are matched on their code too,
+    because many relays send only the bare code.
     """
     m = (message or "").lower()
     if not m:
@@ -120,6 +122,14 @@ def classify_rejection(message: str) -> str:
         return "rate_limit"
     if m.startswith("3:") or "auth" in m:
         return "auth"
+    # relay-config-ordering-truth-v1 §4: the relay holds a strictly newer
+    # event for this (author, kind) — these bytes are dead. Confirmed wire
+    # strings: strfry 'replaced: have newer event' (RelayWriter.cpp),
+    # khatru policy 'event too old'. nostr-rs-relay answers a replaced
+    # publish with OK *true* 'duplicate: ' instead (db.rs), so it lands in
+    # the duplicate bucket and never needs this one.
+    if "replaced" in m or "have newer event" in m or "too old" in m:
+        return "replaced"
     if "duplicate" in m:
         return "duplicate"
     if "not allowed" in m or "not permitted" in m or "restricted" in m:
@@ -201,7 +211,10 @@ def failure_copy(label: str, message: str, *, queued: int = 0, kind: str = "publ
     else:
         bucket = classify_rejection(message)
         body = _bucket_body(bucket)
-        headline = HEADLINE_ALREADY if bucket == "duplicate" else HEADLINE_UNREACHABLE
+        # 'replaced' is a sibling of 'duplicate' for the user: the server
+        # already holds this information (a newer version of it).
+        already = bucket in ("duplicate", "replaced")
+        headline = HEADLINE_ALREADY if already else HEADLINE_UNREACHABLE
     noun = (label or "Post").strip()
     if body == BODY_SAVED and noun and noun.lower() != "post":
         # 'Post saved to this device' is the spec sentence; other actions get

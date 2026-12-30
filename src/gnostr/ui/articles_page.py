@@ -65,6 +65,7 @@ from .. import goals, longform, markup, nostr_utils, vocab
 from ..util import bididir
 from ..util import blocks as blocks_util
 from ..util import collapse as collapse_util
+from ..util.linkmeta import classify
 
 AdwClamp = Adw.Clamp
 
@@ -439,7 +440,15 @@ class ArticlesPage(Gtk.Box):
             self.client.open_article_section()
 
 
-def render_blocks(box, markdown_text, doc_direction=None, width_hint=600):
+def render_blocks(
+    box,
+    markdown_text,
+    doc_direction=None,
+    width_hint=600,
+    main_window=None,
+    thumb_scheduler=None,
+    activate_link=None,
+):
     """Paint util/blocks.split_blocks output into `box` — the shared
     markdown-lite block renderer (AW-BLOCKS Phase B, article-width strategy
     §4.2; extracted from ArticleReaderPage._build_blocks for lfcompose-v1
@@ -448,17 +457,27 @@ def render_blocks(box, markdown_text, doc_direction=None, width_hint=600):
     prose: one G13 label per run — WORD_CHAR breaks a single over-long
     word (bare URL, base64 blob), max_width_chars=1 keeps the natural
     width tiny so the clamp column decides the wrap (G13 contract,
-    ui/AGENTS.md). emphasis_to_pango as the old single label did.
+    ui/AGENTS.md). linkify_to_pango (link-enrichment-v1 §4): bare http(s)
+    URLs become tappable <a href> links, emphasis still applies to the
+    non-URL runs only.
     code: ScrolledWindow(AUTOMATIC, NEVER) + non-wrapping monospace
     label capped at 300 px — the horizontal scroll lives HERE ONLY; the
     viewport absorbs the wide line's minimum so it never propagates to the
     NEVER-hpolicy reader viewport (util/width_audit.py prunes here).
     image: real picture through the shared loader at the clamp column
     (width_hint replaces the loader's hardcoded 600 fallback).
+    link: LinkCard for a known service; a plain linkified label for a
+    generic-service URL (link-enrichment-v1 §5.2, Q2 policy).
 
     doc_direction: base direction for prose (RTL docs pin code LTR);
-    None = LTR. width_hint: the column the image loader sizes against."""
+    None = LTR. width_hint: the column the image loader sizes against.
+    main_window / thumb_scheduler / activate_link: reader context for the
+    link branch — LinkCard's parent window, the lazy ThumbScheduler
+    (register on settle, §6.3), and the activate-link deferral handler.
+    The compose preview omits them: cards render without lazy thumbs and
+    GTK's default URI launcher handles activation."""
     from ..renderer import ImageLoader
+    from .link_card import LinkCard
 
     if doc_direction is None:
         doc_direction = Gtk.TextDirection.LTR
@@ -476,13 +495,20 @@ def render_blocks(box, markdown_text, doc_direction=None, width_hint=600):
             # Prose follows the document direction (no GTK4 inheritance
             # — see _render_page); the code branch below stays pinned.
             content.set_direction(doc_direction)
-            # markdown-as-plaintext: escape, then map **bold** / _italic_
-            # to Pango markup (house markup module) and hand it over via
-            # set_markup — a bare set_text does NOT parse Pango markup in
-            # GTK4 and would render the <b>/<i> tags literally (real-GTK
-            # harness test_longform_gtk_real.py caught this).
-            content.set_markup(markup.emphasis_to_pango(
-                GLib.markup_escape_text(text)))
+            # markdown-as-plaintext: escape, then linkify + map
+            # **bold** / _italic_ to Pango markup (house markup module) and
+            # hand it over via set_markup — a bare set_text does NOT parse
+            # Pango markup in GTK4 and would render the <b>/<i> tags
+            # literally (real-GTK harness test_longform_gtk_real.py caught
+            # this).
+            content.set_markup(
+                markup.linkify_to_pango(GLib.markup_escape_text(text))
+            )
+            # Explicit pass-through: returning False lets GTK4's default
+            # handler open the URI via Gtk.UriLauncher (desktop portal
+            # under Flatpak) — link-enrichment-v1 §4 / open Q5.
+            if activate_link is not None:
+                content.connect("activate-link", activate_link)
             box.append(content)
         elif kind == blocks_util.CODE:
             scroll = Gtk.ScrolledWindow()
@@ -500,6 +526,44 @@ def render_blocks(box, markdown_text, doc_direction=None, width_hint=600):
             code.set_direction(Gtk.TextDirection.LTR)
             scroll.set_child(code)
             box.append(scroll)
+        elif kind == blocks_util.LINK:
+            # link-enrichment-v1 §5.2/§5.3: a standalone service link is
+            # a card. Q2 policy point: an UNKNOWN service (LinkMeta
+            # service == 'generic') renders a plain linkified label
+            # instead — a card with a generic icon and the URL as its own
+            # title is noise, and the prose path already renders that
+            # shape (slice B).
+            url, link_title = blocks_util.split_link_payload(text)
+            meta = classify(url)
+            if meta.service == "generic":
+                # The markdown title stays the link text when present
+                # (linkify_to_pango only knows bare URLs); href is
+                # attribute context, so quotes are escaped on top of
+                # markup_escape_text (slice B rule: one stray quote breaks
+                # the attribute and the whole label parse).
+                href = GLib.markup_escape_text(url).replace('"', "&quot;")
+                if link_title:
+                    label = '<a href="%s">%s</a>' % (
+                        href,
+                        GLib.markup_escape_text(link_title),
+                    )
+                else:
+                    label = markup.linkify_to_pango(GLib.markup_escape_text(url))
+                plain = Gtk.Label(label=label)
+                plain.set_use_markup(True)
+                plain.set_wrap(True)
+                plain.set_selectable(True)
+                plain.set_xalign(0)
+                plain.set_max_width_chars(1)
+                plain.set_hexpand(True)
+                if activate_link is not None:
+                    plain.connect("activate-link", activate_link)
+                box.append(plain)
+            else:
+                card = LinkCard(url, link_title, main_window)
+                if thumb_scheduler is not None:
+                    thumb_scheduler.register(card)  # §6.3: fetch on settle
+                box.append(card)
         else:  # blocks_util.IMAGE — text is the http(s) URL
             img_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             img_box.set_halign(Gtk.Align.FILL)
@@ -575,6 +639,15 @@ class ArticleReaderPage(Gtk.Box):
         clamp.set_child(body)
         scroll.set_child(clamp)
         self.append(scroll)
+
+        # link-enrichment-v1 §6.3: lazy near-viewport thumbs for this
+        # reader's scroll window. The map handler feeds the same settle
+        # debounce as scroll ticks — one sweep after the first frame is
+        # laid out (page is short; the debounce never blocks the open).
+        from .thumb_scheduler import ThumbScheduler
+
+        self._thumb_scheduler = ThumbScheduler(scroll)
+        self.connect("map", lambda *_a: self._thumb_scheduler.note_scroll())
 
         title = Gtk.Label(label=card.title or card.d)
         title.add_css_class("title-1")
@@ -1052,13 +1125,27 @@ class ArticleReaderPage(Gtk.Box):
     def _build_blocks(self, markdown_text):
         """Paint the block stream into self._blocks_box via the shared
         render_blocks helper (S6 extraction, lfcompose-v1 §5.1: the compose
-        Preview page paints the same stream into its own box)."""
+        Preview page paints the same stream into its own box). The reader
+        passes its link context so the LFLINKS behavior is preserved:
+        activate-link deferral, LinkCard parent window, lazy thumbs (§6.3).
+        """
         render_blocks(
             self._blocks_box,
             markdown_text,
             doc_direction=getattr(self, "_doc_direction", Gtk.TextDirection.LTR),
             width_hint=self._clamp_width(),
+            main_window=self.main_window,
+            thumb_scheduler=getattr(self, "_thumb_scheduler", None),
+            activate_link=self._on_prose_activate_link,
         )
+
+    @staticmethod
+    def _on_prose_activate_link(_label, _uri):
+        """Prose link activation: return False so GTK4's default handler
+        opens the URI via Gtk.UriLauncher (the desktop portal under Flatpak)
+        — link-enrichment-v1 §4 / open Q5. Connected explicitly so the
+        deferral is greppable and testable, not an accident of no handler."""
+        return False
 
     def _on_body_toggle(self, _btn):
         """House collapse toggle (brief §2.2.7), Phase B shape (article-width

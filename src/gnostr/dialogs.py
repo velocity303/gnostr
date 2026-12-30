@@ -1,5 +1,6 @@
 import collections
 import threading
+import time
 
 import gi
 
@@ -12,6 +13,63 @@ from gnostr.key_manager import KeyManager
 
 from . import search_core, vocab
 from .util import collapse as collapse_util
+
+
+def _rel_time(ts, now=None):
+    """Compact relative age for the sync-status line ('2 min ago')."""
+    now = int(time.time()) if now is None else int(now)
+    d = max(0, now - int(ts or 0))
+    if d < 60:
+        return "just now"
+    if d < 3600:
+        return f"{d // 60} min ago"
+    if d < 86400:
+        return f"{d // 3600} hr ago"
+    return f"{d // 86400} d ago"
+
+
+def relay_sync_status_text(client, now=None):
+    """RELAYCFG-R5 (spec relay-config-ordering-truth-v1 §4): the one sync-
+    status line under the relay page title. Pure (client state in, text out)
+    so tier-1 tests can assert every state without a display. Precedence:
+    open conflicts > reconcile in flight > queued publish > accepted sync.
+    None = nothing to say yet (never published this account)."""
+    conflicts = getattr(client, "relay_sync_conflicts", None) or []
+    if conflicts:
+        return vocab.text("relay_sync_status_conflicts", n=len(conflicts))
+    if getattr(client, "_relay_pull", None) is not None:
+        return vocab.text("relay_sync_status_syncing")
+    try:
+        pending = client.relay_list_publish_pending()
+    except Exception:
+        pending = False
+    if pending:
+        return vocab.text("relay_sync_status_pending")
+    lp = getattr(client, "relay_list_last_publish", None)
+    if isinstance(lp, dict) and lp.get("ok"):
+        return vocab.text("relay_sync_status_synced", ago=_rel_time(lp.get("ts", 0), now))
+    return None
+
+
+def build_relay_conflict_row(conflict, on_keep, on_accept):
+    """RELAYCFG-R5 (spec §4): one persistent conflict row — url + reason and
+    the two manual overrides (Keep mine / Accept relay). Module-level so the
+    gtk_real harness builds it against real Adw/Gtk; on_keep/on_accept take
+    the url. The reconciler never guesses: these buttons are the ONLY way a
+    conflict resolves."""
+    url = str(conflict.get("url", ""))
+    row = Adw.ActionRow(title=url)
+    row.set_subtitle(str(conflict.get("reason") or "differs from another device"))
+    row.set_activatable(False)
+    keep = Gtk.Button(label=vocab.text("relay_conflict_keep"))
+    keep.set_valign(Gtk.Align.CENTER)
+    keep.connect("clicked", lambda _b, _u=url: on_keep(_u))
+    accept = Gtk.Button(label=vocab.text("relay_conflict_accept"))
+    accept.set_valign(Gtk.Align.CENTER)
+    accept.connect("clicked", lambda _b, _u=url: on_accept(_u))
+    row.add_suffix(accept)
+    row.add_suffix(keep)
+    return row
 
 
 def _teardown_zap_backend(parent_window):
@@ -166,6 +224,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.client.connect("relay-refusal", self._on_relay_refusal)
         # tor-v1 §A.2.4: inert-row subtitles must follow the probe result.
         self.client.connect("tor-state-changed", self.refresh)
+        # RELAYCFG-R5: the conflict set changed (or cleared) — refresh the
+        # persistent section + status line. main.py keeps its toast on the
+        # same signal; the two handlers are independent.
+        self.client.connect("relay-sync-conflicts", self._on_sync_conflicts)
 
         # AC6: reopen on the last-used page; persist every page switch.
         # Object-based API (set_visible_page / notify::visible-page): it has
@@ -353,6 +415,17 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.relay_group = Adw.PreferencesGroup(title=vocab.text("relays_page_title"))
         vocab.attach(self.relay_group, "relays_page_title")
         self.relays_page.add(self.relay_group)
+        # RELAYCFG-R5 (spec §4): persistent conflict section. Hidden until a
+        # reconcile leaves conflicts open; one row per conflicted url with
+        # Keep mine / Accept relay. Manual overrides only — the reconciler
+        # never guesses, so nothing here resolves on its own.
+        self.conflict_group = Adw.PreferencesGroup(
+            title=vocab.text("relay_conflict_section_title")
+        )
+        vocab.attach(self.conflict_group, "relay_conflict_section_title")
+        self.conflict_group.set_visible(False)
+        self._conflict_rows = {}
+        self.relays_page.add(self.conflict_group)
         # "Add New Relay" is kept as a member and re-appended after every
         # rebuild so it always stays at the bottom (AdwPreferencesGroup has
         # no positional insert).
@@ -502,14 +575,56 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             {"url": u, "roles": [], "enabled": True}
             for u in sorted(list(self.client.relay_urls))
         ]
-        for entry in items:
+        for idx, entry in enumerate(items):
             url = entry["url"]
             row = self._build_relay_row(url, entry, proxy_enabled, tor_reachable)
+            # R4: the rendered list IS the unified order — the first row has
+            # nothing above to move into and the last nothing below.
+            w = self.relay_rows.get(url)
+            if w:
+                w["up"].set_sensitive(idx > 0)
+                w["down"].set_sensitive(idx < len(items) - 1)
             if url in open_urls:
                 row.set_expanded(True)
             self.relay_group.add(row)
         self.relay_group.add(self.add_relay_row)
         self._refresh_seed_rows()
+        self._refresh_sync_status()
+
+    def _refresh_sync_status(self):
+        """RELAYCFG-R5 (spec §4): sync-status line under the page title +
+        the persistent conflict rows. Called from every refresh path so the
+        line and the section can never drift from client state."""
+        # The group description renders directly under the page title.
+        try:
+            text = relay_sync_status_text(self.client)
+        except Exception:
+            text = None
+        self.relay_group.set_description(text or "")
+        if not hasattr(self, "_conflict_rows"):
+            self._conflict_rows = {}
+        for w in self._conflict_rows.values():
+            self.conflict_group.remove(w)
+        self._conflict_rows = {}
+        conflicts = getattr(self.client, "relay_sync_conflicts", None) or []
+        for c in conflicts:
+            row = build_relay_conflict_row(
+                c, self._on_conflict_keep, self._on_conflict_accept
+            )
+            self.conflict_group.add(row)
+            self._conflict_rows[c.get("url", "")] = row
+        self.conflict_group.set_visible(bool(conflicts))
+
+    def _on_sync_conflicts(self, *_a):
+        # Signal payload stays the (str,) toast summary (main.py); the section
+        # reads the structured set off the client.
+        self.refresh()
+
+    def _on_conflict_keep(self, url):
+        self.client.resolve_relay_conflict(url, "mine")
+
+    def _on_conflict_accept(self, url):
+        self.client.resolve_relay_conflict(url, "relay")
 
     def _refresh_seed_rows(self):
         """RELAY-ROLES: keep the opt-in search-relay seeds in sync with the
@@ -655,6 +770,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         down.set_size_request(44, 44)
         down.connect("clicked", lambda b, u=url: self.client.move_relay_entry(u, 1))
         row.add_suffix(down)
+        # R4: refresh() insensitivities up on the first row / down on the
+        # last; the buttons are kept on every row so positions stay aligned.
+        self.relay_rows[url]["up"] = up
+        self.relay_rows[url]["down"] = down
         rm = Gtk.Button(
             icon_name="user-trash-symbolic",
             css_classes=["destructor"],

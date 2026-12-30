@@ -24,6 +24,7 @@ install_data(
   symbolic_dir / (application_id + '-symbolic.svg'),
   symbolic_dir / 'gnostr-goal-symbolic.svg',
   symbolic_dir / 'gnostr-zap-symbolic.svg',
+  symbolic_dir / 'gnostr-globe-symbolic.svg',
   install_dir: get_option('datadir') / 'icons' / symbolic_dir,
 )
 

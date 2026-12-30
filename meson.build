@@ -184,6 +184,16 @@ if xvfb_run.found() and gtk_python.found()
     args: ['-a', '-s', '-screen 0 1024x768x24', gtk_python,
            meson.project_source_root() / 'tests/test_emptyfeed_gtk_real.py'],
     timeout: 120)
+  # Real-GTK EMPTYFEED-PULL timing harness (t_cc5753e9): a feed page that
+  # opens rendering zero posts fires the refresh pull EXACTLY once per open
+  # (arm -> fire -> no re-trigger on a still-empty result), shows the
+  # sentinel loading state with a watchdog restore, and fires even when the
+  # 'N new posts' badge is up while the viewport is blank. ~16 s of real
+  # timer waits; no screenshots needed (timing assertions).
+  test('test_emptyfeed_autopull_gtk_real', xvfb_run,
+    args: ['-a', '-s', '-screen 0 1024x768x24', gtk_python,
+           meson.project_source_root() / 'tests/test_emptyfeed_autopull_gtk_real.py'],
+    timeout: 120)
   # Real-GTK layout-fill harness (FLX1 half-height regression): the
   # main_stack inside the banner root box must allocate the full window.
   test('test_layout_fill_gtk_real', xvfb_run,
@@ -206,6 +216,12 @@ if xvfb_run.found() and gtk_python.found()
   # delivery must leave exactly one child on a real Gtk.Box.
   test('test_blossom_wiring_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_blossom_wiring_gtk_real.py'],
+    timeout: 120)
+  # Real-GTK relay-conflict harness (RELAYCFG-R5): the persistent conflict
+  # rows (dialogs.build_relay_conflict_row) on real Adw/Gtk — url/reason
+  # render and the Keep mine / Accept relay buttons fire per-row urls.
+  test('test_relaycfg_conflicts_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_relaycfg_conflicts_gtk_real.py'],
     timeout: 120)
   # Real-GTK reputation harness (GNOSTR-REP): real signed kind-38384/38386
   # events -> real verifier/parser/db rows -> the real ProfileView chip +
@@ -314,6 +330,36 @@ if xvfb_run.found() and gtk_python.found()
   # blob) must audit ZERO min-width offenders at phone and desktop limits.
   test('test_article_width_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_article_width_gtk_real.py'],
+    timeout: 120)
+  # Real-GTK prose-link harness (link-enrichment-v1 Slice B): the reader's
+  # PROSE label carries real <a href> markup (§0 vector: URL-internal _b_
+  # never italicized) and the activate-link handler fires + defers to the
+  # Gtk.UriLauncher default.
+  test('test_article_links_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_article_links_gtk_real.py'],
+    timeout: 120)
+  # Real-GTK LinkCard harness (link-enrichment-v1 Slice C): a standalone
+  # youtu.be line renders a .link-card Gtk.Button with the YouTube pill, a
+  # fixed 120x68 slot and an ellipsized title; click routes to Gtk.UriLauncher;
+  # the Show-more rebuild keeps the card and the 360 px audit stays clean.
+  test('test_link_card_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_link_card_gtk_real.py'],
+    timeout: 120)
+  # Real-GTK thumb pipeline harness (LFLINKS-D, link-enrichment-v1 §6):
+  # placeholder before load, texture swap after a faked-network fetch with
+  # zero layout shift, real-timer debounce (zero fetch during scroll),
+  # offline degrades to a plain card, warm-restart disk hit with zero
+  # network calls.
+  test('test_link_thumb_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_link_thumb_gtk_real.py'],
+    timeout: 120)
+  # Real-GTK feed LinkCard harness (LFLINKS-E, link-enrichment-v1 §7):
+  # pocketcasts note -> real LinkCard in the render box, generic link
+  # stays a plain label, media promotion wins, real 'clicked' emission is
+  # swallowed only during touch-scroll cooldown, and the measured
+  # real-widget perf envelope (see harness header — §7.4 finding).
+  test('test_feed_link_card_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_feed_link_card_gtk_real.py'],
     timeout: 120)
   # Real-GTK RTL direction harness (MOBILE-ART-P1, mobile-articles-v1 §2.4):
   # Arabic reader content box get_direction()==RTL + title/byline follow it,

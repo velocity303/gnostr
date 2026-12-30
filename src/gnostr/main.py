@@ -112,6 +112,10 @@ class MainWindow(Adw.ApplicationWindow):
         # one destructive merge (it never guesses) — one toast per distinct
         # conflict set, the manual Import stays the user's override.
         self.client.connect("relay-sync-conflicts", self.on_relay_sync_conflicts)
+        # GNOSTR-RELAYSTATUS: a relay re-establishing clears its stale advisory
+        # so the status-bar indicator recovers (the client clears its own
+        # last-error on CONNECTED; this clears the MainWindow-side note).
+        self.client.connect("relay-connected", self.on_relay_connected)
         # NIPW-P1 (NIP-B7/BUD-03): read-side Blossom recovery for dead
         # content-addressed media. The resolver is fed by the client's
         # kind-10063 relay traffic and consulted from the media loaders'
@@ -282,6 +286,12 @@ class MainWindow(Adw.ApplicationWindow):
         self.sidebar_page = Adw.NavigationPage(title="Menu", tag="sidebar")
         self.sidebar_page.set_child(self.sidebar)
         self.split_view.set_sidebar(self.sidebar_page)
+        # GNOSTR-RELAYSTATUS: transient relay advisories (sync conflict /
+        # sub-limit / write-suggest) merged with the client's own per-relay
+        # error map to drive the status-bar indicator. Keyed by relay url, or
+        # the "__sync__" sentinel for the global autosync-conflict note.
+        self._relay_notes = {}
+        self._refresh_relay_indicator()
 
         self.feed_view = FeedView(self)
         # Expose the feed's touch-activation cooldown to widgets via the window
@@ -1054,13 +1064,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.perform_login(nsec)
         # §D pull, FORCED (decision: direct fetch, not a relay reconnect):
         # relays stay CONNECTED across an in-app switch, so the CONNECTED
-        # edge that _relay_pull_pending waits on never fires — REQ the own
-        # kind-10002 replace-fetch directly instead of tearing down every
-        # socket. fetch_contacts + mute list reload the follows/mute views
+        # edge that _relay_pull_pending waits on never fires — open the own
+        # kind-10002 collect window directly instead of tearing down every
+        # socket (R3: newest-across-relays reconcile, not a blind replace).
+        # fetch_contacts + mute list reload the follows/mute views
         # for the new account (set_keys re-scoped the stores; the live REQ
         # refills them).
         try:
-            self.client.fetch_user_relays(replace=True)
+            self.client.pull_relay_list("login")
             self.client.fetch_contacts()
             self.client.fetch_own_mute_list()
         except Exception:
@@ -1430,6 +1441,24 @@ class MainWindow(Adw.ApplicationWindow):
             self.switch_feed(self.active_feed_type)
         self.add_toast(Adw.Toast(title="Refreshing..."))
 
+    def on_empty_feed_autopull(self):
+        """GNOSTR-EMPTYFEED-PULL (t_cc5753e9): a feed page (My or Global)
+        opened rendering ZERO posts — pull once automatically instead of
+        leaving a blank page until the user finds the refresh button. Same
+        path as the manual refresh button (check_connections + switch_feed:
+        re-reads the DB — which already holds the buffered 'N new posts'
+        events, so they render — and re-fires the feed REQ), minus the
+        'Refreshing...' toast: an unasked-for toast on app start is noise.
+        FeedView's one-shot arm bounds this to one call per open;
+        _autopull_in_progress stops the switch_feed it performs from
+        re-arming that arm (loop guard)."""
+        self._autopull_in_progress = True
+        try:
+            self.client.check_connections()
+            self.switch_feed(self.active_feed_type)
+        finally:
+            self._autopull_in_progress = False
+
     def on_auto_refresh(self):
         self.client.check_connections()
         return True
@@ -1706,6 +1735,9 @@ class MainWindow(Adw.ApplicationWindow):
         # §C trim: the sidebar footer carries state as a themed symbolic
         # icon + CSS class (success/warning/error), not a colored emoji.
         self.sidebar.update_status(status)
+        # GNOSTR-RELAYSTATUS: the per-relay error map self-clears on CONNECTED,
+        # so re-derive the status-bar relay indicator on every transition.
+        self._refresh_relay_indicator()
         # First relay connection -> re-run switch_feed so the feed subscribes live
         # (the startup switch_feed ran before relays connected, so its subscribe
         # was a no-op).
@@ -2086,11 +2118,14 @@ class MainWindow(Adw.ApplicationWindow):
         # per-relay window before emitting.
         if str(reason) == "sub_limit":
             host = str(relay_url or "").split("//")[-1].split("/")[0] or relay_url
-            self.add_toast(
-                Adw.Toast(
-                    title=f"Subscriptions limited on {host} — some content may be missing"
-                )
+            # GNOSTR-RELAYSTATUS: routine sub-limit degradation is recurring
+            # relay noise — it now rides the quiet status-bar indicator (click
+            # for details) instead of a top-of-window toast. The client already
+            # throttled this to one event per relay per window.
+            self._relay_notes[str(relay_url or host)] = (
+                "Subscriptions limited — some content may be missing"
             )
+            self._refresh_relay_indicator()
             return
         # A live subscription was refused and could not be re-opened: the feed
         # may be INCOMPLETE, so the user must know it (spec §4). The CLOSED
@@ -2113,25 +2148,71 @@ class MainWindow(Adw.ApplicationWindow):
             card.set_queue_count(count if isinstance(count, int) else 0)
 
     def on_relay_write_suggest(self, _client, url):
-        """relay-roles-v2 §5: a relay has repeatedly refused posts — say so
-        ONCE and point at the switch that stops the fan-out asking again."""
-        self.add_toast(
-            Adw.Toast(
-                title=(
-                    f"{url} keeps blocking your posts — turn off "
-                    "Write for it in Settings → Relays"
-                ),
-                timeout=6,
-            )
+        """relay-roles-v2 §5: a relay has repeatedly refused posts.
+        GNOSTR-RELAYSTATUS: this recurring failure now surfaces as a status-bar
+        advisory (click for details) instead of a toast — the indicator is the
+        notification, and it points at the switch that stops the fan-out."""
+        self._relay_notes[str(url)] = (
+            "Keeps blocking your posts — turn off Write for it in Settings → Relays"
         )
+        self._refresh_relay_indicator()
+
+    def on_relay_connected(self, _client, url):
+        """GNOSTR-RELAYSTATUS: a relay re-established — drop its stale advisory
+        (the client clears its own last-error on CONNECTED) and refresh the
+        indicator so the warning clears once relays are healthy again."""
+        self._relay_notes.pop(str(url), None)
+        self._refresh_relay_indicator()
 
     def on_relay_sync_conflicts(self, _client, summary):
-        """RELAY-AUTOSYNC: the periodic reconcile refused to guess on at
-        least one relay (kept local). The client emits once per distinct
-        conflict set, so this stays at most one toast."""
+        """RELAY-AUTOSYNC: the periodic reconcile refused to guess on at least
+        one relay (kept local). GNOSTR-RELAYSTATUS: this routine sync noise now
+        rides the status-bar indicator's warning state (click for details)
+        instead of a top-of-window toast; the manual Import stays the override."""
         if not summary:
-            return
-        self.add_toast(Adw.Toast(title=summary, timeout=6))
+            self._relay_notes.pop("__sync__", None)
+        else:
+            self._relay_notes["__sync__"] = summary
+        self._refresh_relay_indicator()
+
+    def _relay_issue_list(self):
+        """Merge the client's live per-relay error map with MainWindow's
+        transient advisories into the list the sidebar indicator renders. Each
+        entry is {relay, error, last_publish}. Read-only: never mutates client
+        state, and getattr-guarded so duck-typed window fakes keep working."""
+        client = getattr(self, "client", None)
+        last_err = getattr(client, "relay_last_error", None) or {}
+        last_pub = getattr(client, "relay_last_publish", None) or {}
+        issues = []
+        for url, err in last_err.items():
+            issues.append(
+                {
+                    "relay": str(url),
+                    "error": str(err or "Connection error"),
+                    "last_publish": str(last_pub.get(url, "") or ""),
+                }
+            )
+        for url, note in getattr(self, "_relay_notes", {}).items():
+            issues.append(
+                {
+                    "relay": "Relay sync" if url == "__sync__" else str(url),
+                    "error": str(note),
+                    "last_publish": str(last_pub.get(url, "") or ""),
+                }
+            )
+        return issues
+
+    def _refresh_relay_indicator(self):
+        """Push the current relay issue list to the status-bar indicator.
+        getattr-guarded so duck-typed window fakes (no sidebar / no method) are
+        inert rather than crashing."""
+        sidebar = getattr(self, "sidebar", None)
+        fn = getattr(sidebar, "set_relay_status", None)
+        if callable(fn):
+            try:
+                fn(self._relay_issue_list())
+            except Exception:
+                pass
 
     def _on_failure_retry(self):
         # The card's "Retry now" (spec §3/§4): re-fire every queued event
@@ -2402,6 +2483,15 @@ class MainWindow(Adw.ApplicationWindow):
         if feed_type == "following" and follow_set_is_empty(contacts):
             self._show_following_discovery()
             return
+        # GNOSTR-EMPTYFEED-PULL (t_cc5753e9): arm one automatic pull for
+        # this open — if the page lands rendering zero posts, FeedView
+        # re-fires this same pull path once (see FeedView._autopull_check).
+        # The auto-pull itself re-enters switch_feed; the in-progress flag
+        # keeps that pass from re-arming, so a still-empty landing can
+        # never loop into a REQ storm.
+        self.feed_view.arm_empty_autopull(
+            not getattr(self, "_autopull_in_progress", False)
+        )
         self.feed_view.start_model_feed(feed_type)
 
     def _show_following_discovery(self):
@@ -3141,6 +3231,26 @@ class GnostrApp(Adw.Application):
             " border: 1px solid alpha(#f5f2ea, 0.35); border-radius: 999px;"
             " font-weight: bold; }"
             ".badge-monogram-lg { font-size: 36px; }"
+            # link-enrichment-v1 §5.2: LinkCard in the article reader. The
+            # card IS a flat Gtk.Button carrying the house .card chrome, so
+            # only the radius is restated here. The thumb slot's 120x68 size
+            # is ALSO set in code (set_size_request) — the CSS mins are the
+            # spec's belt, the code size is the brace that can never be
+            # overridden by a theme (G13 overflow class).
+            ".link-card { border-radius: 12px; }"
+            ".link-card:hover { background-color: alpha(@text_color, 0.06); }"
+            # Thumb slot background = the placeholder, visible until slice D
+            # swaps in a real texture over the centered service icon.
+            ".link-card-thumb { min-width: 120px; min-height: 68px;"
+            " border-radius: 8px;"
+            " background-color: alpha(@text_color, 0.06);"
+            " color: alpha(@text_color, 0.7); }"
+            # Service pill: same 999px shape as .pill-low-trust, accent-tinted
+            # so it reads as 'this is YouTube', not a warning. Named theme
+            # colors only (follows the accent picker + light/dark).
+            ".link-card-service { border-radius: 999px; padding: 2px 10px;"
+            " background-color: alpha(@accent_bg_color, 0.18);"
+            " color: @accent_color; }"
         )
         Gtk.StyleContext.add_provider_for_display(
             Gdk.Display.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
