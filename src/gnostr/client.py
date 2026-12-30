@@ -3352,6 +3352,26 @@ class NostrClient(GObject.Object):
                 self._relay_autosync_source = None
         return False
 
+    def _schedule_drift_reconcile(self):
+        """Run one drift check NOW — the same REQ path as a periodic
+        autosync tick (newest own kind-10002 across relays; the answer
+        routes through the same _autosync_reconcile ingest). Called by the
+        replaced-rejection policy (relay-config-ordering-truth-v1 §4): the
+        relays are ahead of the bytes we just tried to push, so convergence
+        must not wait for the next tick. Coalescing: a drift REQ already in
+        flight absorbs this trigger, so a burst of replaced rejections (one
+        per event, or one per relay) schedules exactly one reconcile. No
+        new timer is armed — the periodic chain owns itself."""
+        if not self.my_pubkey or not getattr(self, "active_relays", None):
+            return
+        if getattr(self, "_autosync_pending", False):
+            return
+        self._autosync_pending = True
+        sub_id = f"replacedsync_{self.my_pubkey[:8]}_{int(time.time())}"
+        filt = {"kinds": [10002], "authors": [self.my_pubkey], "limit": 1}
+        for r in list(self.active_relays.values()):
+            r.request_once(sub_id, filt)
+
     def _autosync_reconcile(self, remote_entries, remote_ts):
         """Apply the LWW plan for a freshly fetched own kind-10002. Adds
         open connections, removals close them; conflicts are held back and
@@ -4666,6 +4686,14 @@ class NostrClient(GObject.Object):
         "duplicate",
     )
 
+    # relay-config-ordering-truth-v1 §4 (R1): replaceable kinds whose
+    # 'replaced' rejection means the queued bytes are permanently dead (a
+    # strictly newer event for this author+kind is already on the wire).
+    # 'replaced' is deliberately NOT in AUTO_RETRY_POLICY_BUCKETS: the dead-
+    # bytes policy is drop-the-row + one drift reconcile (see _handle_ok),
+    # not park-until-manual-retry.
+    REPLACED_RECONCILE_KINDS = (10002, 10050)
+
     def _queue_failed_publish(self, event_id, pending, message):
         """Persist a rejected signed event to the device outbox (spec §3).
         Idempotent via the DB primary key; a duplicate rejection clears the
@@ -4681,6 +4709,13 @@ class NostrClient(GObject.Object):
         except Exception:
             bucket = "generic"
         if bucket == "duplicate":
+            self._unqueue_accepted_publish(event_id)
+            return False
+        if bucket == "replaced" and event.get("kind") in self.REPLACED_RECONCILE_KINDS:
+            # relay-config-ordering-truth-v1 §4 (R1): dead bytes never enter
+            # the outbox — flush_device_queue would re-fire them (replaced is
+            # not a parked policy bucket). Clear any row an earlier failure
+            # shape left behind so the dead bytes cannot resurrect.
             self._unqueue_accepted_publish(event_id)
             return False
         try:
@@ -4918,6 +4953,32 @@ class NostrClient(GObject.Object):
             # actually happened.
             self._unqueue_accepted_publish(event_id)
         else:
+            _ev = pending.get("event") or {}
+            # classify first: the constant lookup is only reached for
+            # replaced-shaped messages (older ast fakes without the class
+            # constant keep working for every other bucket).
+            _bucket = gnostr.failure_copy.classify_rejection(str(message or ""))
+            if _bucket == "replaced" and (
+                _ev.get("kind") in self.REPLACED_RECONCILE_KINDS
+            ):
+                # relay-config-ordering-truth-v1 §4 (R1): dead bytes. The
+                # relay holds a strictly newer event for this (author, kind),
+                # so these exact bytes can never be accepted again — and
+                # auto re-signing them is Bunker-hostile (the signer must
+                # never be asked to re-sign dead bytes behind the user's
+                # back). Never re-fire: settle now (no retry round to the
+                # remaining candidates — they would get the same dead bytes),
+                # drop the device-queue row (a second identical OK is a
+                # no-op: the pending entry and the row are both gone), and
+                # run the drift check now instead of waiting for the next
+                # autosync tick — the reconcile republishes from current
+                # local truth with a fresh clock when the projections
+                # differ. No publish-result: nothing failed for the user,
+                # the newer event is already on the wire.
+                self.pending_publishes.pop(event_id, None)
+                self._unqueue_accepted_publish(event_id)
+                self._schedule_drift_reconcile()
+                return
             pending.setdefault("answered", set()).add(relay_url)
             pending.setdefault("rejections", []).append((relay_url, message))
             if self._retry_publish(event_id, pending):
