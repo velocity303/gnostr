@@ -1386,10 +1386,16 @@ class DraftsPage(Gtk.Box):
     def _on_new_draft(self, _btn):
         """LFCompose S3 (§5.2): open the empty ArticleComposeWindow. Lazy
         import — house pattern for UI->UI windows; it also keeps this
-        module's import surface unchanged for the standalone harnesses."""
+        module's import surface unchanged for the standalone harnesses.
+        S4 (§5.5): the window re-fetches this list after an accepted save
+        (new row) and after a publish (the wrap is kind-5'd)."""
         from .article_compose import ArticleComposeWindow
 
-        win = ArticleComposeWindow(self.main_window)
+        win = ArticleComposeWindow(
+            self.main_window,
+            on_saved=self._fetch,
+            on_published=self._fetch,
+        )
         win.present()
 
     def _fetch(self):

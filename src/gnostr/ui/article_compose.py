@@ -1,11 +1,14 @@
 """ArticleComposeWindow — long-form article editor (spec lfcompose-v1 §5.1).
 
-S3 SHELL: fields + slug auto-fill + unsaved-changes close guard (§5.3) +
-the New Draft entry point on DraftsPage (§5.2). The Save Draft / Publish
-buttons exist with their sensitivity contract (§6: empty body disables
-both) but their client wiring — build_draft_wrap / client.save_draft /
-publish_draft_article, toasts, Drafts refresh — lands in S4; the Preview
-toggle is a placeholder until S6 swaps the editor for the reader renderer.
+S3 shell + S4 wiring: fields, slug auto-fill, unsaved-changes close guard
+(§5.3), the New Draft entry point on DraftsPage (§5.2), and the §5.5
+result handling — Save Draft builds the kind-31234 wrap and hands it to
+client.save_draft (toast "Draft saved", window stays open, the accepted
+wrap id chains the next save's supersede); Publish now builds the kind-
+30023 template and hands it to client.publish_draft_article (close +
+"Published" on the main window + Drafts refresh). The §5.4 d-collision
+confirm is S7 scope; the Preview toggle is a placeholder until S6 swaps
+the editor for the reader renderer.
 
 V7 ast guard (spec §7): this module NEVER imports signer/key_manager and
 NEVER calls sign_event — the UI never signs (signed-then-gated boundary;
@@ -21,7 +24,11 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gtk  # noqa: E402
 
-from ..longform import slugify  # noqa: E402  (pure logic layer, never signs)
+from ..longform import (  # noqa: E402  (pure logic layer, never signs)
+    build_article_template,
+    build_draft_wrap,
+    slugify,
+)
 from .compose_box import RichComposeBox  # noqa: E402
 
 AdwClamp = Adw.Clamp  # house alias (articles_page.py)
@@ -68,13 +75,21 @@ class ArticleComposeWindow(Adw.Window):
         tags=None,
         cover="",
         edited_wrap_id="",
+        on_saved=None,
+        on_published=None,
     ):
         super().__init__()
         self.main_window = main_window
         self.client = getattr(main_window, "client", None)
         # Draft identity for the supersede chain (spec §2.3): the wrap this
-        # editor edits; S4 chains save -> kind-5 supersede through it.
+        # editor edits; each accepted save republishes over it via
+        # client.save_draft(old_wrap_id=...).
         self.edited_wrap_id = edited_wrap_id
+        # S4 (§5.5): Drafts refresh hooks — DraftsPage passes its _fetch so
+        # a saved row appears (and a published one disappears, the wrap is
+        # kind-5'd client-side) without waiting for a manual Refresh.
+        self.on_saved = on_saved
+        self.on_published = on_published
         self.set_transient_for(main_window)
         self.set_modal(True)
         self.set_default_size(720, 640)
@@ -82,7 +97,13 @@ class ArticleComposeWindow(Adw.Window):
         self.set_title("Edit Draft" if edited_wrap_id else "New Article")
 
         toolbar = Adw.ToolbarView()
-        self.set_content(toolbar)
+        # §5.5 feedback lands in-window: the modal sits above the main
+        # window's overlay, so save/failure toasts belong where the user
+        # is looking (the Published toast rides the main window's overlay
+        # after this window closes).
+        self._toast_overlay = Adw.ToastOverlay()
+        self._toast_overlay.set_child(toolbar)
+        self.set_content(self._toast_overlay)
 
         hb = Adw.HeaderBar()
         # Preview toggle: placeholder until S6 wires the editor<->reader
@@ -283,20 +304,96 @@ class ArticleComposeWindow(Adw.Window):
         self.publish_btn.set_sensitive(has_body)
 
     # ------------------------------------------------------------------
-    # Button stubs — client wiring lands in S4 (spec §5.5). The guard and
-    # the dirty contract above are live in S3; these keep the window open
-    # until real wiring succeeds, which is also §5.5's failure contract.
+    # §5.5 button wiring — the client signs; this file never does (V7).
     # ------------------------------------------------------------------
 
+    def _toast(self, title):
+        self._toast_overlay.add_toast(Adw.Toast(title=title))
+
+    def _effective_slug(self):
+        """§5.1/§6: the Slug row wins when valid; an empty row falls back
+        to the slugified title (which itself falls back to 'untitled' on
+        an empty title). '' means an invalid manual slug — callers toast
+        instead of emitting a d tag the §5.1 charset would reject."""
+        raw = self.slug_row.get_text().strip()
+        if not raw:
+            return slugify(self.title_row.get_text())
+        return raw if slug_valid(raw) else ""
+
     def _on_save_clicked(self, _btn):
-        # S4: longform.build_draft_wrap -> client.save_draft -> toast +
-        # mark_saved(new wrap id). No-op in the shell.
-        pass
+        """§5.5 Save Draft: build_draft_wrap -> client.save_draft (the
+        client signs once). ok -> toast 'Draft saved', window stays open,
+        edited_wrap_id <- the accepted wrap id so the next save supersedes
+        it (§2.3). Failure -> toast, window stays open, content untouched
+        (§2.5)."""
+        body = self.compose.get_text()
+        if not body.strip():
+            return  # §6: buttons are disabled on an empty body; belt + braces
+        slug = self._effective_slug()
+        if not slug:
+            self._toast("Slug must be lowercase letters, numbers, or hyphens")
+            return
+        if self.client is None:
+            self._toast("Cannot save draft — not signed in")
+            return
+        wrap = build_draft_wrap(
+            self.title_row.get_text(),
+            slug,
+            body,
+            parse_tags(self.tags_row.get_text()),
+            self.client.my_pubkey or "",
+            self.client.my_privkey or "",
+        )
+        if wrap is None:
+            # §2.2: wraps need a local key (NIP-44 self-encryption); the
+            # New Draft entry hides itself under Bunker — this is the belt
+            # for any other path that opened the window.
+            self._toast("Cannot save draft — needs a local key")
+            return
+        if not self.client.save_draft(wrap, self.edited_wrap_id):
+            self._toast("Could not save draft")
+            return
+        # The client signed the wrap in place: its id is the new wrap id.
+        self.mark_saved(wrap.get("id", ""))
+        self._toast("Draft saved")
+        if callable(self.on_saved):
+            self.on_saved()
 
     def _on_publish_clicked(self, _btn):
-        # S4: d-collision confirm (§5.4) -> client.publish_draft_article ->
-        # close + toast + Drafts refresh. No-op in the shell.
-        pass
+        """§5.5 Publish now: build_article_template ->
+        client.publish_draft_article(template, wrap_id) (client signs once;
+        the wrap is kind-5'd client-side once the article lands). ok ->
+        close + 'Published' on the main window's overlay (this window is
+        gone) + Drafts refresh. Failure -> toast, window stays open. The
+        §5.4 d-collision confirm is S7 scope."""
+        body = self.compose.get_text()
+        if not body.strip():
+            return  # §6
+        slug = self._effective_slug()
+        if not slug:
+            self._toast("Slug must be lowercase letters, numbers, or hyphens")
+            return
+        if self.client is None:
+            self._toast("Cannot publish — not signed in")
+            return
+        template = build_article_template(
+            self.title_row.get_text(),
+            slug,
+            body,
+            parse_tags(self.tags_row.get_text()),
+            self.client.my_pubkey or "",
+            image=self.cover_row.get_text().strip(),
+        )
+        if not self.client.publish_draft_article(template, self.edited_wrap_id):
+            self._toast("Could not publish")
+            return
+        self.mark_saved()  # the draft is out: close() must pass the §5.3 guard
+        self.close()
+        add = getattr(self.main_window, "add_toast", None)
+        if callable(add):
+            add(Adw.Toast(title="Published"))
+        if callable(self.on_published):
+            self.on_published()
 
     # ------------------------------------------------------------------
     # Cover attach (file chooser flow here; the uploader.upload_file ->

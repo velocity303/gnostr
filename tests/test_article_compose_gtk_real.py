@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Real-GTK harness for ArticleComposeWindow (spec lfcompose-v1 S3).
+"""Real-GTK harness for ArticleComposeWindow (spec lfcompose-v1 S3 + S4).
 
 The mocked suite cannot prove the close guard actually fires: conftest
 turns Adw.Window into a Mock, so the class body never runs. This harness
@@ -8,7 +8,11 @@ the empty window opens with its fields, the slug auto-fills from the real
 EntryRow signal, empty body disables Save + Publish, a dirty close-request
 presents the real Adw.AlertDialog guard (Keep keeps the window alive,
 Discard destroys it), and DraftsPage carries the New Draft entry point
-with the §2.2 local-key gate.
+with the §2.2 local-key gate. S4 adds the REAL click paths: Save Draft
+click -> UNSIGNED NIP-44 wrap handed to the client -> the wrap decrypts
+through real parse_draft_event -> a real DraftsPage row; Publish click ->
+chained wrap id + window close + main-window toast; failure keeps the
+window open with content intact (spec §5.5 / §2.5).
 
 Same importlib stub-package trick as test_compose_gtk_real.py: importing
 the real `gnostr` package runs __init__ -> main -> window.ui (a compiled
@@ -143,6 +147,21 @@ class AdwProxy:
 
     def __getattr__(self, name):
         return getattr(Adw, name)
+
+
+# AdwToastOverlay is a FINAL GObject type (no Python subclass allowed), so
+# the S4 toast spy patches the class method instead: real toasts still
+# render; titles are recorded per overlay instance.
+_REAL_TOAST_ADD = Adw.ToastOverlay.add_toast
+TOAST_LOG = {}
+
+
+def _spy_add_toast(self, toast):
+    TOAST_LOG.setdefault(id(self), []).append(toast.get_title())
+    return _REAL_TOAST_ADD(self, toast)
+
+
+Adw.ToastOverlay.add_toast = _spy_add_toast
 
 
 article_compose.Adw = AdwProxy()
@@ -351,6 +370,150 @@ def run_checks():
     if holder:
         holder[0].destroy()
     article_compose.ArticleComposeWindow = real_cls
+
+    # --- S4: Save Draft click on the REAL widgets -> real Drafts row --------
+    # (spec §5.5 + done-when "save -> row appears in Drafts list"). The fake
+    # client stands for the signing funnel only: it records the hand-off
+    # (unsigned? V7), then signs IN PLACE exactly like client._sign does —
+    # everything downstream is the real code path (wrap builders, NIP-44,
+    # parse_draft_event, DraftsPage row rendering).
+    nostr_utils = _load("gnostr.nostr_utils")
+    longform = _load("gnostr.longform")
+    priv = "11" * 32
+    pub = nostr_utils.get_public_key(priv)
+
+    class FakeClient:
+        def __init__(self, save_ok=True, publish_ok=True):
+            self.my_privkey = priv
+            self.my_pubkey = pub
+            self.save_ok = save_ok
+            self.publish_ok = publish_ok
+            self.saved = []  # (event, old_wrap_id, unsigned_at_handoff)
+            self.published = []  # (event, wrap_id, unsigned_at_handoff)
+
+        def has_local_key(self):
+            return bool(self.my_privkey)
+
+        def save_draft(self, event, old_wrap_id=""):
+            self.saved.append((event, old_wrap_id, "sig" not in event))
+            if self.save_ok:
+                nostr_utils.sign_event(event, self.my_privkey)
+            return self.save_ok
+
+        def publish_draft_article(self, event, wrap_id=""):
+            self.published.append((event, wrap_id, "sig" not in event))
+            if self.publish_ok:
+                nostr_utils.sign_event(event, self.my_privkey)
+            return self.publish_ok
+
+    def compose_main(client):
+        mw = Gtk.Window()
+        mw.client = client
+        mw.uploader = None
+        mw.db = None
+        return mw
+
+    client = FakeClient()
+    main_toasts = []
+    refreshes = []
+    mw4 = compose_main(client)
+    mw4.add_toast = lambda t: main_toasts.append(t.get_title())
+    win5 = make_window(
+        parent=mw4,
+        on_saved=lambda: refreshes.append("saved"),
+        on_published=lambda: refreshes.append("published"),
+    )
+    check(
+        "S4 overlay is the window's own ToastOverlay",
+        isinstance(win5._toast_overlay, Adw.ToastOverlay),
+    )
+    win5.title_row.set_text("Real Harness Draft")
+    win5.compose.set_text("one two three four five")
+    pump()
+    win5.save_btn.emit("clicked")
+    pump()
+    wrap, old_id, unsigned = client.saved[0]
+    check(
+        "Save click hands UNSIGNED kind-31234 wrap (V7)",
+        unsigned
+        and wrap["kind"] == 31234
+        and old_id == ""
+        and wrap["content"] != "one two three four five",  # NIP-44 ct
+    )
+    check(
+        "save toast on the compose window's own overlay",
+        TOAST_LOG.get(id(win5._toast_overlay), []) == ["Draft saved"],
+    )
+    check(
+        "save keeps window open, clean, chains the signed wrap id",
+        win5.get_mapped()
+        and win5.is_dirty() is False
+        and win5.edited_wrap_id == wrap.get("id", "")
+        and len(win5.edited_wrap_id) == 64,
+    )
+    check("on_saved refresh hook fired", refreshes == ["saved"])
+
+    def fake_fetch(callback, _on_err=None):
+        # Same fan-out shape the real client delivers: already-parsed
+        # DraftEntry objects. Decryption goes through the REAL
+        # parse_draft_event on the wrap the save produced; DraftsPage then
+        # renders it with its own real code.
+        entry = longform.parse_draft_event(
+            dict(wrap), privkey_hex=priv, self_pubkey_hex=pub
+        )
+        callback([entry], {})
+
+    mw4.client.fetch_drafts = fake_fetch
+    drafts_page = articles_page.DraftsPage(mw4)
+    drafts_page._fetch()
+    pump()
+    titles = []
+    row = drafts_page.list_box.get_first_child()
+    while row is not None:
+        if isinstance(row, Adw.ActionRow):
+            titles.append(row.get_title())
+        row = row.get_next_sibling()
+    check(
+        "saved draft appears as a real Drafts row after refresh",
+        titles == ["Real Harness Draft"],
+    )
+    drafts_page.run_dispose()
+
+    # Publish click: chained wrap_id, unsigned template, main-window toast,
+    # window closes (the close is CLEAN — publish marked the content saved).
+    win5.publish_btn.emit("clicked")
+    pump(300)
+    template, wrap_id, unsigned = client.published[0]
+    check(
+        "Publish click hands UNSIGNED kind-30023 with chained wrap id",
+        unsigned
+        and template["kind"] == 30023
+        and wrap_id == win5.edited_wrap_id
+        and wrap_id != "",
+    )
+    check("main-window Published toast (modal is gone)", main_toasts == ["Published"])
+    check("on_published refresh hook fired", refreshes == ["saved", "published"])
+    check(
+        "publish closes the window without the discard guard", not win5.get_realized()
+    )
+
+    # Publish FAILURE: window stays open, content never lost (§2.5).
+    client_f = FakeClient(publish_ok=False)
+    mw5 = compose_main(client_f)
+    win6 = make_window(parent=mw5)
+    win6.title_row.set_text("Never Sent")
+    win6.compose.set_text("precious unfinished prose")
+    pump()
+    win6.publish_btn.emit("clicked")
+    pump()
+    check(
+        "publish failure: toast on own overlay, window open, content kept",
+        TOAST_LOG.get(id(win6._toast_overlay), []) == ["Could not publish"]
+        and win6.get_mapped()
+        and win6.compose.get_text() == "precious unfinished prose"
+        and win6.is_dirty() is True,
+    )
+    win6.destroy()
 
 
 app.connect("activate", on_activate)
