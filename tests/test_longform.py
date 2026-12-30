@@ -1393,6 +1393,179 @@ class TestDraftPublishFlow:
         assert all(verify_event_sig(e) for e in published)
 
 
+class TestSaveDraftFlow:
+    """client.save_draft (spec lfcompose-v1 §4): mirror of the
+    publish_draft_article matrix — unsigned 31234 wrap signed ONCE (local
+    inline / Bunker worker), fanned to draft_target_relays(old_wrap_id)
+    (∪ write-role when empty), supersede chaining fires ONLY when
+    old_wrap_id is given; False iff nothing dispatched."""
+
+    def _client(self, seen=("wss://seen.example",), priv=DRAFTER_PRIV,
+                publish_ok=True):
+        c = FakeLongformClient()
+        c._longform_draft_relays = {DRAFT_WRAP_ID: set(seen)}
+        c.my_privkey = priv
+        c.my_pubkey = DRAFTER_PUB
+        c.signer = None
+        c.tracked = []
+        c.new_conns = []
+
+        def _new_relay(url):
+            r = c.active_relays.setdefault(url, _FakeRecRelay(url))
+            if not publish_ok:  # relay rejects EVERY publish (offline path)
+                r.publish = lambda ev: False
+            return r
+
+        def add_relay_connection(url):
+            c.new_conns.append(url)
+            _new_relay(url)
+
+        c.add_relay_connection = add_relay_connection
+        c._write_relays = lambda: {"wss://w.example": None}
+
+        def _track_publish(event, label, sent_urls=None, candidates=None):
+            c.tracked.append(
+                (event, label, set(sent_urls or ()), set(candidates or ()))
+            )
+
+        c._track_publish = _track_publish
+        c._log_relay = lambda msg: None
+        for m in ("save_draft", "_supersede_draft", "draft_target_relays",
+                  "_publish_comment_targets", "_sign"):
+            setattr(c, m, types.MethodType(_bound(m), c))
+        for url in seen:
+            _new_relay(url)
+        return c
+
+    def _wrap(self):
+        wrap = longform.build_draft_wrap(
+            "Hello Draft", "hello-draft", "body text", ["t1"],
+            DRAFTER_PUB, DRAFTER_PRIV,
+        )
+        assert wrap is not None and "sig" not in wrap
+        return wrap
+
+    def test_local_save_signs_fans_wrap_then_supersedes(self):
+        c = self._client()
+        wrap = self._wrap()
+        assert c.save_draft(wrap, DRAFT_WRAP_ID) is True
+        targets = {"wss://seen.example", "wss://w.example"}
+        for url in targets:
+            pub = c.active_relays[url].published
+            kinds = [e["kind"] for e in pub]
+            assert kinds == [31234, 5]  # wrap first, THEN the kind-5
+            wrap_ev, dele = pub
+            assert verify_event_sig(wrap_ev) and verify_event_sig(dele)
+            assert wrap_ev["pubkey"] == DRAFTER_PUB
+            assert [t for t in dele["tags"] if t[0] == "e"][0][1] == DRAFT_WRAP_ID
+        # sign-then-gated: the builder never signed; the sig appears only
+        # via the client's single _sign pass (same in-place contract as
+        # publish_draft_article — id/sig added to the handed template)
+        assert wrap.get("sig") and wrap.get("id")
+        # the signed wrap decrypts back to the inner draft (V4 twin)
+        conv = nip44.get_conversation_key(
+            bytes.fromhex(DRAFTER_PRIV), bytes.fromhex(DRAFTER_PUB)
+        )
+        inner = json.loads(
+            nip44.decrypt(c.active_relays["wss://w.example"].published[0]["content"], conv)
+        )
+        assert inner["content"] == "body text"
+        assert inner["tags"][0] == ["d", "hello-draft"]
+        assert [t[1] for t in c.tracked] == ["Draft wrap", "Draft deletion"]
+        for _ev, _lbl, sent, cand in c.tracked:
+            assert cand == targets and sent == targets
+        assert "wss://w.example" in c.new_conns
+
+    def test_first_save_without_old_wrap_id_never_supersedes(self):
+        c = self._client(seen=())
+        assert c.save_draft(self._wrap()) is True
+        # empty attribution -> write-role only (no spray to plain read relays)
+        assert [e["kind"] for e in c.active_relays["wss://w.example"].published] == [31234]
+        assert not any(
+            r.published
+            for u, r in c.active_relays.items()
+            if u != "wss://w.example"
+        )
+        assert [t[1] for t in c.tracked] == ["Draft wrap"]
+
+    def test_publish_failure_keeps_the_draft(self):
+        c = self._client(publish_ok=False)
+        assert c.save_draft(self._wrap(), DRAFT_WRAP_ID) is False
+        # wrap attempt recorded, but NO supersede deletion was signed/sent
+        assert [t[1] for t in c.tracked] == ["Draft wrap"]
+        assert c.active_relays["wss://seen.example"].published == []
+
+    def test_no_targets_returns_false_before_signing(self):
+        c = self._client(seen=())
+        c._write_relays = lambda: {}
+        c.signer = _FakeBunkerSigner([DRAFTER_PUB], DRAFTER_PRIV)
+        assert c.save_draft(self._wrap()) is False
+        assert c.signer.calls == 0
+
+    def test_no_signer_refuses(self):
+        c = self._client(priv=None)
+        assert c.save_draft(self._wrap(), DRAFT_WRAP_ID) is False
+        assert c.tracked == []
+        assert not any(r.published for r in c.active_relays.values())
+
+    def test_bunker_signs_wrap_and_deletion_on_worker(self):
+        c = self._client()
+        bunker = _FakeBunkerSigner([DRAFTER_PUB], DRAFTER_PRIV)
+        c.signer = bunker
+        assert c.save_draft(self._wrap(), DRAFT_WRAP_ID) is True
+        targets = {"wss://seen.example", "wss://w.example"}
+        deadline = time.time() + 2.0
+        while time.time() < deadline:
+            if all(len(c.active_relays[u].published) >= 2 for u in targets):
+                break
+            time.sleep(0.05)
+        published = [e for r in c.active_relays.values() for e in r.published]
+        kinds = sorted(e["kind"] for e in published)
+        assert kinds == [5, 5, 31234, 31234]  # 2 targets x wrap+deletion
+        assert all(verify_event_sig(e) for e in published)
+        assert bunker.calls == 2  # wrap + supersede deletion, no more
+
+    def test_supersede_chaining_guarded_by_old_wrap_id(self):
+        # ast source guard: EVERY _supersede_draft call inside save_draft
+        # sits in the truthy branch of an `if` whose test reads old_wrap_id
+        # (a first save with no predecessor must never dispatch a kind-5).
+        tree = ast.parse(open(_CLIENT_PATH, encoding="utf-8").read())
+        cls = next(
+            n for n in tree.body
+            if isinstance(n, ast.ClassDef) and n.name == "NostrClient"
+        )
+        fn = next(
+            n for n in cls.body
+            if isinstance(n, ast.FunctionDef) and n.name == "save_draft"
+        )
+        calls = [
+            n for n in ast.walk(fn)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "_supersede_draft"
+        ]
+        assert calls, "save_draft must chain _supersede_draft"
+        parents = {}
+        for node in ast.walk(fn):
+            for child in ast.iter_child_nodes(node):
+                parents[child] = node
+        for call in calls:
+            cur = call
+            while cur is not fn:
+                par = parents[cur]
+                guarded = isinstance(par, ast.If) and any(
+                    isinstance(n, ast.Name) and n.id == "old_wrap_id"
+                    for n in ast.walk(par.test)
+                )
+                if guarded and cur in par.body:
+                    break
+                cur = par
+            else:
+                raise AssertionError(
+                    "_supersede_draft call is not guarded by `if old_wrap_id`"
+                )
+
+
 class TestDraftDeleteFlow:
     def _client(self, priv=DRAFTER_PRIV, seen=("wss://seen.example",)):
         c = FakeLongformClient()

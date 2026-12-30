@@ -7041,6 +7041,44 @@ class NostrClient(GObject.Object):
             self._supersede_draft(wrap_id, signed)
         return ok
 
+    def save_draft(self, event, old_wrap_id=""):
+        """LFCompose v1 S2 (spec lfcompose-v1 §4): persist an unsigned draft
+        wrap (longform.build_draft_wrap output, kind 31234). Mirrors
+        publish_draft_article exactly: refuse if no signer (_sign returns
+        None without a local key and no backend), sign ONCE (local inline /
+        Bunker on a worker thread), fan to draft_target_relays(old_wrap_id)
+        (∪ write-role when empty), and after acceptance supersede the
+        previous wrap — chaining fires ONLY when old_wrap_id is given, so a
+        first save never dispatches a kind-5. Returns False iff nothing was
+        dispatched (caller keeps the text; §2.5 nothing is ever lost)."""
+        targets = self.draft_target_relays(old_wrap_id)
+        if not targets:
+            return False
+        backend = getattr(self, "signer", None)
+        if backend is not None and not getattr(backend, "is_local", True):
+            # Bunker: sign + publish off the UI thread (see above).
+            def _worker():
+                try:
+                    signed = backend.sign_event(event)
+                except Exception as e:
+                    print(f"❌ bunker draft-wrap signing failed: {e}")
+                    return
+                if not signed:
+                    return
+                if self._publish_comment_targets(signed, targets, "Draft wrap"):
+                    if old_wrap_id:
+                        self._supersede_draft(old_wrap_id, signed, backend=backend)
+
+            threading.Thread(target=_worker, daemon=True).start()
+            return True
+        signed = self._sign(event)
+        if not signed:
+            return False
+        ok = self._publish_comment_targets(signed, targets, "Draft wrap")
+        if ok and old_wrap_id:
+            self._supersede_draft(old_wrap_id, signed)
+        return ok
+
     def _supersede_draft(self, wrap_id, signed_article, backend=None):
         """Post-publish draft removal (card C4 'removes or supersedes'):
         sign a kind-5 deletion targeting the wrap and fan it to the same
