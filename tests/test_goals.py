@@ -655,9 +655,9 @@ class _FakeGateDB:
     def get_following_list(self, pubkey):
         return list(self._following)
 
-    def get_feed_kind(self, kind, limit=100):
+    def has_kind_from_authors(self, kind, pubkeys):
         assert kind == 9041
-        return list(self._goals[:limit])
+        return any(r["pubkey"] in set(pubkeys) for r in self._goals)
 
 
 class _FakeGateWindow:

@@ -456,3 +456,34 @@ def test_save_zap_clamps_negative_amount(db):
         "SELECT zap_weighted FROM post_stats WHERE event_id = ?", (p["id"],)
     ).fetchone()[0]
     assert zw == pytest.approx(0.0)
+
+
+def test_gate_probe_survives_stranger_flood(db):
+    """Sidebar gate probe (live miss 2026-12-29): a followed author's
+    30023 buried under 150 newer stranger articles must still open the
+    gate. The old capped newest-100 global scan missed it and the Articles
+    row never appeared on a real device."""
+    _, followed = _user()
+    priv_old, _ = _user()
+    # Followed author's article is OLD.
+    old = sign_event(
+        build_event(pubkey=followed, kind=30023, content="old article",
+                    tags=[], created_at=NOW - 40 * 86400),
+        priv_old,
+    )
+    db.save_events([old])
+    # 150 newer stranger articles flood the newest rows.
+    flood = []
+    for i in range(150):
+        p, pub = _user()
+        flood.append(
+            sign_event(
+                build_event(pubkey=pub, kind=30023, content=f"flood {i}",
+                            tags=[], created_at=NOW - i),
+                p,
+            )
+        )
+    db.save_events(flood)
+    assert db.has_kind_from_authors(30023, {followed}) is True
+    assert db.has_kind_from_authors(30023, {"e" * 64}) is False
+    assert db.has_kind_from_authors(30023, set()) is False
