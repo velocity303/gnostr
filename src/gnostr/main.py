@@ -1064,13 +1064,14 @@ class MainWindow(Adw.ApplicationWindow):
         self.perform_login(nsec)
         # §D pull, FORCED (decision: direct fetch, not a relay reconnect):
         # relays stay CONNECTED across an in-app switch, so the CONNECTED
-        # edge that _relay_pull_pending waits on never fires — REQ the own
-        # kind-10002 replace-fetch directly instead of tearing down every
-        # socket. fetch_contacts + mute list reload the follows/mute views
+        # edge that _relay_pull_pending waits on never fires — open the own
+        # kind-10002 collect window directly instead of tearing down every
+        # socket (R3: newest-across-relays reconcile, not a blind replace).
+        # fetch_contacts + mute list reload the follows/mute views
         # for the new account (set_keys re-scoped the stores; the live REQ
         # refills them).
         try:
-            self.client.fetch_user_relays(replace=True)
+            self.client.pull_relay_list("login")
             self.client.fetch_contacts()
             self.client.fetch_own_mute_list()
         except Exception:

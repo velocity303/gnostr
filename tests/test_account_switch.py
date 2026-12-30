@@ -3,10 +3,12 @@ mock-gi.
 
 Push (R2): flush_relay_list_publish forces the debounced kind-10002 publish
 immediately when dirty — the switch/logout flow calls it BEFORE unbinding
-(no signer after set_keys(None, None)). Pull (R3): the first relay CONNECTED
-edge after a sign-in fetches the account's own kind-10002 with replace=True,
-and the replace path preserves global + sync-role entries; a failed/empty
-fetch stays a no-op. Purge keeps device state (registry, globals).
+(no signer after set_keys(None, None)). Pull (R3, rewritten by
+relay-config-ordering-truth-v1 §4): the first relay CONNECTED edge after a
+sign-in opens the own-10002 collect window and reconciles against the
+newest-across-relays event; the manual Import button alone keeps the
+replace path (global + sync-role entries preserved). Purge keeps device
+state (registry, globals).
 """
 
 import json
@@ -97,7 +99,9 @@ def test_set_keys_arms_pull_and_unbind_disarms():
     assert c._relay_pull_pending is False
 
 
-def test_first_connected_triggers_replace_pull_once():
+def test_first_connected_opens_reconcile_pull_once():
+    # GNOSTR-RELAYCFG-R3: the §D pull is a collect-window reconcile, not a
+    # blind first-arrival replace — no _import_replace flag may be armed.
     c = SwitchClient()
     c.set_keys(PK_A, PRIV)
     r = FakeRelay(NEW_R)
@@ -106,7 +110,9 @@ def test_first_connected_triggers_replace_pull_once():
     assert len(r.requests) == 1
     assert r.requests[0][1]["kinds"] == [10002]
     assert r.requests[0][1]["authors"] == [PK_A]
-    assert c._import_replace is True
+    assert getattr(c, "_import_replace", False) is False
+    assert c._relay_pull is not None  # window open, candidates pending
+    assert c._autosync_pending is True
     c._handle_status(NEW_R, _status(NEW_R, "CONNECTED"))
     assert len(r.requests) == 1  # one-shot per sign-in
 
