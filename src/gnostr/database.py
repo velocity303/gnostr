@@ -2839,6 +2839,22 @@ class Database:
         except (TypeError, ValueError):
             pass
 
+    def get_relay_list_ts(self):
+        """Monotonic publish clock floor for kinds 10002 / 10050
+        (relay-config-ordering-truth-v1 §4 publish-clock). Same per-account
+        kv seam as last_list_ts — the acct: prefix keeps account B from
+        inheriting account A's floor."""
+        try:
+            return int(self._kv_get("relay_list_ts", "0") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def set_relay_list_ts(self, ts):
+        try:
+            self._kv_set("relay_list_ts", str(int(ts)))
+        except (TypeError, ValueError):
+            pass
+
     def get_mute_state(self):
         """MuteState: dict of sets {'p','word','t','e'} (nip51 semantics;
         stored as sorted JSON lists)."""
