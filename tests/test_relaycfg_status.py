@@ -154,9 +154,16 @@ def _client(now, relays=None, stamps=None, tomb=None, rows=None):
 # ---------------------------------------------------------------------------
 
 
-def test_status_line_synced_relative_time():
+def test_status_line_synced_relative_time(monkeypatch):
     import time as _t
 
+    # The synced string differs between the technical and friendly variants
+    # (vocab R5), so the mode must be pinned: on CI the ambient GSettings/env
+    # resolution differs from dev machines and decided this assertion
+    # (run 1261: 'Sync server list synced' vs 'Relay list synced').
+    monkeypatch.setattr(_vocab_mod, "_settings", lambda: None)
+    monkeypatch.delenv("GNOSTR_VOCAB", raising=False)
+    monkeypatch.setattr(_vocab_mod, "_SESSION_SHOW", True)
     now = int(_t.time())
     cli = SimpleNamespace(
         relay_sync_conflicts=[],
@@ -165,6 +172,12 @@ def test_status_line_synced_relative_time():
         relay_list_last_publish={"ts": now - 120, "ok": True},
     )
     assert _d["relay_sync_status_text"](cli) == "Relay list synced · published 2 min ago"
+    # Friendly desktop variant renders the plain-language copy.
+    monkeypatch.setattr(_vocab_mod, "_SESSION_SHOW", False)
+    assert (
+        _d["relay_sync_status_text"](cli)
+        == "Sync server list synced · published 2 min ago"
+    )
 
 
 def test_status_line_pending_offline():
