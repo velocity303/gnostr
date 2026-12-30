@@ -596,6 +596,11 @@ def test_global_toggle_keeps_row_in_list():
         def _refresh_seed_rows(self):
             pass
 
+        def _refresh_sync_status(self):
+            # RELAYCFG-R5: refresh() ends with the sync-status/conflict pass;
+            # this fake only exercises the relay-row path.
+            pass
+
         def _on_enabled_toggled(self, *a):
             pass
 

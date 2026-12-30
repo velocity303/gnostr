@@ -217,6 +217,12 @@ if xvfb_run.found() and gtk_python.found()
   test('test_blossom_wiring_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_blossom_wiring_gtk_real.py'],
     timeout: 120)
+  # Real-GTK relay-conflict harness (RELAYCFG-R5): the persistent conflict
+  # rows (dialogs.build_relay_conflict_row) on real Adw/Gtk — url/reason
+  # render and the Keep mine / Accept relay buttons fire per-row urls.
+  test('test_relaycfg_conflicts_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_relaycfg_conflicts_gtk_real.py'],
+    timeout: 120)
   # Real-GTK reputation harness (GNOSTR-REP): real signed kind-38384/38386
   # events -> real verifier/parser/db rows -> the real ProfileView chip +
   # attribution dialog on real widgets, incl. trust_shield collapse
