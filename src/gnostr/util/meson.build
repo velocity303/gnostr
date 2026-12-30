@@ -6,6 +6,7 @@ install_data(
     'blocks.py',
     'bididir.py',
     'collapse.py',
+    'linkmeta.py',
     'scroll_gate.py',
     'width_audit.py',
     'tor_state.py',
