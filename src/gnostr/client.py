@@ -5149,7 +5149,9 @@ class NostrClient(GObject.Object):
             tags = [["r", u] for u in self.relay_urls]
         event = {
             "pubkey": self.my_pubkey,
-            "created_at": int(time.time()),
+            # RELAYCFG-R2: monotonic publish clock (spec §4) — never tie with
+            # a previous 10002/10050 on the replaceable chain.
+            "created_at": self._relay_list_clock_ts(),
             "kind": 10002,
             "tags": tags,
             "content": "",
@@ -5186,6 +5188,35 @@ class NostrClient(GObject.Object):
         except (TypeError, ValueError, AttributeError):
             last = 0
         return max(int(time.time()), last + 1)
+
+    def _relay_list_clock_ts(self):
+        """Monotonic publish clock for kinds 10002 / 10050 (spec
+        relay-config-ordering-truth-v1 §4 publish-clock, fixes D5 tied-
+        created_at divergence): the two replaceable relay-list kinds share one
+        per-account floor (db.get/set_relay_list_ts, same seam pattern as
+        _list_clock_ts), so every stamp takes max(now, relay_list_ts + 1) and
+        persists the floor AT STAMP TIME — deferring the persist to the OK ack
+        would let two same-second publishes tie again while the first is still
+        in flight, which is exactly the D5 bug.
+        Poison guard: a stored floor more than 3600 s ahead of now means a bad
+        clock poisoned the replaceable chain (every future event would be
+        'too old' for honest relays) — reset the floor to 0 and stamp now.
+        The defensive excepts keep a non-numeric value or a pre-R2 fake db
+        (no seam) on the historical plain-now stamp path instead of crashing."""
+        now = int(time.time())
+        try:
+            last = int(self.db.get_relay_list_ts() or 0)
+        except (TypeError, ValueError, AttributeError):
+            last = 0
+        try:
+            if last > now + 3600:
+                self.db.set_relay_list_ts(0)
+                return now
+            ts = max(now, last + 1)
+            self.db.set_relay_list_ts(ts)
+        except (TypeError, ValueError, AttributeError):
+            return now
+        return ts
 
     def _list_write_caps(self):
         """ADVERTISED max_event_tags of the relays the sentinel gates as
@@ -7809,7 +7840,9 @@ class NostrClient(GObject.Object):
             return False
         event = {
             "pubkey": self.my_pubkey,
-            "created_at": int(time.time()),
+            # RELAYCFG-R2: same monotonic floor as the 10002 site — the two
+            # replaceable relay-list kinds must never share a created_at.
+            "created_at": self._relay_list_clock_ts(),
             "kind": 10050,
             "tags": [["r", u] for u in urls],
             "content": "",
