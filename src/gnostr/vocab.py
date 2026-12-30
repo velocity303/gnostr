@@ -211,6 +211,52 @@ GLOSSARY = {
         "mobile": "Off parks the server: kept, never connected",
         "surface": "description",
     },
+    # ---- Settings -> Relays page: sync confidence (RELAYCFG-R5) -----------
+    "relay_sync_status_synced": {
+        "technical": "Relay list synced · published {ago}",
+        "desktop": "Sync server list synced · published {ago}",
+        "mobile": "Server list synced · published {ago}",
+        "tip": "Relay list synced — your kind-10002 was accepted by a relay",
+        "surface": "status",
+    },
+    "relay_sync_status_pending": {
+        "technical": "Publish pending (offline)",
+        "desktop": "Publish pending (offline)",
+        "mobile": "Publish pending (offline)",
+        "tip": "Your list edit is queued on this device and will publish when a relay is reachable",
+        "surface": "status",
+    },
+    "relay_sync_status_syncing": {
+        "technical": "Syncing…",
+        "desktop": "Syncing…",
+        "mobile": "Syncing…",
+        "surface": "status",
+    },
+    "relay_sync_status_conflicts": {
+        "technical": "{n} conflicts — review below",
+        "desktop": "{n} conflicts — review below",
+        "mobile": "{n} conflicts — review below",
+        "tip": "Another device changed the same relays differently — choose per relay",
+        "surface": "status",
+    },
+    "relay_conflict_section_title": {
+        "technical": "Sync conflicts",
+        "desktop": "Sync conflicts",
+        "mobile": "Sync conflicts",
+        "surface": "label",
+    },
+    "relay_conflict_keep": {
+        "technical": "Keep mine",
+        "desktop": "Keep mine",
+        "mobile": "Keep mine",
+        "surface": "label",
+    },
+    "relay_conflict_accept": {
+        "technical": "Accept relay",
+        "desktop": "Accept server's copy",
+        "mobile": "Accept server's copy",
+        "surface": "label",
+    },
     # ---- Settings -> Wallet page (zap -> Support) --------------------------
     "zap_budget_row": {
         "technical": "Monthly zap budget (sats)",

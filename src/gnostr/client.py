@@ -2278,6 +2278,16 @@ class NostrClient(GObject.Object):
         self._relay_autosync_source = None
         self._autosync_pending = False
         self._autosync_conflict_sig = None
+        # GNOSTR-RELAYCFG-R5 (spec relay-config-ordering-truth-v1 §4
+        # user-visible state): account-level publish confidence + the open
+        # conflict set the relay page renders. relay_list_last_publish is
+        # {ts, ok} for the NEWEST published 10002 (set from the OK handler);
+        # relay_sync_conflicts is [{url, reason, remote_ts, remote_roles}]
+        # (remote_roles None = the relay deleted the url). Both are account
+        # state: swapped with the bucket on switch, cleared on logout.
+        self.relay_list_last_publish = None
+        self._relay_list_event_id = None
+        self.relay_sync_conflicts = []
         # GNOSTR-RELAYCFG-R3: the open own-10002 collect window (None =
         # closed). Shape: {sub_id, count, seen, best, timer, reason} —
         # see pull_relay_list / _settle_relay_pull.
@@ -2425,6 +2435,9 @@ class NostrClient(GObject.Object):
             self.ignore_backup_warning = False
             self._relay_ts = {}
             self._relay_tombstones = {}
+            # R5: publish confidence + open conflicts are account state.
+            self.relay_list_last_publish = None
+            self.relay_sync_conflicts = []
             return
         sec = accounts.get(pub)
         if sec is None:
@@ -2446,6 +2459,20 @@ class NostrClient(GObject.Object):
         # set itself — account B must never inherit account A's stamps.
         self._relay_ts = _stamp_map(sec.get("relay_entry_ts"))
         self._relay_tombstones = _stamp_map(sec.get("relay_deleted_ts"))
+        # R5: the publish-confidence line survives restarts with the account
+        # bucket; a malformed/absent value degrades to "never published".
+        lp = sec.get("relay_last_publish")
+        try:
+            self.relay_list_last_publish = (
+                {"ts": int(lp["ts"]), "ok": bool(lp.get("ok"))}
+                if isinstance(lp, dict)
+                else None
+            )
+        except (TypeError, ValueError, KeyError):
+            self.relay_list_last_publish = None
+        # Open conflicts are transient (they describe one reconcile pass):
+        # a restart re-derives them from the next pull, never from config.
+        self.relay_sync_conflicts = []
         page = sec.get("settings_page")
         self.settings_page = page if isinstance(page, str) and page else None
         # BACKUP-DISMISS: the opt-out is account state — switching accounts
@@ -2533,6 +2560,11 @@ class NostrClient(GObject.Object):
                     "relay_entry_ts": dict(getattr(self, "_relay_ts", None) or {}),
                     "relay_deleted_ts": dict(
                         getattr(self, "_relay_tombstones", None) or {}
+                    ),
+                    # R5: publish-confidence line ({ts, ok} of the newest
+                    # accepted 10002) travels with the account bucket.
+                    "relay_last_publish": getattr(
+                        self, "relay_list_last_publish", None
                     ),
                 }
                 payload["accounts"] = accounts
@@ -3547,7 +3579,30 @@ class NostrClient(GObject.Object):
             self.emit("relay-list-updated")
         if plan["publish"]:
             self._schedule_relay_list_publish()
+        # RELAYCFG-R5 (spec §4): keep the conflict set structured so the relay
+        # page can render one persistent row per url (reason + remote roles
+        # for the Accept-relay override). The signal stays a (str,) summary —
+        # the toast path is unchanged; the UI reads relay_sync_conflicts.
         if plan["conflicts"]:
+            remote_roles = {}
+            for e in remote_entries or []:
+                try:
+                    u = str(e.get("url", "")).rstrip("/")
+                except Exception:
+                    continue
+                if u:
+                    remote_roles[u] = [
+                        r for r in (e.get("roles") or []) if r in ("read", "write")
+                    ]
+            self.relay_sync_conflicts = [
+                {
+                    "url": c["url"],
+                    "reason": c.get("reason", ""),
+                    "remote_ts": int(remote_ts or 0),
+                    "remote_roles": remote_roles.get(c["url"]),
+                }
+                for c in plan["conflicts"]
+            ]
             sig = f"{int(remote_ts or 0)}:" + ",".join(
                 sorted(c["url"] for c in plan["conflicts"])
             )
@@ -3557,7 +3612,103 @@ class NostrClient(GObject.Object):
                     "relay-sync-conflicts",
                     gnostr.relay_autosync.conflict_summary(plan["conflicts"]),
                 )
+        elif getattr(self, "relay_sync_conflicts", None):
+            # Conflicts cleared (a later reconcile converged): tell the UI to
+            # drop the section. The toast handler ignores the empty summary.
+            self.relay_sync_conflicts = []
+            self._autosync_conflict_sig = None
+            self.emit("relay-sync-conflicts", "")
         return plan
+
+    def resolve_relay_conflict(self, url, choice):
+        """RELAYCFG-R5 (spec §4): a manual override on one open reconcile
+        conflict — the reconciler never guesses, so this runs ONLY from an
+        explicit button press on the relay page.
+
+        choice='mine'  — stamp the local entry newer than the remote event
+                         (so the next reconcile keeps local truth) and
+                         republish the local list (R2 clock: floor+1).
+        choice='relay' — apply the remote wire roles (preserving the local
+                         'dm' flag, same merge as the reconcile update path),
+                         or apply the remote DELETION when the relay dropped
+                         the url (remove + tombstone), then republish.
+
+        Returns True when a conflict for url was open and resolved."""
+        url = str(url or "").strip().rstrip("/")
+        conflicts = getattr(self, "relay_sync_conflicts", None) or []
+        rec = next((c for c in conflicts if c.get("url") == url), None)
+        if rec is None:
+            return False
+        remote_ts = int(rec.get("remote_ts") or 0)
+        stamps = self.__dict__.setdefault("_relay_ts", {})
+        if choice == "mine":
+            # Local wins from now on: an equal-or-newer stamp makes the next
+            # reconcile take the `else: publish=True` branch (keep local).
+            stamps[url] = max(int(stamps.get(url, 0) or 0), remote_ts)
+        elif choice == "relay":
+            remote_roles = rec.get("remote_roles")
+            if remote_roles is not None:
+                _store, entry = self._entry_store(url)
+                if entry is not None:
+                    keep = set(entry.get("roles") or []) & {"dm"}
+                    entry["roles"] = gnostr.relay_entries.normalize_roles(
+                        sorted(set(remote_roles) | keep)
+                    )
+                    entry["enabled"] = True
+                    stamps[url] = remote_ts
+            else:
+                # The relay deleted it (conflict reason: removed on another
+                # device): accept = remove locally + tombstone at remote_ts
+                # so the next pull keeps it deleted (same as reconcile remove).
+                entry = gnostr.relay_entries.entry_for(self.relay_entries or [], url)
+                if entry is not None:
+                    self.relay_entries.remove(entry)
+                active = getattr(self, "active_relays", None) or {}
+                if url in active:
+                    try:
+                        active[url].close()
+                    except Exception:
+                        pass
+                    del active[url]
+                self.__dict__.setdefault("_relay_tombstones", {})[url] = remote_ts
+        else:
+            return False
+        rest = [c for c in conflicts if c.get("url") != url]
+        self.relay_sync_conflicts = rest
+        self._autosync_conflict_sig = (
+            f"{rest[0].get('remote_ts', 0)}:" + ",".join(sorted(c["url"] for c in rest))
+            if rest
+            else None
+        )
+        self.save_config()
+        self.emit("relay-list-updated")
+        self._schedule_relay_list_publish()
+        self.emit(
+            "relay-sync-conflicts",
+            gnostr.relay_autosync.conflict_summary(rest),
+        )
+        return True
+
+    def relay_list_publish_pending(self):
+        """RELAYCFG-R5 (spec §4): True while a kind-10002/10050 row is open in
+        the device outbox — the list edit is queued, not on the wire yet
+        (offline publish pending). Defensive getattr: ast-extracted fakes
+        predating the outbox API keep working."""
+        list_fn = getattr(self.db, "list_outbox", None)
+        if list_fn is None:
+            return False
+        try:
+            rows = list_fn(limit=200) or []
+        except Exception:
+            return False
+        for row in rows:
+            try:
+                kind = json.loads(row.get("event") or "{}").get("kind")
+            except Exception:
+                continue
+            if kind in (10002, 10050):
+                return True
+        return False
 
     def set_keys(self, pub, priv):
         self.my_pubkey = pub
@@ -5040,6 +5191,16 @@ class NostrClient(GObject.Object):
         logs the rejecting relay and retries the event on any candidate relay not
         yet tried; publish-result fires only once every candidate has answered
         (or the 30s sweep expires the entry)."""
+        # RELAYCFG-R5 (spec §4): the sync-confidence line reads the OK for the
+        # NEWEST published 10002 only — an ack for a superseded list must not
+        # roll the line back. Placed before the pending guard: the id match is
+        # sufficient evidence even if the entry already settled elsewhere.
+        if event_id and event_id == getattr(self, "_relay_list_event_id", None):
+            self.relay_list_last_publish = {"ts": int(time.time()), "ok": bool(accepted)}
+            try:
+                self.save_config()
+            except Exception:
+                traceback.print_exc()
         pending = self.pending_publishes.get(event_id)
         if not pending:
             return
@@ -5289,6 +5450,13 @@ class NostrClient(GObject.Object):
             "tags": tags,
             "content": "",
         }
+        # R5: remember the newest published 10002 id so the OK handler can
+        # settle relay_list_last_publish for exactly this event (the id is
+        # sig-independent — compute before signing/dispatch).
+        try:
+            self._relay_list_event_id = gnostr.nostr_utils.compute_event_id(event)
+        except Exception:
+            self._relay_list_event_id = None
         self._dispatch_signed(event, "Relay list")
 
     def follow_user(self, target_pubkey):

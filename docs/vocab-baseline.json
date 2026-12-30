@@ -139,6 +139,41 @@
    "file": "src/gnostr/dialogs.py",
    "literal": "Off parks the relay: kept, never connected"
   },
+  "relay_sync_status_synced": {
+   "file": null,
+   "technical": "Relay list synced \u00b7 published {ago}",
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
+  },
+  "relay_sync_status_pending": {
+   "file": null,
+   "technical": "Publish pending (offline)",
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
+  },
+  "relay_sync_status_syncing": {
+   "file": null,
+   "technical": "Syncing\u2026",
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
+  },
+  "relay_sync_status_conflicts": {
+   "file": null,
+   "technical": "{n} conflicts \u2014 review below",
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
+  },
+  "relay_conflict_section_title": {
+   "file": null,
+   "technical": "Sync conflicts",
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
+  },
+  "relay_conflict_keep": {
+   "file": null,
+   "technical": "Keep mine",
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
+  },
+  "relay_conflict_accept": {
+   "file": null,
+   "technical": "Accept relay",
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
+  },
   "zap_budget_row": {
    "file": "src/gnostr/dialogs.py",
    "literal": "Monthly zap budget (sats)"
@@ -589,7 +624,7 @@
    "EOSE",
    "CLOSED"
   ],
-  "friendly_forms_scanned": 125,
+  "friendly_forms_scanned": 139,
   "parenthetical_mentions_allowed": [
    {
     "key": "net_status",
