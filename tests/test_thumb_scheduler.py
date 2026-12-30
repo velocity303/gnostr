@@ -231,7 +231,10 @@ def test_reader_wires_scheduler_per_scroll_window():
     src = _read("ui/articles_page.py")
     assert "ThumbScheduler(scroll)" in src  # one per reader scroll window
     assert 'connect("map"' in src and "note_scroll()" in src  # one sweep on map
-    assert "sched.register(card)" in src  # cards register at build time
+    # S6 lifted the block builder to module-level render_blocks; the reader
+    # hands its scheduler through the thumb_scheduler kwarg.
+    assert "thumb_scheduler.register(card)" in src  # cards register at build
+    assert 'thumb_scheduler=getattr(self, "_thumb_scheduler", None)' in src
 
 
 def test_image_loader_thumb_budget_wiring():
