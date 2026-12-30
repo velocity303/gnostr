@@ -698,6 +698,7 @@ class FakeLongformClient:
     # (house pattern from test_relay_usage_economy.py — instance attributes
     # would NOT bind self and the calls lose a positional arg).
     request_once = _bound("request_once")
+    _persist_published_article = _bound("_persist_published_article")
     subscribe = _bound("subscribe")
     open_article_section = _bound("open_article_section")
     close_article_section = _bound("close_article_section")
@@ -1372,6 +1373,29 @@ class TestDraftPublishFlow:
         assert c.publish_draft_article(template, DRAFT_WRAP_ID) is False
         assert not c.tracked
         assert not any(r.published for r in c.active_relays.values())
+
+    def test_publish_persists_article_to_local_db(self):
+        """§5.4 precondition (lfcompose-v1): the compose-window collision
+        check reads the LOCAL db, so an accepted publish must save the
+        signed 30023 immediately — the relay echo only arrives through the
+        opt-in Articles section sub, which may never open."""
+        c = self._client()
+        saved = []
+        c.db = types.SimpleNamespace(save_event=saved.append)
+        entry = _c4_draft_entry()
+        template = longform.build_article_from_draft(entry, DRAFTER_PUB)
+        assert c.publish_draft_article(template, DRAFT_WRAP_ID) is True
+        assert len(saved) == 1
+        assert saved[0]["kind"] == 30023 and verify_event_sig(saved[0])
+
+    def test_failed_publish_persists_nothing(self):
+        c = self._client(publish_ok=False)
+        saved = []
+        c.db = types.SimpleNamespace(save_event=saved.append)
+        entry = _c4_draft_entry()
+        template = longform.build_article_from_draft(entry, DRAFTER_PUB)
+        assert c.publish_draft_article(template, DRAFT_WRAP_ID) is False
+        assert saved == []
 
     def test_publish_bunker_signs_article_and_deletion_on_worker(self):
         c = self._client()
