@@ -1780,13 +1780,10 @@ class MainWindow(Adw.ApplicationWindow):
             if self.pub_key:
                 following = set(self.db.get_following_list(self.pub_key) or [])
                 if following:
-                    # Capped evidence scan: the newest 100 stored articles
-                    # prove "follows at least one 30023 author" at P1 scale
-                    # (the section itself pages at 30 per relays).
-                    for row in self.db.get_feed_kind(30023, limit=100) or []:
-                        if row.get("pubkey") in following:
-                            show = True
-                            break
+                    # Author-scoped probe, NOT a capped newest-N scan:
+                    # stranger-flood 30023s bury followed-author evidence
+                    # below any fixed cut (live miss 2026-12-29).
+                    show = self.db.has_kind_from_authors(30023, following)
         except Exception:
             pass
         try:
@@ -1846,13 +1843,9 @@ class MainWindow(Adw.ApplicationWindow):
             if self.pub_key:
                 following = set(self.db.get_following_list(self.pub_key) or [])
                 if following:
-                    # Capped evidence scan (same 100-row budget as articles):
-                    # newest stored 9041s prove "follows at least one goal
-                    # author" at P3 scale.
-                    for row in self.db.get_feed_kind(9041, limit=100) or []:
-                        if row.get("pubkey") in following:
-                            show = True
-                            break
+                    # Author-scoped probe (same flood-blindness fix as the
+                    # articles gate): never a capped newest-N scan.
+                    show = self.db.has_kind_from_authors(9041, following)
         except Exception:
             pass
         try:

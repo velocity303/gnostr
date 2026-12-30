@@ -913,26 +913,27 @@ def test_sidebar_articles_row_hidden_until_revealed():
 
 
 def test_gate_reveals_only_when_followed_author_has_article():
-    """MainWindow._refresh_articles_row: reveal iff follows ∩ stored 30023
-    authors is non-empty — DB evidence only, capped scan, never raises."""
+    """MainWindow._refresh_articles_row: reveal iff the DB holds a 30023
+    from a followed author (author-scoped probe, never a capped global
+    scan) — DB evidence only, never raises."""
     refresh = _class_method(_MAIN, "MainWindow", "_refresh_articles_row",
                             dict(_NS))
 
-    # Followed author has an article -> revealed (capped evidence scan).
+    # Followed author has an article -> revealed (author-scoped probe).
     fake = MagicMock()
     fake.pub_key = SELF
     fake.db.get_following_list.return_value = [PUB]
-    fake.db.get_feed_kind.return_value = [{"pubkey": PUB, "kind": 30023}]
+    fake.db.has_kind_from_authors.return_value = True
     refresh(fake)
-    fake.db.get_feed_kind.assert_called_once_with(30023, limit=100)
+    fake.db.has_kind_from_authors.assert_called_once_with(30023, {PUB})
     fake.sidebar.set_articles_visible.assert_called_once_with(True)
 
-    # Following nobody -> hidden, and the events scan is skipped entirely.
+    # Following nobody -> hidden, and the events probe is skipped entirely.
     fake2 = MagicMock()
     fake2.pub_key = SELF
     fake2.db.get_following_list.return_value = []
     refresh(fake2)
-    fake2.db.get_feed_kind.assert_not_called()
+    fake2.db.has_kind_from_authors.assert_not_called()
     fake2.sidebar.set_articles_visible.assert_called_once_with(False)
 
     # Not logged in -> hidden, no DB touching of the following list.
@@ -946,7 +947,7 @@ def test_gate_reveals_only_when_followed_author_has_article():
     fake4 = MagicMock()
     fake4.pub_key = SELF
     fake4.db.get_following_list.return_value = ["e" * 64]
-    fake4.db.get_feed_kind.return_value = [{"pubkey": PUB}]
+    fake4.db.has_kind_from_authors.return_value = False
     refresh(fake4)
     fake4.sidebar.set_articles_visible.assert_called_once_with(False)
 

@@ -1635,6 +1635,28 @@ class Database:
             machine_sql=machine_sql,
         )
 
+    def has_kind_from_authors(self, kind, pubkeys):
+        """Gate evidence probe: does the DB hold at least one event of
+        `kind` authored by ANY of `pubkeys`? One indexed query, no cap.
+
+        The sidebar section gates (Articles/Goals) must NOT use a capped
+        newest-N global scan: on a busy relay set, stranger-flood events
+        fill the newest rows and bury the followed authors' evidence, so
+        the gate never opens even though the DB proves it should (observed
+        live 2026-12-29: 970 stored 30023s, followed-author hits existed
+        but all sat below the newest-100 cut)."""
+        if not self.conn or not pubkeys:
+            return False
+        with self.lock:
+            cursor = self.conn.cursor()
+            marks = ",".join("?" * len(pubkeys))
+            cursor.execute(
+                f"SELECT 1 FROM events WHERE kind = ? AND pubkey IN ({marks})"
+                " LIMIT 1",
+                (kind, *pubkeys),
+            )
+            return cursor.fetchone() is not None
+
     def get_feed_kind(
         self, kind, limit=50, before=None, after=None, pubkey=None, machine_sql=""
     ):
