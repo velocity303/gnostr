@@ -353,7 +353,12 @@ def test_move_relay_entry_republishes_10002():
     ]
     c = FakeClient(entries)
     assert c.move_relay_entry("wss://b.example", -1) is True
-    assert c.relay_entries[0]["url"] == "wss://b.example"
+    # R4: order materializes into relay_order (container untouched).
+    assert c.relay_order == ["wss://b.example", "wss://a.example"]
+    assert [e["url"] for e in c._effective_relay_entries()] == [
+        "wss://b.example",
+        "wss://a.example",
+    ]
     assert c.scheduled, "reorder must schedule a debounced 10002 re-publish"
     assert ("relay-list-updated",) in c.emitted
 

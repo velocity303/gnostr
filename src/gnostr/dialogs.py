@@ -502,9 +502,15 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             {"url": u, "roles": [], "enabled": True}
             for u in sorted(list(self.client.relay_urls))
         ]
-        for entry in items:
+        for idx, entry in enumerate(items):
             url = entry["url"]
             row = self._build_relay_row(url, entry, proxy_enabled, tor_reachable)
+            # R4: the rendered list IS the unified order — the first row has
+            # nothing above to move into and the last nothing below.
+            w = self.relay_rows.get(url)
+            if w:
+                w["up"].set_sensitive(idx > 0)
+                w["down"].set_sensitive(idx < len(items) - 1)
             if url in open_urls:
                 row.set_expanded(True)
             self.relay_group.add(row)
@@ -655,6 +661,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         down.set_size_request(44, 44)
         down.connect("clicked", lambda b, u=url: self.client.move_relay_entry(u, 1))
         row.add_suffix(down)
+        # R4: refresh() insensitivities up on the first row / down on the
+        # last; the buttons are kept on every row so positions stay aligned.
+        self.relay_rows[url]["up"] = up
+        self.relay_rows[url]["down"] = down
         rm = Gtk.Button(
             icon_name="user-trash-symbolic",
             css_classes=["destructor"],

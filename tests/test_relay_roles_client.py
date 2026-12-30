@@ -404,9 +404,20 @@ def test_parking_persists_and_closes_connection():
 def test_move_relay_entry_persists_order():
     c = _client_with_entries()
     assert c.move_relay_entry(BOTH_R, -1) is True
-    after = [e["url"] for e in c.relay_entries]
+    # R4: order materializes into relay_order over the effective view;
+    # the container keeps membership only (pre-move order untouched).
+    after = [e["url"] for e in c._effective_relay_entries()]
     assert after == [READ_R, BOTH_R, WRITE_R, DM_R, PARK_R]
-    assert [e["url"] for e in _persisted(c)["relay_entries"]] == after
+    assert c.relay_order == after
+    persisted = _persisted(c)
+    assert [e["url"] for e in persisted["relay_entries"]] == [
+        READ_R,
+        WRITE_R,
+        BOTH_R,
+        DM_R,
+        PARK_R,
+    ]
+    assert persisted["relay_order"] == after
     # clamped moves are no-ops
     assert c.move_relay_entry(after[0], -1) is False
 
