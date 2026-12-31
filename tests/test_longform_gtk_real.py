@@ -55,8 +55,9 @@ cannot catch widget-level failures — the FLX1 bug class):
      the receipts dialog; the zap action appears only when the feed gate
      passes (signed in, not my own article, zapable profile) and hands
      exactly one start_zap with the (id, 30023) event pointer; a >500-char
-     body paints at the house collapse cap with a flat 44px 'Show more' that
-     expands in place and then disappears. A draft reader has no zap line.
+     body paints FULL from the first frame — no collapse cap, no 'Show
+     more' (ART-WIDTH 2026-12-31: a reader opened from the list is a
+     document request). A draft reader has no zap line.
   9. No GTK error/critical log records during the run.
 
 Standalone run (NOT under the pytest suite — conftest mocks gi):
@@ -537,15 +538,18 @@ def main():
     check("no zap action when the cached profile is not zapable",
           page_plain.zap_btn is None)
 
-    # Body collapse (brief §2.2.7): deterministic 500-char house cap, cut on
-    # the SOURCE markdown, flat 44px 'Show more'.
+    # Body (ART-WIDTH 2026-12-31): the reader paints the FULL source
+    # markdown from the first frame — no collapse cap, no 'Show more'
+    # (a reader opened from the list is a document request; the collapse
+    # row stays for short-form only — thread hero via util/collapse.py,
+    # untouched).
     long_body = "\n\n".join(
         "paragraph %d mentions **alpha** and https://example.com/x%d" % (i, i)
         for i in range(24))
     long_ev = dict(_article_fixture("https://img.example/cover.png"))
     long_ev["content"] = long_body
     long_card = longform.parse_article_event(long_ev)
-    check("long-body fixture parses past the cap",
+    check("long-body fixture parses past the old 500-char cap",
           long_card is not None and len(long_card.markdown) > 500,
           repr(len(long_card.markdown)))
     page_long = articles_page.ArticleReaderPage(
@@ -556,47 +560,21 @@ def main():
           repr(len(body_labels)))
     if body_labels:
         shown = body_labels[0].get_text()
-        check("body collapses at the cap (tail hidden + ellipsis)",
-              "paragraph 23" not in shown and shown.endswith("…"),
+        check("body renders the FULL text from the start (tail visible)",
+              "paragraph 23" in shown and not shown.endswith("…"),
               repr(shown[-40:]))
-        # The cap is SOFT: safe_truncate stops at a token boundary it can no
-        # longer afford, so the kept text is just under 500 chars and the cut
-        # lands mid-paragraph, not at a heading/section boundary ("brutal"
-        # would hard-cut at exactly 500 and slice tokens). NB the painted text
-        # is a little shorter than the source cut: markup stripping removes
-        # the ** emphasis markers and GTK collapses the blank-line runs.
-        check("collapse cap is soft, not brutal (kept whole tokens, cap "
-              "budget spent)", 420 <= len(shown) <= 500, repr(len(shown)))
-        trimmed = shown[:-1]
-        urls = [w for w in trimmed.split() if w.startswith("https://")]
-        check("cut never splits a URL (each shown URL is whole)",
-              bool(urls) and all(w in long_body for w in urls),
-              repr(urls[-2:]))
-        check("cut never leaves an orphan ** emphasis marker",
-              shown.count("**") % 2 == 0, repr(shown.count("**")))
         check("body text keeps normal weight (never dim-label)",
               not body_labels[0].has_css_class("dim-label"),
               repr(body_labels[0].get_css_classes()))
-    toggles = [n for n in _collect(page_long, lambda n: isinstance(n, Gtk.Button))
-               if n.get_label() == "Show more"]
-    check("flat 'Show more' at the 44 px touch height",
-          len(toggles) == 1 and toggles[0].has_css_class("flat")
-          and toggles[0].get_size_request()[1] == 44,
-          repr([(n.get_label(), n.get_size_request()) for n in toggles]))
-    if toggles:
-        _click(toggles[0])
-        expanded = [n for n in _collect(page_long, lambda n: isinstance(n, Gtk.Label))
-                    if (n.get_text() or "").startswith("paragraph 0")]
-        check("Show more rebuilds the body blocks with the full text",
-              len(expanded) == 1 and "paragraph 23" in expanded[0].get_text()
-              and not expanded[0].get_text().endswith("…"),
-              repr([len(n.get_text() or "") for n in expanded]))
-        check("toggle removes itself after expanding (one-way per page)",
-              page_long.body_toggle is None and toggles[0].get_parent() is None
-              and not [n for n in _collect(page_long,
-                                           lambda n: isinstance(n, Gtk.Button))
-                       if n.get_label() == "Show more"])
-    check("short body renders no collapse toggle", page.body_toggle is None)
+    long_toggles = [n for n in _collect(page_long,
+                                        lambda n: isinstance(n, Gtk.Button))
+                    if n.get_label() == "Show more"]
+    check("no 'Show more' toggle anywhere in the long reader",
+          long_toggles == [],
+          repr([n.get_label() for n in long_toggles]))
+    check("short body renders whole with no toggle either",
+          not [n for n in _collect(page, lambda n: isinstance(n, Gtk.Button))
+               if n.get_label() == "Show more"])
 
     # 4. Comments thread: offline paint + merged dedup (2 unique ids).
     check("offline comment row paints", "cached comment" in texts)

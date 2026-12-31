@@ -14,9 +14,9 @@ crashes on a real GObject). Under real Gtk4 this harness asserts:
      browser on the host), and a failed launch surfaces a window toast.
   6. Q2 policy: a generic-service URL renders NO card, just a plain
      linkified label.
-  7. G13 contract intact across the collapse toggle: the "Show more"
-     rebuild keeps the card, and the phone build (360 px) still audits
-     ZERO min-width offenders before and after the rebuild.
+  7. G13 contract on the FULL build: the reader paints the whole body
+     from the first frame (ART-WIDTH 2026-12-31 — no collapse toggle),
+     and the phone build (360 px) audits ZERO min-width offenders.
 
 Standalone run (NOT under the pytest suite — conftest mocks gi):
     xvfb-run -a python3 tests/test_link_card_gtk_real.py
@@ -87,7 +87,7 @@ from gnostr.util.width_audit import walk_min_widths  # noqa: E402
 PUB = "b" * 64
 YT = "https://youtu.be/dQw4w9WgXcQ"
 GENERIC = "https://example.org/post"
-FILLER = "Filler paragraph that keeps the article past the collapse cap. " * 12
+FILLER = "Filler paragraph that keeps the article well past the old cap. " * 12
 
 # Spy on the launcher BEFORE any card is clicked: the card must ask
 # Gtk.UriLauncher for the RAW url (never a spawned xdg-open, never the
@@ -203,7 +203,7 @@ def main():
     toasts = []
 
     # -- 1-4, 7: the Done-when vector — a standalone youtu.be line in a
-    # COLLAPSED build (content past the 500-char cap), phone allocation.
+    # FULL build (content past the old 500-char cap), phone allocation.
     page = _page(
         "Intro paragraph.\n\n"
         + YT
@@ -215,11 +215,20 @@ def main():
         toasts,
     )
     check(
-        "collapsed build: content really exceeds the collapse cap",
-        page._body_collapsed and page.body_toggle is not None,
+        "full build: content really exceeds the old 500-char cap",
+        len(page._full_markdown) > 500,
+        repr(len(page._full_markdown)),
     )
     check(
-        "collapsed phone build audits ZERO min-width offenders at 360",
+        "full build renders the whole body — no collapse toggle",
+        not [
+            n
+            for n in _collect(page, lambda n: isinstance(n, Gtk.Button))
+            if n.get_label() == "Show more"
+        ],
+    )
+    check(
+        "phone build audits ZERO min-width offenders at 360",
         not list(walk_min_widths(page, 360)),
         repr(list(walk_min_widths(page, 360))[:4]),
     )
@@ -300,18 +309,14 @@ def main():
         repr([lbl.get_text() for lbl in generic_labels][:2]),
     )
 
-    # -- 7. collapse toggle rebuild keeps the card (G13 contract intact)
-    page.body_toggle.emit("clicked")
-    after = _cards(page)
-    check("Show-more rebuild keeps the .link-card", len(after) == 1, repr(len(after)))
-    if after:
-        check(
-            "rebuilt card keeps its service pill",
-            _texts(after[0])[:1] == ["YouTube"],
-            repr(_texts(after[0])),
-        )
+    # -- 7. full build keeps the card and audits clean (G13 contract)
     check(
-        "expanded phone build audits ZERO min-width offenders at 360",
+        "the full build keeps the .link-card",
+        len(_cards(page)) == 1,
+        repr(len(_cards(page))),
+    )
+    check(
+        "full phone build audits ZERO min-width offenders at 360",
         not list(walk_min_widths(page, 360)),
         repr(list(walk_min_widths(page, 360))[:4]),
     )
