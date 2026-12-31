@@ -650,6 +650,7 @@ class NostrRelay(GObject.Object):
         on_eose=None,
         on_connect_error=None,
         on_sub_closed=None,
+        on_closed_any=None,
         on_sub_limit=None,
         sign_auth=None,
     ):
@@ -667,6 +668,11 @@ class NostrRelay(GObject.Object):
         # cannot be re-opened — the client turns it into the subscribe-failed
         # signal. Default no-op keeps every older caller unchanged.
         self.on_sub_closed = on_sub_closed or (lambda *a: None)
+        # longform-fanin-fix: called as on_closed_any(sub_id, url) for EVERY
+        # CLOSED frame (refusal or idle sweep), live or snapshot. The longform
+        # one-shot fan-in counts a CLOSED relay as answered so one refusing
+        # relay cannot force the fetch to the timeout backstop.
+        self.on_closed_any = on_closed_any
         self.ws = None
         self.is_connected = False
         self.sub_id = None
@@ -913,6 +919,13 @@ class NostrRelay(GObject.Object):
                     if w:
                         w.pop(sub_id, None)
                     self.handle_sub_closed(sub_id, reason)
+                    # longform-fanin-fix: a CLOSED is that relay's terminal
+                    # answer for the sub — feed the longform fan-in (which
+                    # guards unknown/settled subs itself) so a refusal or
+                    # idle sweep counts instead of burning the 12 s backstop.
+                    cb_any = getattr(self, "on_closed_any", None)
+                    if cb_any:
+                        cb_any(sub_id, self.url)
                 elif d[0] == "NOTICE":
                     print(f"NOTICE [{self.url}]: {d[1]}")
                     # NIP-42 §1: a NOTICE starting 'Challenge: ' carries the
@@ -3991,6 +4004,9 @@ class NostrClient(GObject.Object):
             # tor-state / tor-ws-proxy suites predate the hook and pass None
             # -> the relay's no-op default keeps their assertions intact.
             on_sub_closed=getattr(self, "_handle_sub_closed", None),
+            # longform-fanin-fix: every CLOSED (live or snapshot) feeds the
+            # longform one-shot fan-in so a refusing relay counts as answered.
+            on_closed_any=getattr(self, "_handle_longform_closed", None),
             # req-budget-v1 §6: sub_limit surfacing (a 'too many concurrent
             # REQs' NOTICE, a local budget drop, or a §4.3 parked event).
             # Throttled per relay per 10 min in _on_sub_limit. getattr guard
@@ -7683,7 +7699,18 @@ class NostrClient(GObject.Object):
             "address": address,
             "active_sub": sub_id,
             "phase": "primary",
-            "relay_count": len(relays),
+            # longform-fanin-fix: fan-in counts only CONNECTED read relays —
+            # a disconnected one never EOSEs and would force the whole fetch
+            # to the timeout backstop (live miss 2026-12-31). No attribute
+            # (ast fakes) falls back to the old full-set count.
+            "relay_count": (
+                sum(
+                    1
+                    for r in relays.values()
+                    if getattr(r, "is_connected", False)
+                )
+                or len(relays)
+            ),
             "phase_seen": set(),
             "events": [],
             "event_ids": set(),
@@ -7816,7 +7843,18 @@ class NostrClient(GObject.Object):
             "author_pk": author_pk,
             "phase": "primary",
             "active_sub": sub_id,
-            "relay_count": len(relays),
+            # longform-fanin-fix: fan-in counts only CONNECTED read relays —
+            # a disconnected one never EOSEs and would force the whole fetch
+            # to the timeout backstop (live miss 2026-12-31). No attribute
+            # (ast fakes) falls back to the old full-set count.
+            "relay_count": (
+                sum(
+                    1
+                    for r in relays.values()
+                    if getattr(r, "is_connected", False)
+                )
+                or len(relays)
+            ),
             "phase_seen": set(),
             "events": [],
             "event_ids": set(),
@@ -7856,7 +7894,18 @@ class NostrClient(GObject.Object):
             "author_pk": my_pub,
             "active_sub": sub_id,
             "phase": "primary",
-            "relay_count": len(relays),
+            # longform-fanin-fix: fan-in counts only CONNECTED read relays —
+            # a disconnected one never EOSEs and would force the whole fetch
+            # to the timeout backstop (live miss 2026-12-31). No attribute
+            # (ast fakes) falls back to the old full-set count.
+            "relay_count": (
+                sum(
+                    1
+                    for r in relays.values()
+                    if getattr(r, "is_connected", False)
+                )
+                or len(relays)
+            ),
             "phase_seen": set(),
             "events": [],
             "event_ids": set(),
@@ -7893,7 +7942,18 @@ class NostrClient(GObject.Object):
             "author_pk": pk,
             "active_sub": sub_id,
             "phase": "primary",
-            "relay_count": len(relays),
+            # longform-fanin-fix: fan-in counts only CONNECTED read relays —
+            # a disconnected one never EOSEs and would force the whole fetch
+            # to the timeout backstop (live miss 2026-12-31). No attribute
+            # (ast fakes) falls back to the old full-set count.
+            "relay_count": (
+                sum(
+                    1
+                    for r in relays.values()
+                    if getattr(r, "is_connected", False)
+                )
+                or len(relays)
+            ),
             "phase_seen": set(),
             "events": [],
             "event_ids": set(),
@@ -7933,7 +7993,18 @@ class NostrClient(GObject.Object):
             "authors": set(pks),
             "active_sub": sub_id,
             "phase": "primary",
-            "relay_count": len(relays),
+            # longform-fanin-fix: fan-in counts only CONNECTED read relays —
+            # a disconnected one never EOSEs and would force the whole fetch
+            # to the timeout backstop (live miss 2026-12-31). No attribute
+            # (ast fakes) falls back to the old full-set count.
+            "relay_count": (
+                sum(
+                    1
+                    for r in relays.values()
+                    if getattr(r, "is_connected", False)
+                )
+                or len(relays)
+            ),
             "phase_seen": set(),
             "events": [],
             "event_ids": set(),
@@ -7977,6 +8048,9 @@ class NostrClient(GObject.Object):
                 ):
                     st["event_ids"].add(ev_id)
                     st["events"].append(dict(ev))
+                    # longform-fanin-fix: arrival clock for the drain quiet
+                    # window (see _longform_settle_drained).
+                    st["last_note_ms"] = time.monotonic()
                     if relay_url:
                         st.setdefault("seen_relays", set()).add(relay_url)
             elif (
@@ -7987,6 +8061,9 @@ class NostrClient(GObject.Object):
                 if ev.get("pubkey") == st["author_pk"]:
                     st["event_ids"].add(ev_id)
                     st["events"].append(dict(ev))
+                    # longform-fanin-fix: arrival clock for the drain quiet
+                    # window (see _longform_settle_drained).
+                    st["last_note_ms"] = time.monotonic()
                     # C4 attribution: a draft FOUND on relay X proves X hosts
                     # it — publish supersede + delete fan to these relays.
                     if relay_url:
@@ -8000,6 +8077,9 @@ class NostrClient(GObject.Object):
                 if gnostr_goals.event_goal_address(ev) == st["address"]:
                     st["event_ids"].add(ev_id)
                     st["events"].append(dict(ev))
+                    # longform-fanin-fix: arrival clock for the drain quiet
+                    # window (see _longform_settle_drained).
+                    st["last_note_ms"] = time.monotonic()
             elif (
                 kind == gnostr_longform.KIND_ARTICLE
                 and st["kind"] in ("author_articles", "tracked_articles")
@@ -8015,6 +8095,17 @@ class NostrClient(GObject.Object):
                 if ok:
                     st["event_ids"].add(ev_id)
                     st["events"].append(dict(ev))
+                    # longform-fanin-fix: arrival clock for the drain quiet
+                    # window (see _longform_settle_drained).
+                    st["last_note_ms"] = time.monotonic()
+
+    def _handle_longform_closed(self, sub_id, relay_url):
+        """longform-fanin-fix: a CLOSED naming an in-flight longform snapshot
+        sub is that relay's terminal answer (refusal, sweep, or post-EOSE
+        cleanup). Count it in the fan-in exactly like its EOSE would; the
+        _longform_eose guards (unknown sub / settled / stale phase) make this
+        a no-op for everything else."""
+        self._longform_eose(sub_id, relay_url)
 
     def _longform_eose(self, sub_id, relay_url):
         """EOSE fan-in branch (called from _handle_eose). Only the fetch's
@@ -8053,6 +8144,23 @@ class NostrClient(GObject.Object):
         st = (getattr(self, "_longform_fetches", None) or {}).get(sub_id)
         if st is None or st.get("settled"):
             return False
+        # longform-fanin-fix: quiet window. A cold relay (or one mid-AUTH)
+        # can EOSE while its slowest matching events are still in flight —
+        # the verify-pending check alone passes at 0 while those frames sit
+        # unread on the socket, and they used to arrive post-settle and get
+        # dropped (live miss 2026-12-31: first author fetch 10/14 articles).
+        # Hold the settle until no new capture for this sub for 400 ms,
+        # inside the same bounded grace as the verify drain.
+        last = st.get("last_note_ms")
+        if (
+            last is not None
+            and (time.monotonic() - last) * 1000.0 < 400.0
+            and _grace > 0
+        ):
+            GLib.timeout_add(
+                50, lambda: self._longform_settle_drained(sub_id, _grace - 1)
+            )
+            return False
         if getattr(self, "_verify_pending", 0) > 0 and _grace > 0:
             GLib.timeout_add(
                 50, lambda: self._longform_settle_drained(sub_id, _grace - 1)
@@ -8073,7 +8181,15 @@ class NostrClient(GObject.Object):
             st["phase"] = "fallback"
             st["active_sub"] = fb_sub
             st["phase_seen"] = set()
-            st["relay_count"] = max(1, len(self._read_relays()))
+            _fb_relays = self._read_relays()
+            st["relay_count"] = (
+                sum(
+                    1
+                    for r in _fb_relays.values()
+                    if getattr(r, "is_connected", False)
+                )
+                or max(1, len(_fb_relays))
+            )
             self._longform_fetches[fb_sub] = st
             self._arm_longform_timeout(fb_sub)
             self.request_once(

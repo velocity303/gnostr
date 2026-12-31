@@ -13,7 +13,7 @@ duplicate capture, dedupe/newest-first, concurrent join, empty-input
 short-circuits), and the Tracked add-entry npub/hex decode path.
 """
 
-from test_longform import A_PUB, B_PUB, FakeLongformClient, _bound
+from test_longform import A_PUB, B_PUB, FakeLongformClient, _bound, _CLIENT_PATH
 from test_longform_ui import _ARTICLES, _class_method
 
 from gnostr import longform, nostr_utils
@@ -38,6 +38,7 @@ class AuthorshipClient(FakeLongformClient):
 
     fetch_articles_by_author = _bound("fetch_articles_by_author")
     fetch_articles_tracked = _bound("fetch_articles_tracked")
+    _handle_longform_closed = _bound("_handle_longform_closed")
 
 
 # --- data layer: filter shapes -------------------------------------------------
@@ -235,3 +236,90 @@ class TestParseAuthorInput:
         assert _parse_author_input("not-a-key") is None
         assert _parse_author_input("npub1invalid") is None
         assert _parse_author_input("deadbeef") is None  # short hex
+
+
+class TestFanInConnectedCount:
+    """longform-fanin-fix: EOSE fan-in counts only connected relays, a CLOSED
+    counts as that relay's terminal answer, and the page deadline stays above
+    the client backstop. Live miss 2026-12-31: one dead read relay (or one
+    still connecting after an account switch) forced EVERY author/tracked
+    fetch to the 12 s timeout, the page raced it at 14 s, and the late result
+    was dropped — empty Articles / My Posts lists with no logged error."""
+
+    def _fetch(self, c, pk=A_PUB):
+        calls = []
+        c.fetch_articles_by_author(pk, lambda cards, meta: calls.append((cards, meta)))
+        return calls
+
+    def test_disconnected_relay_excluded_from_fanin(self):
+        c = AuthorshipClient()
+        c.active_relays["wss://r0.example"].is_connected = True
+        c.active_relays["wss://r1.example"].is_connected = False
+        calls = self._fetch(c)
+        sub_id = longform.author_articles_sub_id(A_PUB)
+        assert c._longform_fetches[sub_id]["relay_count"] == 1
+        c._longform_eose(sub_id, "wss://r0.example")
+        assert len(calls) == 1  # settled without waiting for the dead relay
+
+    def test_no_flag_falls_back_to_full_count(self):
+        # ast fakes carry no is_connected attribute: the old full-set
+        # semantics must survive unchanged.
+        c = AuthorshipClient()
+        calls = self._fetch(c)
+        sub_id = longform.author_articles_sub_id(A_PUB)
+        assert c._longform_fetches[sub_id]["relay_count"] == 2
+        c._longform_eose(sub_id, "wss://r0.example")
+        assert calls == []
+        c._longform_eose(sub_id, "wss://r1.example")
+        assert len(calls) == 1
+
+    def test_closed_counts_as_fanin_answer(self):
+        c = AuthorshipClient()
+        calls = self._fetch(c)
+        sub_id = longform.author_articles_sub_id(A_PUB)
+        c._handle_longform_closed(sub_id, "wss://r0.example")
+        assert calls == []
+        c._handle_longform_closed(sub_id, "wss://r1.example")
+        assert len(calls) == 1
+
+    def test_closed_for_unknown_sub_is_noop(self):
+        c = AuthorshipClient()
+        self._fetch(c)
+        c._handle_longform_closed("unrelated-sub", "wss://r0.example")
+
+    def test_page_deadline_exceeds_client_backstop(self):
+        import ast
+
+        def _const(path, name):
+            tree = ast.parse(open(path).read())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign):
+                    for t in node.targets:
+                        if isinstance(t, ast.Name) and t.id == name:
+                            return ast.literal_eval(node.value)
+            raise AssertionError(f"{name} not found in {path}")
+
+        client_ms = _const(_CLIENT_PATH, "LONGFORM_FETCH_TIMEOUT_MS")
+        page_ms = _const(_ARTICLES, "AUTHOR_FETCH_DEADLINE_MS")
+        assert page_ms > client_ms
+
+
+def test_drain_quiet_window_wired():
+    """longform-fanin-fix source guard: the settle drain must hold until the
+    capture stream goes quiet (400 ms), not just until _verify_pending hits
+    0 — cold relays EOSE while slow events are still in flight and the late
+    frames were dropped post-settle."""
+    import ast
+
+    src = open(_CLIENT_PATH).read()
+    tree = ast.parse(src)
+    note = next(
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef) and n.name == "_longform_note"
+    )
+    drain = next(
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.FunctionDef) and n.name == "_longform_settle_drained"
+    )
+    assert "last_note_ms" in ast.dump(note)
+    assert "last_note_ms" in ast.dump(drain)
