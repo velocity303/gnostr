@@ -105,8 +105,24 @@ class Sidebar(Gtk.Box):
         self.dm_badge.hide()
         self.rows["messages"].add_suffix(self.dm_badge)
 
-        self.append(self.menu_list)
-        self.append(Gtk.Box(vexpand=True))
+        # GNOSTR-SIDEBAR-SCROLL: with Articles/Goals revealed the row list
+        # exceeds the Librem 5's height (1080x1440), so the pinned bottom
+        # widgets (account button, footer) were clipped off-screen. The nav
+        # list lives in a ScrolledWindow: hscroll NEVER, vscroll AUTOMATIC
+        # (desktop shows no scrollbar chrome until the list actually
+        # overflows). Touch drag + kinetic scrolling is native to
+        # GtkScrolledWindow (built-in GtkTouchScrollGesture; kinetic is on
+        # by default). GtkListBox is NOT GtkScrollable in GTK4 (GTK3 was),
+        # so ScrolledWindow auto-wraps it in a GtkViewport — transparent for
+        # row styling and reveal-gating (verified tier-2). vexpand replaces the old spacer Box: the
+        # scroll region absorbs slack, keeping the account button and
+        # status footer pinned at the bottom exactly as before.
+        self.nav_scroll = Gtk.ScrolledWindow()
+        self.nav_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.nav_scroll.set_hexpand(True)
+        self.nav_scroll.set_vexpand(True)
+        self.nav_scroll.set_child(self.menu_list)
+        self.append(self.nav_scroll)
 
         # Account switcher (multi-account-switching-v1 §E): the signed-in
         # identity as a MenuButton above the footer. The popover lists every
