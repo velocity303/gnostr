@@ -205,7 +205,11 @@ class Sidebar(Gtk.Box):
         _relay_ov.add_overlay(self.relay_badge)
         self.relay_button.set_child(_relay_ov)
         self.relay_popover = Gtk.Popover()
-        self.relay_popover.set_child(Gtk.Box())
+        # GNOSTR-RELAYSTATUS-FIX: seed the popover with the healthy row so it
+        # can never open blank — an empty Gtk.Box was the default until the
+        # first status refresh landed, and any refresh miss left the user
+        # clicking an empty panel.
+        self._rebuild_relay_popover([])
         self.relay_button.set_popover(self.relay_popover)
         self.status_row.append(self.relay_button)
         # Logout (tux Q3): a real button (not a bare icon), visually

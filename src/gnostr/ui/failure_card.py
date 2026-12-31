@@ -11,6 +11,12 @@ adds no strings of its own beyond the widget skeleton. compose_lines() is a
 module-level pure function so tier-1 tests can exercise the exact assembly
 the card paints without constructing GTK (under the mock-gi harness the
 class body below is skipped, but module-level defs stay real).
+
+GNOSTR-RELAYSTATUS-FIX narrowed that doctrine for recurring connection/sync
+noise: a device backlog with no live failure no longer paints this card (it
+rides the sidebar relay-status indicator instead). The card stays reserved for
+genuine one-shot failures — the user's own action was refused, or signing or
+saving itself failed.
 """
 
 import gi
@@ -166,13 +172,13 @@ class FailureCard(Gtk.Box):
                 self.set_visible(False)
             return
         if not self._active_failure:
-            # Device still holds signed events from earlier rounds (e.g. after
-            # a restart): surface them the same way a live failure surfaces.
-            self._kind = "publish"
-            headline, body, state = fc.compose_lines(
-                "Post", "", kind="publish", queued=count
-            )
-            self._paint(headline, body, state, self._frames)
+            # GNOSTR-RELAYSTATUS-FIX: a device backlog with no live failure is
+            # recurring CONNECTION noise (posts waiting because no sync server
+            # answered). It used to paint this card on every auto-retry round,
+            # which is exactly the window-disrupting popup the relay-status
+            # work removes — the status-bar indicator carries waiting posts
+            # now, so the card stays hidden until a genuine one-shot failure.
+            return
 
     def dismiss_for(self, event_id):
         """An accepted publish settles exactly the failure it belongs to."""
