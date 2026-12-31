@@ -39,7 +39,13 @@ Core application layer — GTK4 window, app lifecycle, Nostr client wiring, and 
   `ARTICLE_FEED_LIMIT`, comment fetch 100/relay + 200 fallback). Client hooks
   (`open_article_section`/`fetch_article_comments`/`fetch_drafts`/`fetch_articles_by_author`/`fetch_articles_tracked`/
   `publish_draft_article` — kind-5 supersede ONLY after the 30023 OK-ack —
-  /`delete_draft`) live in client.py. Canonical event vectors pinned byte-exact in
+  /`delete_draft`) live in client.py. One-shot fan-in (longform-fanin-fix):
+  EOSE counts only CONNECTED read relays (a dead one never EOSEs and pinned
+  every fetch to the 12 s backstop), CLOSED counts as that relay's answer
+  (`on_closed_any` → `_handle_longform_closed`), and the settle drain holds a
+  400 ms capture-quiet window before delivering. Page deadlines in
+  articles_page.py (20 s) must stay ABOVE `LONGFORM_FETCH_TIMEOUT_MS` (12 s).
+  Tests: TestFanInConnectedCount in test_longform_authorship.py. Canonical event vectors pinned byte-exact in
   tests. Listed in `src/gnostr/meson.build` install_data. Tests:
   tests/test_longform.py + test_longform_ui.py + test_longform_authorship.py + test_longform_gtk_real.py.
 - `profile_nips.py` — profile NIP helpers (NIP-05 verify, NIP-39 identities, NIP-58 badges, LUD-16)
