@@ -9,7 +9,8 @@ re-publish) are ast-extracted onto a FakeClient (same harness as
 test_relay_roles_client.py).
 
 Covers the acceptance items owned by this card:
-- four pages Account / Relays / Media / Network (tux Q4 pick)
+- pages Account / Relays / Media / Wallet / Network (tux Q4 pick) + the
+  SETUX-C1 Content filters hub registered as page 2 (settings-ux-v1 §3)
 - role switches live INSIDE the per-relay expander; row suffixes are
   up/down/remove only (tux Q1)
 - reorder buttons call client.move_relay_entry with -1/+1
@@ -57,10 +58,11 @@ def _method(name, cls=None):
     )
 
 
-# -- page structure (tux Q4: Account / Relays / Media / Network) -------------
+# -- page structure (tux Q4: Account / Relays / Media / Network; + SETUX-C1
+#    Content filters hub as page 2) ------------------------------------------
 
 
-def test_four_pages_in_order():
+def test_pages_in_order():
     src = ast.unparse(_method("__init__"))
     # ast.unparse normalizes string quotes to single
     for title in ("Account", "Media", "Network"):
@@ -77,6 +79,15 @@ def test_four_pages_in_order():
         )
         for t in ("Account", "Relays", "Media", "Network")
     ]
+    # SETUX-C1 (settings-ux-v1 §3): the filters hub is page 2 — its builder
+    # (which self.add()s the page) runs between the Account and Relays adds;
+    # C2 adds Display + About on top of this.
+    filters_at = src.index("self._build_content_filters_page()")
+    assert (
+        src.index("self.add(self.account_page)")
+        < filters_at
+        < src.index("self.add(self.relays_page)")
+    ), "Content filters page must be registered between Account and Relays"
     assert order == sorted(order), "pages must be added in Account..Network order"
 
 
@@ -90,7 +101,9 @@ def test_page_ids_match_contract():
     got = tuple(e.value for e in ids.value.elts)
     # zaps-payments-v1 §3.2 LOCKS a dedicated Wallet page between Media and
     # Network (spec line: "Wallet UI surface: LOCKED").
-    assert got == ("account", "relays", "media", "wallet", "network")
+    # SETUX-C1 (settings-ux-v1 §3): "filters" is page 2 — the #260 hub plus
+    # the five groups migrated off Network; C2 appends Display + About.
+    assert got == ("account", "filters", "relays", "media", "wallet", "network")
 
 
 def test_groups_live_on_the_right_pages():
@@ -99,6 +112,18 @@ def test_groups_live_on_the_right_pages():
     assert "self._build_wallet_group(self.wallet_page)" in src
     assert "self._build_proxy_group(self.network_page)" in src
     assert "self._build_tor_group(self.network_page)" in src
+    # SETUX-C1 (settings-ux-v1 §4 R1): the five content-filter groups moved
+    # Network -> Content filters (layout-only; wiring preserved) and must
+    # not be left behind on the Network page.
+    for call in (
+        "self._build_muting_group(self.filters_page)",
+        "self._build_feed_filter_group(self.filters_page)",
+        "self._build_trust_group(self.filters_page)",
+        "self._build_shield_group(self.filters_page)",
+        "self._build_friend_bridge_group(self.filters_page)",
+    ):
+        assert call in src, call
+        assert call.replace("filters_page", "network_page") not in src, call
 
 
 def test_account_page_has_sync_and_key_backup():
