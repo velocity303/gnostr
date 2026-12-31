@@ -947,6 +947,59 @@ class MainWindow(Adw.ApplicationWindow):
         else:
             self._on_startup_key(None)
 
+    # -- GNOSTR-DEVICEHOOK: test-only navigation hook -----------------------
+    # Armed only from GnostrApp.do_activate when the hidden --open-page /
+    # --dump-page flags (or GNOSTR_TEST_DUMP_PAGE) are set; production runs
+    # never call arm_test_hook. The tick waits for auto-login to land the
+    # app view (the keyring read is async), then navigates once via the
+    # same menu-row path a tap would use, then prints the visible page id
+    # so a remote harness can verify which page is showing.
+
+    def arm_test_hook(self, open_page, dump_page):
+        """Poll for the app view, then dispatch/dump exactly once.
+
+        Polls on a short timeout instead of hooking the login tail so the
+        login flow stays untouched. Gives up navigating after 20 s: a
+        logged-out device just dumps "login" so the harness sees why
+        nothing opened."""
+        self._hook_open_page = open_page
+        self._hook_dump_page = dump_page
+        self._hook_deadline = time.monotonic() + 20.0
+        GLib.timeout_add(150, self._test_hook_tick)
+
+    def _test_hook_tick(self):
+        on_app = self.main_stack.get_visible_child_name() == "app"
+        if not on_app and time.monotonic() < self._hook_deadline:
+            return True
+        if on_app and self._hook_open_page:
+            self.test_open_page(self._hook_open_page)
+        if self._hook_dump_page:
+            print(f"GNOSTR_TEST_PAGE {self.test_page_id()}", flush=True)
+        return False
+
+    def test_open_page(self, page):
+        """Navigate like a menu-row tap: reuses on_menu_selected so the
+        hook can never drift from the real tap path."""
+        if page == "menu":
+            # Collapsed (phone) layout: sidebar becomes the visible pane.
+            # On wide layouts both panes show anyway.
+            self.split_view.set_show_content(False)
+        elif page == "feed":
+            self.on_menu_selected("following")
+        elif page == "global":
+            self.on_menu_selected("global")
+
+    def test_page_id(self):
+        """Visible-page id for the remote harness (GNOSTR-DEVICEHOOK)."""
+        name = self.main_stack.get_visible_child_name()
+        if name != "app":
+            return name
+        if not self.split_view.get_show_content():
+            return "menu"
+        if self.content_nav.get_visible_page() is self.feed_view:
+            return self.active_feed_type
+        return "app"
+
     def _refresh_saved_accounts(self):
         """Login-page saved-account list (spec §E): every registry account
         gets a one-tap unlock row (avatar + display name, npub stub
@@ -3141,6 +3194,11 @@ class MainWindow(Adw.ApplicationWindow):
 
 
 class GnostrApp(Adw.Application):
+    # GNOSTR-DEVICEHOOK defaults; main() overwrites both from the hidden
+    # CLI flags (see parse_test_hook_args). Production runs never set them.
+    _test_open_page = None
+    _test_dump_page = False
+
     def __init__(self, **kwargs):
         super().__init__(
             application_id="tech.livingonlinux.gnostr",
@@ -3260,11 +3318,69 @@ class GnostrApp(Adw.Application):
             win = MainWindow(application=self)
         debug_resize.install(win)
         win.present()
+        # GNOSTR-DEVICEHOOK: arm the test-only navigation hook (inert
+        # unless the hidden flags were parsed out of argv in main()).
+        if self._test_open_page or self._test_dump_page:
+            win.arm_test_hook(self._test_open_page, self._test_dump_page)
+
+
+# GNOSTR-DEVICEHOOK: test-only navigation hook (tests/test_devicehook.py).
+# The Librem 5 rig cannot inject touch (the PureOS kernel silently drops
+# ABS_MT_POSITION writes, uinput virtual touchscreens are never hotplugged,
+# and this GTK build exposes no usable ATK actions), so on-device gates
+# drive navigation through these hidden flags instead of taps. They are
+# stripped from argv before GApplication sees them and are completely inert
+# when absent — zero production behavior change.
+TEST_HOOK_PAGES = ("menu", "feed", "global")
+
+
+def parse_test_hook_args(argv):
+    """Pull --open-page <menu|feed|global> and --dump-page out of argv.
+
+    Returns (open_page, dump_page, cleaned_argv) with the flags removed so
+    GApplication never rejects them as unknown options. GNOSTR_TEST_DUMP_PAGE=1
+    is the env companion for --dump-page. An unknown page name disables the
+    hook with a stderr warning — silently showing the wrong page is worse
+    than showing none."""
+    open_page = None
+    dump_page = os.environ.get("GNOSTR_TEST_DUMP_PAGE", "") == "1"
+    rest = list(argv[1:])
+    cleaned = list(argv[:1])
+    i = 0
+    while i < len(rest):
+        arg = rest[i]
+        if arg == "--open-page" and i + 1 < len(rest):
+            open_page = rest[i + 1]
+            i += 2
+            continue
+        if arg.startswith("--open-page="):
+            open_page = arg.split("=", 1)[1]
+            i += 1
+            continue
+        if arg == "--dump-page":
+            dump_page = True
+            i += 1
+            continue
+        cleaned.append(arg)
+        i += 1
+    if open_page is not None and open_page not in TEST_HOOK_PAGES:
+        print(
+            "gnost: unknown --open-page %r (use: %s)"
+            % (open_page, ", ".join(TEST_HOOK_PAGES)),
+            file=sys.stderr,
+        )
+        open_page = None
+    return open_page, dump_page, cleaned
 
 
 def main(version):
+    # GNOSTR-DEVICEHOOK: strip the test-only flags before GApplication
+    # rejects them (inert no-op when absent — see parse_test_hook_args).
+    open_page, dump_page, argv = parse_test_hook_args(sys.argv)
     app = GnostrApp()
-    return app.run(sys.argv)
+    app._test_open_page = open_page
+    app._test_dump_page = dump_page
+    return app.run(argv)
 
 
 if __name__ == "__main__":
