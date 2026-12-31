@@ -5460,6 +5460,13 @@ class NostrClient(GObject.Object):
         if not self._can_sign() or not self.my_pubkey:
             return False
         following = self.db.get_following_list(self.my_pubkey)
+        if not following:
+            # A replaceable kind-3 with zero p-tags WIPES the account's contact
+            # list on every relay (observed 2026-12-30: an empty-list push
+            # during a diagnostics session silently blanked 'My Feed' on all
+            # devices). Only explicit follow/unfollow intent may clear it.
+            self._log_relay("contacts publish refused: DB has 0 follows")
+            return False
         self._publish_contact_list(following, label="Contacts")
         return True
 
@@ -5473,6 +5480,13 @@ class NostrClient(GObject.Object):
             self._log_relay("follow-sync skipped: no keys")
             return False
         following = self.db.get_following_list(self.my_pubkey)
+        if not following:
+            self._log_relay(
+                "follow-sync refused: DB has 0 follows — refusing to publish an "
+                "empty contact list (kind-3 is replaceable; this would wipe the "
+                "relay-side list). Pull first (fetch contacts) or follow someone."
+            )
+            return False
         self._log_relay(f"follow-sync: pushing {len(following)} follows")
         self._publish_contact_list(following, label="Follow Sync")
         return True
@@ -5637,6 +5651,18 @@ class NostrClient(GObject.Object):
         A pre-P1 client (fake gnostr without the sentinel, or a db without the
         list-state seams) keeps the historical single-event behavior."""
         following = list(following)
+        # CENTRAL empty-list guard: kind-3 is replaceable, so publishing an
+        # empty list silently WIPES the account's contact list on every relay
+        # (observed 2026-12-30: an empty push blanked 'My Feed' on all
+        # devices). Only explicit user follow/unfollow actions may clear the
+        # list; sync/pack paths must never publish empty, whatever the DB
+        # momentarily holds (e.g. before the startup kind-3 pull lands).
+        if not following and label not in ("Follow", "Unfollow", "Friend add"):
+            self._log_relay(
+                f"kind-3 refused ({label}): empty follow list would wipe the "
+                "relay-side contact list"
+            )
+            return False
         sentinel = getattr(gnostr, "relay_sentinel", None)
         planner = getattr(gnostr, "nip51", None)
         prior_d = getattr(self.db, "get_list_shard_d_tags", None)
