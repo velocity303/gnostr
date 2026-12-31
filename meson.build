@@ -481,6 +481,15 @@ if xvfb_run.found() and gtk_python.found()
   test('test_status_longpress_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_status_longpress_gtk_real.py'],
     timeout: 120)
+  # GNOSTR-SIDEBAR-SCROLL: real-GTK sidebar scroll harness — the nav list in
+  # a real ScrolledWindow: fit case (no scroll range at 720 px) + forced
+  # overflow (account button pinned, every visible row reachable by scrolling
+  # the real vadjustment). Needs a >=768-tall xvfb screen or the 720 px
+  # window clamps to the display.
+  test('test_sidebar_scroll_gtk_real', xvfb_run,
+    args: ['-a', '-s', '-screen 0 1024x768x24', gtk_python,
+           meson.project_source_root() / 'tests/test_sidebar_scroll_gtk_real.py'],
+    timeout: 120)
 endif
   test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)
   test('test_event_explain', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_event_explain.py'], env: test_env, timeout: 120)
