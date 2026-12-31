@@ -24,6 +24,7 @@ from gi.repository import Gtk, Adw, GLib, Gdk, GdkPixbuf, Pango, Gst, GstApp, Gi
 
 from . import nostr_utils
 from . import proxy_opener
+from . import video_policy
 from . import media_resolver
 from . import video_probe
 from . import proxy_env
@@ -1339,8 +1340,21 @@ def _youtube_cache_dir():
     return os.path.join(GLib.get_user_cache_dir(), "gnostr", "yt")
 
 
+def _last_stderr_line(stderr):
+    """VID-CODEC: short human reason from yt-dlp stderr (last non-empty line)."""
+    if not stderr:
+        return ""
+    lines = [ln.strip() for ln in str(stderr).splitlines() if ln.strip()]
+    return lines[-1][:120] if lines else ""
+
+
 def _youtube_download(url):
-    """Mux a YouTube video locally with yt-dlp; return a file:// URI or None.
+    """Mux a YouTube video locally with yt-dlp.
+
+    VID-CODEC: returns ``(local_uri, failure_reason)`` — exactly one is
+    non-None. The reason is a short human string (timeout / yt-dlp
+    stderr last line) surfaced as a toast at the play site; the old
+    silent print-and-None left phone users with no diagnosis.
 
     YouTube retired combined A/V progressive streams (Oct 2026): the old
     `best[ext=mp4]` selector resolves a URL that 403s at fetch time, and the
@@ -1362,7 +1376,10 @@ def _youtube_download(url):
             "--no-progress",
             "--no-playlist",
             "-f",
-            "bv*[height<=720]+ba/b[height<=720]/b",
+            # VID-CODEC: ranked from the runtime codec probe (video_policy),
+            # not a hardcoded height cap — the old selector resolved AV1
+            # 720p that Cortex-A53 has no hardware decode for.
+            video_policy.selector(),
             "-o",
             os.path.join(out_dir, "%(id)s.%(ext)s"),
         ]
@@ -1376,13 +1393,30 @@ def _youtube_download(url):
             if dl_proxy:
                 cmd += ["--proxy", dl_proxy]
         cmd.append(url)
-        subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=True,
-        )
+        try:
+            subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=300,
+                check=True,
+            )
+        except subprocess.TimeoutExpired:
+            reason = "yt-dlp timed out after 300s"
+        except subprocess.CalledProcessError as exc:
+            reason = (
+                _last_stderr_line(getattr(exc, "stderr", ""))
+                or f"yt-dlp exited {exc.returncode}"
+            )
+        except Exception as exc:
+            reason = str(exc) or exc.__class__.__name__
+        else:
+            reason = None
+        if reason is not None:
+            # VID-CODEC: keep the console line, but now the reason also
+            # travels back to the play site as a toast (was silent).
+            print(f"Failed to download YouTube video: {reason}")
+            return None, reason
         files = sorted(
             (
                 os.path.join(out_dir, f)
@@ -1398,11 +1432,13 @@ def _youtube_download(url):
             except OSError:
                 pass
         if not files:
-            return None
-        return Gio.File.new_for_path(files[0]).get_uri()
+            return None, "yt-dlp produced no media file"
+        return Gio.File.new_for_path(files[0]).get_uri(), None
     except Exception as e:
+        # Setup/cleanup failures (cache dir, listdir) — rare, but the
+        # reason still travels to the play site instead of vanishing.
         print(f"Failed to download YouTube video: {e}")
-        return None
+        return None, str(e) or e.__class__.__name__
 
 
 # IMGZOOM: fullscreen viewer texture cap (mirrors GNOSTR_VIDEO_CAP for video
@@ -1984,6 +2020,15 @@ class VideoPlayer:
     _pending = set()  # in-flight futures; drain_for_test() waits on these
     _pending_lock = threading.Lock()
     _CACHE_MAX = 6  # tear down decoders once they scroll far out of view
+    # VID-CODEC: main-thread callback receiving a short failure reason when
+    # a YouTube download/mux fails (installed by MainWindow to raise a
+    # toast). None = no reporter (tests, headless).
+    _error_reporter = None
+
+    @staticmethod
+    def set_error_reporter(fn):
+        """Install the failure-reason callback (VID-CODEC toast path)."""
+        VideoPlayer._error_reporter = fn
 
     @staticmethod
     def _submit(fn, *args):
@@ -2101,8 +2146,14 @@ class VideoPlayer:
     @staticmethod
     def _prepare_youtube(url, callback, original_url, autoplay):
         """Worker-thread step: download+mux, then hand off to the main loop."""
-        local_uri = _youtube_download(url)
+        local_uri, reason = _youtube_download(url)
         if local_uri is None:
+            # VID-CODEC: surface the short reason (timeout / yt-dlp stderr
+            # last line) on the main loop before the None callback — the
+            # failure used to be invisible to the user.
+            reporter = VideoPlayer._error_reporter
+            if reporter is not None:
+                GLib.idle_add(reporter, reason or "download failed")
             GLib.idle_add(callback, None)
             return
         # VID-FLX1-FREEZE: submit straight to the executor (thread-safe);

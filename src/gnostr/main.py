@@ -10,7 +10,7 @@ import gi
 
 import gnostr
 
-from . import failure_copy, media_resolver, proxy_env, vocab
+from . import failure_copy, media_resolver, proxy_env, video_policy, vocab
 from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
@@ -79,6 +79,17 @@ class MainWindow(Adw.ApplicationWindow):
 
         self.db = Database()
         self.client = NostrClient(self.db)
+        # VID-CODEC: one-shot runtime codec probe (cached in the client_state
+        # kv store under the runtime-signature key); the yt-dlp format chain
+        # is built from the ranked policy. Never blocks startup — the
+        # renderer falls back to a lazy in-memory probe if this fails.
+        # Gst.init already ran in do_activate before this window exists.
+        try:
+            video_policy.init(kv_get=self.db._kv_get, kv_set=self.db._kv_set)
+        except Exception as e:
+            print(f"video_policy init failed: {e}")
+        # VID-CODEC: play-site toast for yt-dlp/mux failures (was silent).
+        VideoPlayer.set_error_reporter(self._video_error_toast)
         # NIP-29 groups (spec nipw-communities-v1 §4): persistence behind the
         # groups-enabled GSettings flag (default TRUE — the feature is
         # additive; flag-off leaves no groups tables touched).
@@ -1554,6 +1565,15 @@ class MainWindow(Adw.ApplicationWindow):
         except Exception:
             pass
         self.toast_overlay.add_toast(toast)
+
+    def _video_error_toast(self, reason):
+        """VID-CODEC: play-site toast for yt-dlp/mux failures (was silent).
+
+        Installed as VideoPlayer._error_reporter; invoked on the main loop
+        via GLib.idle_add with a short reason (timeout / stderr last line).
+        add_toast clamps the title for the 540 px FLX1 viewport.
+        """
+        self.add_toast(Adw.Toast(title=f"Video failed: {reason}"))
 
     def on_dm_unreachable(self, client, peer_pk, event_id):
         # Spec docs/specs/nip44-nip17-dms.md 'Relay targeting' step 3: the
