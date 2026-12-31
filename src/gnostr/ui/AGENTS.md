@@ -39,7 +39,17 @@ GTK widget components — all reusable UI elements for displaying Nostr data. Ea
   draft composer). The Articles headerbar 'Drafts' button carries
   `.suggested-action`; libadwaita flattens headerbar buttons, so the accent is
   re-asserted by a `headerbar button.suggested-action` rule in main.py's app CSS
-  (named theme colors only — DRAFTS-ACCENT; guarded in test_longform_ui.py). Listed in `src/gnostr/ui/meson.build` install_data. Tests: tier-1
+  (named theme colors only — DRAFTS-ACCENT; guarded in test_longform_ui.py).
+  AuthorArticlesPage (longform-authorship): one-shot 30023 list for one author —
+  'My Posts' button in the Articles headerbar next to Drafts (insensitive while
+  signed out), the profile 'Articles' button in profile_view's back_row, or the
+  merged 'Tracked' feed when `tracked_list` is supplied (curated pubkeys; add row
+  accepts npub or hex via `nostr_utils.npub_to_hex`, per-author removal rows with
+  DB-profile avatar/name and npub fallback). Data arrives via
+  `client.fetch_articles_by_author`/`fetch_articles_tracked` (client re-verifies
+  `ev.pubkey` — relay authors filters are never trusted); rows open ArticleReaderPage.
+  The page never names GSettings — main.py injects the list and persists it under
+  the `tracked-authors` gschema key (`as`). Listed in `src/gnostr/ui/meson.build` install_data. Tests: tier-1
   tests/test_longform_ui.py + tier-2 real-GTK `tests/test_longform_gtk_real.py` (do
   not add GTK display mocking in tier-1, see §Local Contracts).
 
