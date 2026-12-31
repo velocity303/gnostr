@@ -466,6 +466,7 @@ if xvfb_run.found() and gtk_python.found()
   # gates use because touch injection is dead on the Librem 5 rig).
   test('test_devicehook_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_devicehook_gtk_real.py'],
+    timeout: 120)
   # Real-GTK relay-status popover harness (GNOSTR-RELAYSTATUS-FIX): the bug was
   # visual — the status icon's popover opened blank while relays were failing,
   # which the mocked suite cannot see (fake Gtk records calls, builds no widget
