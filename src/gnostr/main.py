@@ -696,6 +696,80 @@ class MainWindow(Adw.ApplicationWindow):
         view = DraftsPage(self)
         self._push_page("Drafts", view)
 
+    def show_my_posts(self):
+        """Push the signed-in user's own published 30023 list."""
+        try:
+            from gnostr.ui.articles_page import AuthorArticlesPage
+        except ImportError:
+            from .ui.articles_page import AuthorArticlesPage
+
+        view = AuthorArticlesPage(self, self.pub_key, "My Posts")
+        self._push_page("My Posts", view)
+
+    def show_author_articles(self, pubkey):
+        """Push one author's published 30023 list (profile Articles entry)."""
+        try:
+            from gnostr.ui.articles_page import AuthorArticlesPage
+        except ImportError:
+            from .ui.articles_page import AuthorArticlesPage
+
+        view = AuthorArticlesPage(self, pubkey, "Articles")
+        self._push_page("Articles", view)
+
+    def show_tracked_articles(self):
+        """Push the curated tracked-author merged feed. The tracked list
+        is read here (MainWindow owns the GSettings key; the page never
+        names GSettings itself)."""
+        try:
+            from gnostr.ui.articles_page import AuthorArticlesPage
+        except ImportError:
+            from .ui.articles_page import AuthorArticlesPage
+
+        view = AuthorArticlesPage(
+            self, None, "Tracked", tracked_list=self.get_tracked_authors()
+        )
+        self._push_page("Tracked", view)
+
+    @staticmethod
+    def _tracked_settings():
+        """Gio.Settings for the app schema, or None when the compiled schema
+        is absent — a missing schema aborts GLib fatally, not catchable, so
+        probe first (same discipline as _groups_enabled)."""
+        try:
+            from gi.repository import Gio
+
+            source = Gio.SettingsSchemaSource.get_default()
+            if (
+                source is None
+                or source.lookup("tech.livingonlinux.gnostr", True) is None
+            ):
+                return None
+            return Gio.Settings.new("tech.livingonlinux.gnostr")
+        except Exception:
+            return None
+
+    def get_tracked_authors(self):
+        """Curated tracked pubkeys (GSettings string array, [] on any
+        failure — the Tracked page degrades to an empty list)."""
+        settings = self._tracked_settings()
+        if settings is None:
+            return []
+        try:
+            return [str(x) for x in (settings.get_strv("tracked-authors") or [])]
+        except Exception:
+            return []
+
+    def set_tracked_authors(self, pubkeys):
+        settings = self._tracked_settings()
+        if settings is None:
+            return
+        try:
+            settings.set_strv(
+                "tracked-authors", [str(x) for x in (pubkeys or [])]
+            )
+        except Exception:
+            pass
+
     def show_goals(self):
         """Open the opt-in Goals section (NIPW1123-P3, NIP-75 kind 9041).
 

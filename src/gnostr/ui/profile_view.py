@@ -73,6 +73,15 @@ class ProfileView(Adw.Bin):
             "clicked", lambda b: self.main_window.refresh_profile(self.pubkey)
         )
         back_row.append(btn_refresh)
+        # Longform authorship: this author's published 30023 list
+        # (AuthorArticlesPage via the shared main-window push helper).
+        btn_articles = Gtk.Button(label="Articles", css_classes=["flat"])
+        btn_articles.set_tooltip_text("Long-form articles by this author")
+        btn_articles.connect(
+            "clicked",
+            lambda b: self.main_window.show_author_articles(self.pubkey),
+        )
+        back_row.append(btn_articles)
         # Toolbar row lives at the top of the layout (upper-left), not inside the
         # centered header, so back/refresh align with the app header.
         self.layout.append(back_row)
