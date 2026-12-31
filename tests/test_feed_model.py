@@ -440,3 +440,62 @@ class TestBidirectionalRepull:
         # 'added' = ids actually prepended from the page; p5 came from the
         # live buffer (promotion), so it's excluded
         assert added == ["p1", "p2", "p3"]
+
+
+class TestMutedPagePagination:
+    """A wall of shield-muted posts at the feed top must not render the
+    feed blank (personal-device bug, 2026-12-30): a muted page is
+    invisible but NOT empty — load_first keeps paging past all-hidden
+    pages, and the cursor survives an all-hidden scan so load_older can
+    continue."""
+
+    @staticmethod
+    def _muted(row):
+        return bool(row.get("muted"))
+
+    def test_load_first_pages_past_all_muted_page(self):
+        db, calls = _db([
+            [_mk("m%d" % i, 300 - i, muted=True) for i in range(3)],
+            [_mk("v1", 200), _mk("v2", 199), _mk("v3", 198)],
+        ])
+        m = FeedModel(owner_pubkey="me", database=db, page_size=3,
+                      mute_filter=self._muted)
+        ids = m.load_first()
+        assert ids == ["v1", "v2", "v3"]
+        assert len(calls) == 2
+        assert m.at_top is True
+
+    def test_short_visible_page_marks_exhausted(self):
+        db, _ = _db([
+            [_mk("m%d" % i, 300 - i, muted=True) for i in range(3)],
+            [_mk("v1", 200)],
+        ])
+        m = FeedModel(owner_pubkey="me", database=db, page_size=3,
+                      mute_filter=self._muted)
+        assert m.load_first() == ["v1"]
+        assert m.exhausted is True
+
+    def test_all_hidden_wall_keeps_raw_cursor_and_paginates(self):
+        # A wall of hidden posts longer than the retry budget: the window
+        # stays empty, but the raw cursor must survive so scrolling keeps
+        # paging instead of dying on a None cursor.
+        pages = [
+            [_mk("m%03d" % (p * 3 + i), 999 - (p * 3 + i), muted=True)
+             for i in range(3)]
+            for p in range(FeedModel._FIRST_PAGE_RETRY)
+        ]
+        pages.append([_mk("v1", 100), _mk("v2", 99), _mk("v3", 98)])
+        db, _ = _db(pages)
+        m = FeedModel(owner_pubkey="me", database=db, page_size=3,
+                      mute_filter=self._muted)
+        assert m.load_first() == []
+        assert m.cursor is not None
+        assert m.exhausted is False
+        assert m.load_older() == ["v1", "v2", "v3"]
+
+    def test_no_mute_filter_unchanged_single_page(self):
+        db, calls = _db([[_mk("a", 3), _mk("b", 2), _mk("c", 1)]])
+        m = FeedModel(owner_pubkey="me", database=db, page_size=3)
+        assert m.load_first() == ["a", "b", "c"]
+        assert len(calls) == 1
+        assert m.exhausted is False

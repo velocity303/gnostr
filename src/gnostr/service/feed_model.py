@@ -92,22 +92,52 @@ class FeedModel:
         self.exhausted = True
         self.at_top = False
 
+    #: How many source pages load_first may scan when the shield filter
+    #: hides whole pages (see load_first). Bounds the DB work per open.
+    _FIRST_PAGE_RETRY = 10
+
     def load_first(self):
         """Fetch and install the first (newest) page.
 
         Any buffered live events are implicitly superseded by the fresh
         page. Returns the window's event ids, newest first.
+
+        A shield-muted page is invisible but NOT empty: when a whole page
+        is hidden the fetch continues (bounded by _FIRST_PAGE_RETRY) so a
+        wall of muted posts at the top cannot render the feed blank. The
+        raw last-fetched key is kept as the cursor fallback so pagination
+        survives an all-hidden first scan.
         """
         self.reset()
-        rows = self.source.page(self.page_size)
-        for row in rows:
-            self._append_window(row)
+        raw = None
+        exhausted = False
+        rows: list = []
+        for _ in range(self._FIRST_PAGE_RETRY):
+            rows = self.source.page(self.page_size, before=raw)
+            if not rows:
+                exhausted = True
+                break
+            last = rows[-1]
+            raw = (last["created_at"], last["id"])
+            for row in rows:
+                self._append_window(row)
+            if self.event_ids:
+                exhausted = len(rows) < self.page_size
+                break
+            if len(rows) < self.page_size:
+                exhausted = True
+                break
+        else:
+            exhausted = len(rows) < self.page_size
         # Initial page: the viewport is at the TOP (newest), so bounding
         # evicts the OLDEST overflow — the newest posts are always shown.
         # We hold the newest known posts either way, so we are at the top.
         self._bound_window(end="oldest")
-        self.exhausted = len(rows) < self.page_size
-        self.cursor = self._tail_cursor()
+        self.exhausted = exhausted
+        tail = self._tail_cursor()
+        # All-hidden scan: window-derived cursor is None; keep the raw
+        # last-fetched key so load_older can page past hidden content.
+        self.cursor = tail if tail is not None else raw
         self.top_key = self._head_cursor()
         self.at_top = True
         return list(self.event_ids)
@@ -126,7 +156,14 @@ class FeedModel:
                 added.append(row["id"])
         if len(rows) < self.page_size:
             self.exhausted = True
-        self.cursor = self._tail_cursor()
+        tail = self._tail_cursor()
+        if tail is not None:
+            self.cursor = tail
+        elif rows:
+            # Whole page hidden: advance on the raw key so the next call
+            # pages past the hidden wall instead of refetching it.
+            last = rows[-1]
+            self.cursor = (last["created_at"], last["id"])
         # The top is unchanged by appending older posts, but the window
         # grew at the bottom — bound by evicting the NEWEST overflow (the
         # rows scrolled off the top when the user is near the bottom).
