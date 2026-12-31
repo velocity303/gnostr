@@ -435,6 +435,20 @@ def drafts_filter(self_pubkey: str, limit: int = DRAFT_FETCH_LIMIT) -> dict:
             "authors": [self_pubkey], "limit": limit}
 
 
+def author_articles_filter(pubkey: str, limit: int = ARTICLE_FEED_LIMIT) -> dict:
+    """One-shot author REQ: every kind-30023 from ONE author (My Posts /
+    profile Articles). Same shape as article_feed_filter plus the authors
+    pin — opened as its own one-shot, never on the live section sub."""
+    return {"kinds": [KIND_ARTICLE], "authors": [pubkey], "limit": limit}
+
+
+def tracked_articles_filter(pubkeys: list, limit: int = ARTICLE_FEED_LIMIT) -> dict:
+    """Merged-feed REQ for the curated tracked-author list (authors = the
+    user's tracked pubkeys). Callers must refuse the empty list upstream —
+    an empty `authors` would widen to the whole network."""
+    return {"kinds": [KIND_ARTICLE], "authors": list(pubkeys), "limit": limit}
+
+
 def parse_draft_event(ev, privkey_hex=None, self_pubkey_hex=None) -> DraftEntry | None:
     """Parse a kind-31234 draft wrap (or a legacy kind-30024 plaintext draft,
     flagged legacy=True — parse-side support only; the REQ still queries
@@ -703,6 +717,14 @@ def comments_sub_id(article_id: str, fallback: bool = False) -> str:
 
 def drafts_sub_id() -> str:
     return "longform_drafts"
+
+
+def author_articles_sub_id(pubkey: str) -> str:
+    return f"longform_auth_{pubkey[:16]}"
+
+
+def tracked_articles_sub_id() -> str:
+    return "longform_tracked"
 
 
 # --- shared tag helpers ------------------------------------------------------
