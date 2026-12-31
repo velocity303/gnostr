@@ -227,6 +227,18 @@ class Sidebar(Gtk.Box):
         self.logout_button.connect("clicked", self.on_logout_clicked)
         self.status_row.append(self.logout_button)
         self.append(self.status_row)
+        # STATUS-LONGPRESS: hover tooltips are unreachable on touch-only
+        # devices, so a long-press anywhere on the status cluster (tor /
+        # network glyphs, empty row space) opens a summary popover: network
+        # state, Tor, signer, relay health. The row's buttons (filter /
+        # relay / logout) consume their own presses, so the gesture never
+        # competes with them.
+        self._relay_issues = []
+        self._status_info_popover = Gtk.Popover()
+        self._status_info_popover.set_parent(self.status_row)
+        _status_long = Gtk.GestureLongPress.new()
+        _status_long.connect("pressed", self._on_status_long_press)
+        self.status_row.add_controller(_status_long)
 
     @staticmethod
     def _tor_icon_name():
@@ -330,6 +342,7 @@ class Sidebar(Gtk.Box):
         top-of-window relay-sync/failure toasts (GNOSTR-RELAYSTATUS).
         """
         issues = [i for i in (issues or []) if i]
+        self._relay_issues = issues
         warning = bool(issues)
         # Clear both state classes first (same discipline as update_status) so a
         # healthy glyph never keeps a stale warning color after recovery.
@@ -407,6 +420,61 @@ class Sidebar(Gtk.Box):
             publbl.set_text(f"Last publish: {pub}")
             row.append(publbl)
         return row
+
+    # --- STATUS-LONGPRESS: touch-reachable status summary -------------------
+
+    def _on_status_long_press(self, gesture, x, y):
+        self._rebuild_status_info_popover()
+        self._status_info_popover.popup()
+
+    def _rebuild_status_info_popover(self):
+        """Fresh summary on every open (same no-stale-data discipline as the
+        relay popover): network state, Tor, signer, relay health. Long hosts
+        wrap per the G13 wrap contract (WORD_CHAR + max_width_chars(1))."""
+        clamp = Adw.Clamp()
+        clamp.set_maximum_size(320)
+        clamp.set_orientation(Gtk.Orientation.HORIZONTAL)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        box.set_margin_top(10)
+        box.set_margin_bottom(10)
+        box.set_margin_start(12)
+        box.set_margin_end(12)
+
+        def _row(title, value, dim=True):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            t = Gtk.Label(label=title)
+            t.add_css_class("heading")
+            t.set_xalign(0)
+            row.append(t)
+            v = Gtk.Label(xalign=1)
+            v.set_wrap(True)
+            v.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            v.set_max_width_chars(1)
+            v.set_hexpand(True)
+            if dim:
+                v.add_css_class("dim-label")
+            v.set_text(str(value))
+            row.append(v)
+            return row
+
+        box.append(
+            _row("Network", self.status_icon.get_tooltip_text() or "unknown")
+        )
+        if self.tor_icon.get_visible():
+            box.append(_row("Tor", self.tor_icon.get_tooltip_text() or "active"))
+        if self.signer_row.get_visible():
+            box.append(_row("Signer", self.signer_row.get_subtitle() or ""))
+        issues = getattr(self, "_relay_issues", [])
+        if issues:
+            n = len(issues)
+            box.append(_row("Relays", f"{n} problem{'' if n == 1 else 's'}", dim=False))
+            for it in issues:
+                box.append(self._relay_issue_row(it))
+        else:
+            box.append(_row("Relays", "all connected"))
+        clamp.set_child(box)
+        self._status_info_popover.set_child(clamp)
+        clamp.show()
 
     def append_relay_log(self, line):
         """No-op shim (spec §C): the Relay Activity log moved to the

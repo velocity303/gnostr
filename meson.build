@@ -476,6 +476,11 @@ if xvfb_run.found() and gtk_python.found()
   test('test_relay_popover_gtk_real', xvfb_run,
     args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_relay_popover_gtk_real.py'],
     timeout: 120)
+  # STATUS-LONGPRESS: real-GTK footer status-row long-press summary popover
+  # (gesture attached to the row; healthy/degraded/recovered content trees).
+  test('test_status_longpress_gtk_real', xvfb_run,
+    args: ['-a', gtk_python, meson.project_source_root() / 'tests/test_status_longpress_gtk_real.py'],
+    timeout: 120)
 endif
   test('test_vocab_layer', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_vocab_layer.py'], env: test_env, timeout: 120)
   test('test_event_explain', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_event_explain.py'], env: test_env, timeout: 120)

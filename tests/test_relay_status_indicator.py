@@ -499,3 +499,22 @@ def test_relay_indicator_refresh_is_inert_without_sidebar():
         _MAIN_PATH, "MainWindow", "_refresh_relay_indicator", "_relay_issue_list"
     )
     ns["_refresh_relay_indicator"](win)  # no exception
+
+
+# --- STATUS-LONGPRESS: touch-reachable status summary -----------------------
+
+
+def test_status_longpress_wiring_source_contract():
+    """The footer status row carries a Gtk.GestureLongPress whose handler
+    rebuilds + pops the info popover, and set_relay_status caches the issues
+    the popover renders (mobile has no hover; this is the only path to the
+    tooltip info on touch-only devices)."""
+    src = _src(_SIDEBAR_PATH)
+    assert "Gtk.GestureLongPress.new()" in src
+    assert '_status_long.connect("pressed", self._on_status_long_press)' in src
+    assert "self.status_row.add_controller(_status_long)" in src
+    assert "self._status_info_popover.set_parent(self.status_row)" in src
+    # issues cached for the popover, filtered the same way as the glyph logic
+    assert "self._relay_issues = issues" in src
+    # popover rebuilt fresh on every press (no stale data)
+    assert "_rebuild_status_info_popover()" in src
