@@ -270,3 +270,50 @@ def test_fetch_contacts_skips_without_keys(client):
     fetch = _unbound("fetch_contacts")
     fetch(client)
     assert not client.subscribed
+
+
+# --- empty-contact-list guard (2026-12-30 follow-wipe incident) -------------
+
+
+def test_sync_followers_refuses_empty_db_list(client):
+    """An empty DB following list must NEVER be pushed: kind-3 is replaceable
+    and an empty event wipes the relay-side contact list (blanked My Feed on
+    every device of the account on 2026-12-30)."""
+    client.db.get_following_list.return_value = []
+    sync = _unbound("sync_followers")
+    assert sync(client) is False
+    assert not client.published
+    assert any("refused" in line and "0 follows" in line for line in client.relay_log)
+
+
+def test_publish_contacts_refuses_empty_db_list(client):
+    client.db.get_following_list.return_value = []
+    pub = _unbound("publish_contacts")
+    assert pub(client) is False
+    assert not client.published
+    assert any("refused" in line for line in client.relay_log)
+
+
+def test_publish_contact_list_central_guard_blocks_sync_labels(client):
+    """Central guard in _publish_contact_list: non-explicit labels may not
+    publish empty, even if a caller forgets its own check (covers interest-
+    pack remove and any future call site)."""
+    pcl = _unbound("_publish_contact_list")
+    before = len(client.relay_log)
+    assert pcl(client, [], "Interest pack remove") is False
+    assert not client.published
+    assert any("refused" in line for line in client.relay_log[before:])
+
+
+def test_unfollow_to_empty_still_publishes(client):
+    """Explicit user intent (unfollowing the LAST follow) is allowed to
+    publish an empty list — the guard only blocks automatic paths."""
+    dispatched = []
+    client._dispatch_signed = lambda ev, label, after=None: dispatched.append(
+        (ev, label)
+    ) or True
+    pcl = _unbound("_publish_contact_list")
+    # legacy path (no sentinel/planner on the fake) -> _dispatch_signed
+    assert pcl(client, [], "Unfollow") is not False
+    assert dispatched and dispatched[0][1] == "Unfollow"
+    assert dispatched[0][0]["kind"] == 3
