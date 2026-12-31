@@ -7435,6 +7435,7 @@ class NostrClient(GObject.Object):
                 if not signed:
                     return
                 if self._publish_comment_targets(signed, targets, "Draft article"):
+                    self._persist_published_article(signed)
                     self._supersede_draft(wrap_id, signed, backend=backend)
 
             threading.Thread(target=_worker, daemon=True).start()
@@ -7444,8 +7445,26 @@ class NostrClient(GObject.Object):
             return False
         ok = self._publish_comment_targets(signed, targets, "Draft article")
         if ok:
+            self._persist_published_article(signed)
             self._supersede_draft(wrap_id, signed)
         return ok
+
+    def _persist_published_article(self, signed):
+        """§5.4 precondition (lfcompose-v1): the compose-window collision
+        check reads the LOCAL db (db.get_event_by_a), but 30023s only reach
+        the db through the opt-in Articles section sub — an article
+        published moments ago would be invisible to the check and an
+        accidental overwrite would sail through unconfirmed. Persist the
+        accepted article immediately (Database.save_event takes the DB
+        lock, so the Bunker worker thread is safe). Non-fatal: the article
+        is already out even if the local write fails."""
+        db = getattr(self, "db", None)
+        if db is None:
+            return
+        try:
+            db.save_event(signed)
+        except Exception:
+            pass
 
     def save_draft(self, event, old_wrap_id=""):
         """LFCompose v1 S2 (spec lfcompose-v1 §4): persist an unsigned draft

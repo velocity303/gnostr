@@ -1387,6 +1387,10 @@ class DraftsPage(Gtk.Box):
         # works: signing goes through the Bunker worker). The predicate
         # lives on the client so this file never names key material (C4).
         btn_new.set_visible(self.client.has_local_key())
+        if not self.client.has_local_key():
+            btn_new.set_tooltip_text(
+                "Drafts need a local key — publishing still works"
+            )
         bar.append(btn_new)
         self.btn_new_draft = btn_new
         self.append(bar)
@@ -1555,6 +1559,10 @@ class DraftsPage(Gtk.Box):
             btn_edit.set_visible(
                 self._edit_available(entry, self.client.has_local_key())
             )
+            if not self.client.has_local_key():
+                btn_edit.set_tooltip_text(
+                    "Drafts need a local key — publishing still works"
+                )
             btn_pub = Gtk.Button(label="Publish")
             # NIPW-LFUX-3 + brief amendment A1 (card t_9ed68254): Publish is
             # the Drafts surface's single affirmative verb -> suggested-action,
