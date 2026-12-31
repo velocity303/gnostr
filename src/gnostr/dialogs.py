@@ -161,7 +161,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
     with its own horizontal scroll region (tux Q2). The last-used page is
     persisted via client.set_settings_page (AC6 / tux change 6)."""
 
-    PAGE_IDS = ("account", "relays", "media", "wallet", "network")
+    # settings-ux-v1 §3 page order (SETUX-C1): Content filters is page 2 —
+    # the #260 filters hub plus the five filter groups migrated off Network.
+    # C2 adds Display + About on top of this.
+    PAGE_IDS = ("account", "filters", "relays", "media", "wallet", "network")
 
     def __init__(self, nostr_client, parent_window):
         super().__init__()
@@ -176,8 +179,9 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.relay_rows = {}
         self._log_lines = collections.deque(maxlen=200)
 
-        # Four pages, kept as attributes so the AC6 page persistence can
-        # map page <-> id without a lookup table.
+        # Six pages (SETUX-C1), kept as attributes so the AC6 page
+        # persistence can map page <-> id without a lookup table
+        # (page_id + "_page").
         self.account_page = Adw.PreferencesPage(
             title="Account", icon_name="avatar-default-symbolic"
         )
@@ -194,6 +198,11 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             title="Network", icon_name="network-vpn-symbolic"
         )
         self.add(self.account_page)
+        # SETUX-C1 (settings-ux-v1 §3): the content-filters hub (#260) is
+        # page 2 — the builder self.add()s it here, between Account and
+        # Relays, and "filters" is now a PAGE_IDS entry so last-used-page
+        # persistence resolves it.
+        self._build_content_filters_page()
         self.add(self.relays_page)
         self.add(self.media_page)
         self.add(self.wallet_page)
@@ -208,12 +217,18 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self._build_wallet_group(self.wallet_page)
         self._build_proxy_group(self.network_page)
         self._build_tor_group(self.network_page)
-        self._build_trust_group(self.network_page)
-        self._build_shield_group(self.network_page)
-        self._build_content_filters_page()
-        self._build_friend_bridge_group(self.network_page)
-        self._build_muting_group(self.network_page)
-        self._build_feed_filter_group(self.network_page)  # GNOSTR-CWFILTER
+        # SETUX-C1 (settings-ux-v1 §4 R1): the five content-filter groups
+        # move to the Content filters page — layout-only move, every builder
+        # takes its page as a parameter so all callbacks/store wiring is
+        # preserved. Group order follows the spec: Muted users, Global feed
+        # filters, Trust Shield, Community Shield, Friend lists. Proxy +
+        # Tor & Privacy stay on Network (C2 slims it); Advanced (Show
+        # technical names) stays until C2's Display page.
+        self._build_muting_group(self.filters_page)
+        self._build_feed_filter_group(self.filters_page)  # GNOSTR-CWFILTER
+        self._build_trust_group(self.filters_page)
+        self._build_shield_group(self.filters_page)
+        self._build_friend_bridge_group(self.filters_page)
         self._build_advanced_group(self.network_page)
         self.refresh()
         self.client.connect("relay-list-updated", self.refresh)
@@ -1690,7 +1705,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         page = Adw.PreferencesPage(
             title="Content filters", icon_name="edit-clear-all-symbolic"
         )
-        self.content_filters_page = page
+        self.filters_page = page
         self.add(page)
 
         # --- Presets (same store + semantics as the wizard) ---
