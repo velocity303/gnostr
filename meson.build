@@ -105,6 +105,9 @@ if pytest_prog.found()
   test('test_video_decode_overlay', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_decode_overlay.py'], env: test_env, timeout: 120)
   test('test_video_viewport_pause', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_viewport_pause.py'], env: test_env, timeout: 120)
   test('test_video_perf_cap', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_video_perf_cap.py'], env: test_env, timeout: 120)
+  # YT-THUMB: YouTube poster in the feed video card — id extraction vectors,
+  # hqdefault-only guard, thumb-class load path (load_thumb/_thumb_get).
+  test('test_youtube_thumb', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_youtube_thumb.py'], env: test_env, timeout: 120)
   test('test_dm_relay_targeting', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_dm_relay_targeting.py'], env: test_env, timeout: 120)
   test('test_dm_protocol_hardening', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_dm_protocol_hardening.py'], env: test_env, timeout: 120)
   test('test_dm_recipient_view', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_dm_recipient_view.py'], env: test_env, timeout: 120)
