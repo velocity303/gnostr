@@ -39,7 +39,6 @@ import gnostr.longform as longform
 import gnostr.markup as markup
 import gnostr.nostr_utils as nostr_utils
 from gnostr import vocab
-from gnostr.util import collapse as collapse_util
 from gnostr.util import blocks as blocks_util
 from gnostr.util import bididir
 
@@ -131,10 +130,6 @@ _NS = {
     "Adw": MagicMock(),
     "Pango": MagicMock(),
     "time": time,
-    # Reader body collapse uses the house helper module (articles_page.py
-    # imports it as collapse_util; _READER_CAP reads DEFAULT_COLLAPSE_CHARS
-    # from it), so the standalone namespace must carry the real module.
-    "collapse_util": collapse_util,
     "blocks_util": blocks_util,
     # RTL base direction (MOBILE-ART-P1): _render_card/_render_page call
     # bididir.detect_base_direction — the real pure module, same reason.
@@ -398,29 +393,43 @@ def test_live_arrival_lands_in_pagination_window_top():
 
 
 def _fresh_gtk():
-    """Gtk stand-in whose Box/Label constructions return FRESH mocks that
-    remember their construction kwargs. The plain mock-gi Gtk.Box()/
+    """Gtk stand-in whose Box/Label/Button constructions return FRESH mocks
+    that remember their construction kwargs. The plain mock-gi Gtk.Box()/
     Gtk.Label() return_value is ONE auto-created mock reused by every call
     in the module, which collapses distinct widgets into a single shared
-    call log — per-widget assertions need fresh objects instead."""
+    call log — per-widget assertions need fresh objects instead.
+
+    The constructors are REAL CLASSES (ART-WIDTH 2026-12-31): product code
+    type-checks widgets with isinstance(child, Gtk.Label) (G13 byline fix),
+    which raises TypeError against a MagicMock. Each class's __new__ still
+    builds a fresh tracked MagicMock and swaps its __class__ so the mock
+    keeps recording calls while isinstance() answers per widget kind."""
     gtk = MagicMock()
     created = []
 
-    def _mk(kind):
-        def _factory(*args, **kwargs):
+    def _widget_cls(kind):
+        cls = type(kind, (), {"_kind": kind})
+
+        def __new__(c, *args, **kwargs):
             m = MagicMock()
             m.construct_kwargs = kwargs
             m.widget_kind = kind
             created.append(m)
+            try:
+                m.__class__ = c
+            except TypeError:  # pragma: no cover — defensive
+                pass
             return m
-        return _factory
 
-    gtk.Box = MagicMock(side_effect=_mk("Box"))
-    gtk.Label = MagicMock(side_effect=_mk("Label"))
-    # Buttons are tracked too: the reader byline name and the "Show more"
-    # affordance are Buttons, not Labels (brief §2.2.3/§2.2.7), so tier 1
+        cls.__new__ = __new__
+        return cls
+
+    # Buttons are tracked too: the reader byline name and the Comments
+    # header affordances are Buttons, not Labels (brief §2.2.3), so tier 1
     # can assert the actionable half of the composition exists.
-    gtk.Button = MagicMock(side_effect=_mk("Button"))
+    gtk.Box = _widget_cls("Box")
+    gtk.Label = _widget_cls("Label")
+    gtk.Button = _widget_cls("Button")
     return gtk, created
 
 

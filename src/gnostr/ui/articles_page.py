@@ -64,7 +64,6 @@ from gi.repository import Adw, GLib, Gtk, Pango
 from .. import goals, longform, markup, nostr_utils, vocab
 from ..util import bididir
 from ..util import blocks as blocks_util
-from ..util import collapse as collapse_util
 from ..util.linkmeta import classify
 
 AdwClamp = Adw.Clamp
@@ -74,12 +73,6 @@ AdwClamp = Adw.Clamp
 # one full-width column on a 360 px Librem5 and a centred 600 px document on
 # desktop — same app, same measure (feed_view.py:94 sets the same cap).
 _READING_CLAMP_MAX = 600
-
-# Reader body collapse cap: the deterministic 500-char house cap from
-# util/collapse.py that the thread hero also uses — deliberately NOT the
-# feed's GSettings value, so reader layout never changes when a feed
-# preference changes (thread_view.py:10-13 precedent, brief §2.2.7).
-_READER_CAP = collapse_util.DEFAULT_COLLAPSE_CHARS
 
 # UI watchdog deadlines: the client settles every longform fetch at
 # LONGFORM_FETCH_TIMEOUT_MS (12s) by construction; the page must show a
@@ -552,6 +545,10 @@ def render_blocks(
                 plain = Gtk.Label(label=label)
                 plain.set_use_markup(True)
                 plain.set_wrap(True)
+                # G13 width contract (ART-WIDTH): the link title is user
+                # text — character wrap so a long token cannot take the
+                # label's min width from it (audit: 748 px).
+                plain.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
                 plain.set_selectable(True)
                 plain.set_xalign(0)
                 plain.set_max_width_chars(1)
@@ -603,8 +600,10 @@ class ArticleReaderPage(Gtk.Box):
         only, no new CSS): title-1 headline, optional draft banner, the house
         byline with an actionable name (flat button -> ProfileView), the hero
         zap line (verified-9735 chip + the gated zap action), the summary
-        lede, the full-column natural-aspect https cover, the markdown-lite
-        body behind the house 500-char collapse, then the comments thread.
+        lede, the full-column natural-aspect https cover, the FULL
+        markdown-lite body (ART-WIDTH 2026-12-31: no collapse, no "Show
+        more" — a reader opened from the list is a document request), then
+        the comments thread.
         Measure: clamp cap 600 (house measure — one column on a 360 px
         Librem5, centred 600 px on desktop) with 24 px gaps between hero,
         body and Comments. Nothing here changes behaviour: opt-in gating,
@@ -652,6 +651,14 @@ class ArticleReaderPage(Gtk.Box):
         title = Gtk.Label(label=card.title or card.d)
         title.add_css_class("title-1")
         title.set_wrap(True)
+        # G13 width contract (ART-WIDTH 2026-12-31): the title is user
+        # text — in WORD mode a 120-char URL token takes the label's min
+        # width from that token and pushes the whole phone column (audit:
+        # 1446 px at a 360 px screen). Character wrap + one-char minimum
+        # + hexpand keeps the COLUMN owning the width.
+        title.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        title.set_max_width_chars(1)
+        title.set_hexpand(True)
         title.set_xalign(0)
         title.set_direction(doc_dir)  # follows the document (no GTK4 inheritance)
         body.append(title)
@@ -683,6 +690,18 @@ class ArticleReaderPage(Gtk.Box):
         self.byline_btn.add_css_class("dim-label")
         self.byline_btn.set_halign(Gtk.Align.START)
         self.byline_btn.set_direction(doc_dir)
+        # G13 width contract (ART-WIDTH 2026-12-31): the byline name is a
+        # BUTTON, and buttons do not wrap their label — an author with no
+        # cached profile paints the 63-char npub form whose min width
+        # blows the phone column (audit: 656 px). Wrap the internal label
+        # with the same contract as every prose label.
+        _bl_label = self.byline_btn.get_child()
+        if isinstance(_bl_label, Gtk.Label):
+            _bl_label.set_wrap(True)
+            _bl_label.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            _bl_label.set_max_width_chars(1)
+            _bl_label.set_hexpand(True)
+            _bl_label.set_xalign(0)
         self.byline_btn.connect("clicked", self._on_open_author)
         byline.append(self.byline_btn)
         rest = Gtk.Label(label=f"· {_ago(updated)} · {_short_pk(card.pubkey)}")
@@ -768,6 +787,11 @@ class ArticleReaderPage(Gtk.Box):
         if card.summary:
             summ = Gtk.Label(label=card.summary)
             summ.set_wrap(True)
+            # G13 width contract (ART-WIDTH): summary is user text — same
+            # character-wrap treatment as the title.
+            summ.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            summ.set_max_width_chars(1)
+            summ.set_hexpand(True)
             summ.set_xalign(0)
             summ.add_css_class("dim-label")
             summ.set_direction(doc_dir)
@@ -800,38 +824,26 @@ class ArticleReaderPage(Gtk.Box):
             )
 
         # AW-BLOCKS Phase B (article-width strategy §4.2): the body is a
-        # BLOCK STREAM, not one label. The collapse still cuts the SOURCE
-        # markdown at the deterministic 500-char house cap BEFORE the split
-        # (util/collapse.py — same helper and cap as the thread hero, same
-        # offsets), then util/blocks.split_blocks cuts fenced code and
-        # standalone image lines out of the prose stream: a 200-char code
-        # line scrolls in its OWN horizontal viewport (which exists there
-        # ONLY — the reader viewport keeps NEVER hpolicy, G13 §4.1) instead
-        # of pushing the whole article sideways, and a ![..](url) / <img>
-        # line paints as a clamp-width picture instead of inert literal
-        # text. prose -> one G13 label per run (emphasis_to_pango as today).
+        # BLOCK STREAM, not one label. ART-WIDTH (2026-12-31): the reader
+        # renders the FULL source markdown — no collapse, no "Show more"
+        # (a reader opened from the article list is a document request; the
+        # collapse row stays for short-form only — thread hero via
+        # util/collapse.py, untouched). util/blocks.split_blocks cuts
+        # fenced code and standalone image lines out of the prose stream:
+        # a 200-char code line scrolls in its OWN horizontal viewport
+        # (which exists there ONLY — the reader viewport keeps NEVER
+        # hpolicy, G13 §4.1) instead of pushing the whole article sideways,
+        # and a ![..](url) / <img> line paints as a clamp-width picture
+        # instead of inert literal text. prose -> one G13 label per run
+        # (emphasis_to_pango as today).
         self._full_markdown = card.markdown or ""
-        shown_markdown = collapse_util.safe_truncate(self._full_markdown, _READER_CAP)
-        self._body_collapsed = shown_markdown != self._full_markdown
         self._blocks_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         # Hero -> body gap: 12 px margin on top of the container's 12 px
         # spacing = the 24 px section gap §3.2 sanctions (lists stay at 12).
         self._blocks_box.set_margin_top(12)
         self._blocks_box.set_hexpand(True)
-        self._build_blocks(shown_markdown)
+        self._build_blocks(self._full_markdown)
         body.append(self._blocks_box)
-
-        # Flat "Show more" at the 44 px minimum touch height (§1.2/§5 — the
-        # feed's collapse row is the same height, post_widget.py:220-222).
-        # No Gtk.Expander anywhere in this app, so none here either.
-        self.body_toggle = None
-        if self._body_collapsed:
-            self.body_toggle = Gtk.Button(label="Show more",
-                                          css_classes=["flat"])
-            self.body_toggle.set_halign(Gtk.Align.START)
-            self.body_toggle.set_size_request(-1, 44)
-            self.body_toggle.connect("clicked", self._on_body_toggle)
-            body.append(self.body_toggle)
 
         if getattr(self, "_draft", False) is True:
             # Card C4 draft mode: stop at the body. An unpublished draft has
@@ -1147,30 +1159,6 @@ class ArticleReaderPage(Gtk.Box):
         deferral is greppable and testable, not an accident of no handler."""
         return False
 
-    def _on_body_toggle(self, _btn):
-        """House collapse toggle (brief §2.2.7), Phase B shape (article-width
-        §4.2): expand re-splits the FULL source markdown and rebuilds the
-        block widgets in place — the old same-label swap cannot survive a
-        block stream (a truncated mid-fence collapse may show a code block
-        the full text splits differently). One-way per page — the reader is
-        rebuilt on every open, so no reused widget is left showing a stale
-        cap."""
-        if not getattr(self, "_body_collapsed", False) or self.body_toggle is None:
-            return
-        self._body_collapsed = False
-        box = self._blocks_box
-        child = box.get_first_child()
-        while child is not None:
-            nxt = child.get_next_sibling()
-            box.remove(child)
-            child = nxt
-        self._build_blocks(self._full_markdown)
-        btn = self.body_toggle
-        self.body_toggle = None
-        parent = btn.get_parent()
-        if parent is not None:
-            parent.remove(btn)
-
     # ------------------------------------------------------------------
     # Edit replacement
     # ------------------------------------------------------------------
@@ -1327,6 +1315,14 @@ class ArticleReaderPage(Gtk.Box):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
             line = Gtk.Label(label=f"{name} · {_ago(info.created_at)}")
             line.add_css_class("dim-label")
+            # G13 width contract (ART-WIDTH 2026-12-31): the comment name
+            # row is user text — the npub fallback is 63 chars in one token
+            # (audit: 658 px at a 360 px screen). Character wrap keeps the
+            # column owning the width.
+            line.set_wrap(True)
+            line.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            line.set_max_width_chars(1)
+            line.set_hexpand(True)
             line.set_xalign(0)
             box.append(line)
             text = Gtk.Label(
@@ -1348,6 +1344,11 @@ class ArticleReaderPage(Gtk.Box):
                 cap.add_css_class("dim-label")
                 cap.add_css_class("caption")
                 cap.set_wrap(True)
+                # G13 width contract (ART-WIDTH): the binding caption can
+                # carry long root pointers — character wrap.
+                cap.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+                cap.set_max_width_chars(1)
+                cap.set_hexpand(True)
                 cap.set_xalign(0)
                 box.append(cap)
             self.comments_box.append(box)
