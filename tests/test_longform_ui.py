@@ -620,7 +620,7 @@ def test_comments_offline_first_then_fetch_with_watchdog():
     assert art is fake.card
     assert callable(cb)
     ms, deadline_cb = glib.timeout_add.call_args[0]
-    assert ms == 14000
+    assert ms == 20000  # COMMENTS_DEADLINE_MS (longform-fanin-fix: > 12 s client backstop)
     assert callable(deadline_cb)
     # Offline-first paint happened BEFORE settling (no cached rows ->
     # empty-state shown until the fetch settles).

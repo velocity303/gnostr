@@ -77,9 +77,14 @@ _READING_CLAMP_MAX = 600
 # UI watchdog deadlines: the client settles every longform fetch at
 # LONGFORM_FETCH_TIMEOUT_MS (12s) by construction; the page must show a
 # user-visible failure shortly after, never stall silently.
-COMMENTS_DEADLINE_MS = 14_000
-DRAFTS_DEADLINE_MS = 14_000
-AUTHOR_FETCH_DEADLINE_MS = 14_000
+COMMENTS_DEADLINE_MS = 20_000
+DRAFTS_DEADLINE_MS = 20_000
+# longform-fanin-fix: page deadline must stay ABOVE the client's 12 s
+# LONGFORM_FETCH_TIMEOUT_MS backstop (armed at fetch-call time, so slow
+# relay connects eat into it) — at 14 s the page gave up before the client
+# settled and the late result was dropped as post-settle (empty My Posts /
+# author lists after an account switch, live miss 2026-12-31).
+AUTHOR_FETCH_DEADLINE_MS = 20_000
 
 ARTICLE_PAGE_SIZE = 20
 ARTICLE_WINDOW_MAX = longform.ARTICLE_FEED_LIMIT  # spec: 30 cards per section
