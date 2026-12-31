@@ -649,7 +649,10 @@ def test_dialog_stays_open_when_publish_fails():
 
 def test_client_routes_9041_into_longform_note():
     src = open(_CLIENT_PATH, encoding="utf-8").read()
-    assert "if kind in (1111, 31234, 30024, 9041)" in src
+    # 30023 joined the tuple with longform authorship (My Posts / Tracked
+    # one-shot fetches capture articles through the same fan-in) — 9041
+    # routing itself is unchanged.
+    assert "if kind in (1111, 31234, 30024, 9041, 30023)" in src
 
 
 def test_articles_page_never_signs():

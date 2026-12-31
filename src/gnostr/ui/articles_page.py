@@ -79,6 +79,7 @@ _READING_CLAMP_MAX = 600
 # user-visible failure shortly after, never stall silently.
 COMMENTS_DEADLINE_MS = 14_000
 DRAFTS_DEADLINE_MS = 14_000
+AUTHOR_FETCH_DEADLINE_MS = 14_000
 
 ARTICLE_PAGE_SIZE = 20
 ARTICLE_WINDOW_MAX = longform.ARTICLE_FEED_LIMIT  # spec: 30 cards per section
@@ -175,6 +176,17 @@ class ArticlesPage(Gtk.Box):
                                 css_classes=["suggested-action"])
         btn_drafts.connect("clicked", lambda b: main_window.show_drafts())
         bar.append(btn_drafts)
+        # Longform authorship: My Posts = the signed-in user's own 30023
+        # list (needs a key -> insensitive when signed out); Tracked = the
+        # curated merged feed (management lives on that page).
+        btn_mine = Gtk.Button(label="My Posts")
+        btn_mine.connect("clicked", lambda b: main_window.show_my_posts())
+        if not getattr(main_window, "pub_key", None):
+            btn_mine.set_sensitive(False)
+        bar.append(btn_mine)
+        btn_tracked = Gtk.Button(label="Tracked")
+        btn_tracked.connect("clicked", lambda b: main_window.show_tracked_articles())
+        bar.append(btn_tracked)
         self.append(bar)
 
         # House reading measure, stated explicitly (feed_view.py:94 precedent):
@@ -1657,3 +1669,243 @@ class DraftsPage(Gtk.Box):
             self._toast("Draft deleted")  # confirmation snackbar (exit crit)
         else:
             self._toast("Could not delete draft")
+
+
+class AuthorArticlesPage(Gtk.Box):
+    """Longform authorship lists: My Posts / profile Articles / Tracked.
+
+    One-shot fetches only (client.fetch_articles_by_author /
+    fetch_articles_tracked — fan-in + timeout live client-side), never a
+    live section sub. Rows mirror the ArticlesPage compact row (title +
+    author/age meta + verified-9735 ⚡ chip), row activation opens the
+    same ArticleReaderPage path as ArticlesPage._on_row_activated.
+    Tracked mode (tracked_list given) adds the management bar: an
+    add-author entry (npub or hex) and per-author removal rows; the page
+    hands the list to the window's set_tracked_authors accessor and never
+    names GSettings itself (widgets render, they don't decide). Watchdog
+    + Retry mirror DraftsPage (AUTHOR_FETCH_DEADLINE_MS).
+    NAV-BACKBUTTON: pushed via MainWindow._push_page — the automatic back
+    is the only back; no manual button here (DM-2 discipline)."""
+
+    def __init__(self, main_window, pubkey=None, title=None, tracked_list=None):
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.main_window = main_window
+        self.client = main_window.client
+        self.db = main_window.db
+        self.pubkey = str(pubkey or "").strip().lower() or None
+        self.title_text = title or ""
+        self.tracked = list(tracked_list) if tracked_list is not None else None
+        self._settled = False
+        self._deadline_id = None
+
+        bar = Gtk.HeaderBar()
+        btn_refresh = Gtk.Button(icon_name="view-refresh-symbolic",
+                                 css_classes=["flat"])
+        btn_refresh.set_tooltip_text("Reload articles")
+        btn_refresh.connect("clicked", lambda b: self._fetch())
+        bar.pack_start(btn_refresh)
+        self.append(bar)
+
+        clamp = AdwClamp(maximum_size=_READING_CLAMP_MAX)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_vexpand(True)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        clamp.set_child(box)
+        scroll.set_child(clamp)
+        self.append(scroll)
+
+        if self.tracked is not None:
+            self._build_manage_bar(box)
+
+        self.err_lbl = Gtk.Label(label="Articles did not load in time.",
+                                 visible=False)
+        self.retry_btn = Gtk.Button(label="Retry", visible=False)
+        self.retry_btn.connect("clicked", lambda b: self._fetch())
+        self.list_box = Gtk.ListBox()
+        self.list_box.set_selection_mode(Gtk.SelectionMode.NONE)
+        self.list_box.connect("row-activated", self._on_row_activated)
+        self._empty = Gtk.Label(label=self._empty_text())
+        self._empty.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+        self._empty.set_justify(Gtk.Justification.CENTER)
+        self._empty.set_margin_top(24)
+        self._empty.set_margin_bottom(24)
+        box.append(self.err_lbl)
+        box.append(self.retry_btn)
+        box.append(self.list_box)
+        box.append(self._empty)
+        self._fetch()
+
+    # --- mode helpers -----------------------------------------------------
+
+    def _empty_text(self):
+        if self.tracked is not None:
+            return ("Add authors to track their articles."
+                    if not self.tracked
+                    else "No articles from tracked authors yet.")
+        if self.pubkey is None:
+            return "Sign in to see your posts."
+        return "No articles from this author yet."
+
+    @staticmethod
+    def _parse_author_input(raw):
+        """Entry text -> hex pubkey, or None. Accepts 64-hex or npub1…
+        (decoded with the app's one bech32 helper, nostr_utils.npub_to_hex,
+        same path as trust_settings/search_core)."""
+        s = str(raw or "").strip()
+        if not s:
+            return None
+        if s.lower().startswith("npub1"):
+            return nostr_utils.npub_to_hex(s)
+        s = s.lower()
+        if len(s) == 64 and all(c in "0123456789abcdef" for c in s):
+            return s
+        return None
+
+    def _persist_tracked(self):
+        # Duck-typed window accessor (house getattr rule): MainWindow owns
+        # the GSettings key, this page only hands it the list.
+        setter = getattr(self.main_window, "set_tracked_authors", None)
+        if setter is not None:
+            setter(list(self.tracked))
+
+    # --- tracked management -------------------------------------------------
+
+    def _build_manage_bar(self, box):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.add_entry = Gtk.Entry()
+        self.add_entry.set_placeholder_text("npub… or hex pubkey to track")
+        self.add_entry.set_hexpand(True)
+        self.add_entry.connect("activate", self._on_add_author)
+        btn_add = Gtk.Button(label="Add author",
+                             css_classes=["suggested-action"])
+        btn_add.connect("clicked", self._on_add_author)
+        row.append(self.add_entry)
+        row.append(btn_add)
+        box.append(row)
+        self._tracked_rows = Gtk.Box(orientation=Gtk.Orientation.VERTICAL,
+                                     spacing=0)
+        box.append(self._tracked_rows)
+
+    def _render_tracked_rows(self):
+        while self._tracked_rows.get_first_child() is not None:
+            self._tracked_rows.remove(self._tracked_rows.get_first_child())
+        for pk in self.tracked:
+            prof = self.db.get_profile(pk) if self.db is not None else None
+            name = ((prof.get("display_name") or prof.get("name"))
+                    if prof else None) or nostr_utils.hex_to_npub(pk) or _short_pk(pk)
+            r = Adw.ActionRow(title=name,
+                              subtitle=nostr_utils.hex_to_npub(pk) or _short_pk(pk))
+            avatar = Adw.Avatar.new(32, name, True)
+            r.add_prefix(avatar)
+            btn = Gtk.Button(label="Remove", css_classes=["flat"])
+            btn.set_valign(Gtk.Align.CENTER)
+            btn.connect("clicked", lambda b, pk=pk: self._on_remove_author(pk))
+            r.add_suffix(btn)
+            r.set_activatable(False)
+            self._tracked_rows.append(r)
+
+    def _on_add_author(self, _btn):
+        raw = self.add_entry.get_text()
+        pk = self._parse_author_input(raw)
+        if pk is None:
+            self._toast("Not a valid npub or hex pubkey")
+            return
+        if pk not in self.tracked:
+            self.tracked.append(pk)
+            self._persist_tracked()
+            self._render_tracked_rows()
+        self.add_entry.set_text("")
+        self._fetch()
+
+    def _on_remove_author(self, pk):
+        if pk in self.tracked:
+            self.tracked.remove(pk)
+            self._persist_tracked()
+            self._render_tracked_rows()
+        self._fetch()
+
+    def _toast(self, msg):
+        overlay = getattr(self.main_window, "toast_overlay", None)
+        if overlay is not None and hasattr(overlay, "add_toast"):
+            overlay.add_toast(Adw.Toast.new(msg))
+
+    # --- fetch + render -----------------------------------------------------
+
+    def _fetch(self):
+        self._settled = False
+        self.err_lbl.set_visible(False)
+        self.retry_btn.set_visible(False)
+        if self.tracked is not None:
+            self.client.fetch_articles_tracked(self.tracked, self._on_done)
+        else:
+            self.client.fetch_articles_by_author(self.pubkey, self._on_done)
+        self._arm_deadline()
+
+    def _arm_deadline(self):
+        self._disarm_deadline()
+        self._deadline_id = GLib.timeout_add(
+            AUTHOR_FETCH_DEADLINE_MS, self._on_deadline)
+
+    def _disarm_deadline(self):
+        if self._deadline_id is not None:
+            GLib.source_remove(self._deadline_id)
+            self._deadline_id = None
+
+    def _on_deadline(self):
+        self._deadline_id = None
+        if self._settled:
+            return False
+        self._settled = True
+        self.err_lbl.set_visible(True)
+        self.retry_btn.set_visible(True)
+        return False
+
+    def _on_done(self, cards, meta):
+        if self._settled:
+            return
+        self._settled = True
+        self._disarm_deadline()
+        self._render(cards or [])
+
+    def _render(self, cards):
+        while self.list_box.get_first_child() is not None:
+            self.list_box.remove(self.list_box.get_first_child())
+        self._empty.set_text(self._empty_text())
+        self._empty.set_visible(not cards)
+        for card in cards:
+            row = Gtk.ListBoxRow()
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            box.set_margin_top(8)
+            box.set_margin_bottom(8)
+            box.set_margin_start(8)
+            box.set_margin_end(8)
+            title = Gtk.Label(label=card.title or "(untitled)")
+            title.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            title.set_max_width_chars(1)
+            title.set_hexpand(True)
+            title.set_xalign(0.0)
+            prof = self.db.get_profile(card.pubkey) if self.db is not None else None
+            name = ((prof.get("display_name") or prof.get("name"))
+                    if prof else None) or nostr_utils.hex_to_npub(card.pubkey) or _short_pk(card.pubkey)
+            meta_text = f"{name} · {_ago(card.published_at or card.created_at)}"
+            zaps = _zap_sats_from_db(self.db, card.id)
+            if zaps:
+                meta_text += f" · ⚡{zaps}"
+            meta_lbl = Gtk.Label(label=meta_text)
+            meta_lbl.add_css_class("dim-label")
+            meta_lbl.add_css_class("caption")
+            meta_lbl.set_wrap_mode(Pango.WrapMode.WORD_CHAR)
+            meta_lbl.set_max_width_chars(1)
+            meta_lbl.set_hexpand(True)
+            meta_lbl.set_xalign(0.0)
+            box.append(title)
+            box.append(meta_lbl)
+            row.set_child(box)
+            row.card = card
+            self.list_box.append(row)
+
+    def _on_row_activated(self, _listbox, row):
+        card = getattr(row, "card", None)
+        if card is not None:
+            self.main_window.show_article_reader(card)

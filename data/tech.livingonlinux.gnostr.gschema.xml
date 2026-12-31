@@ -277,5 +277,13 @@
 			<summary>NIP-65 outbox read mode</summary>
 			<description>When true, read each author from their own announced write relays instead of every connected relay. Experimental; the general read relays stay the fallback.</description>
 		</key>
+		<!-- LONGFORM-AUTHORSHIP: curated pubkeys whose kind-30023 articles
+		     the Tracked feed merges. Managed on the Tracked page
+		     (add/remove); stored as 64-hex pubkeys. -->
+		<key name="tracked-authors" type="as">
+			<default>@as []</default>
+			<summary>Tracked long-form authors</summary>
+			<description>Hex pubkeys whose published articles (kind 30023) are merged into the Tracked feed.</description>
+		</key>
 	</schema>
 </schemalist>

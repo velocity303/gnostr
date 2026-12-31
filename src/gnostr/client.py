@@ -6303,7 +6303,7 @@ class NostrClient(GObject.Object):
         # _handle_event onto fakes that lack the longform module/attrs —
         # keep this hot-path hook invisible to them. _longform_note dedups
         # per-fetch by event_id, so a multi-relay duplicate stays one row.
-        if kind in (1111, 31234, 30024, 9041):  # longform comment/draft/goal kinds
+        if kind in (1111, 31234, 30024, 9041, 30023):  # longform comment/draft/goal/article kinds
             _lf_note = getattr(self, "_longform_note", None)
             if _lf_note is not None:
                 _lf_note(ev, relay_url)
@@ -7870,6 +7870,85 @@ class NostrClient(GObject.Object):
         self._arm_longform_timeout(sub_id)
         self.request_once(sub_id, gnostr_longform.drafts_filter(my_pub))
 
+    def fetch_articles_by_author(self, pubkey, callback, limit=100):
+        """One-shot author read: {"kinds":[30023],"authors":[pubkey],
+        "limit":limit} fan-out on read relays; callback(ArticleCard list,
+        meta) on the main context at fan-in/timeout — same fan-in shape as
+        fetch_drafts. Cards are parsed via longform.parse_article_event and
+        collapsed by longform.dedupe_articles (newest edit wins per
+        (pubkey, d), newest-first output)."""
+        pk = str(pubkey or "").strip().lower()
+        if not pk:
+            GLib.idle_add(callback, [], {"settled_by": "no-key"})
+            return
+        fetches = self._longform_fetches
+        sub_id = gnostr_longform.author_articles_sub_id(pk)
+        existing = fetches.get(sub_id)
+        if existing is not None and not existing.get("settled"):
+            existing["callbacks"].append(callback)
+            return
+        relays = self._read_relays()
+        st = {
+            "kind": "author_articles",
+            "author_pk": pk,
+            "active_sub": sub_id,
+            "phase": "primary",
+            "relay_count": len(relays),
+            "phase_seen": set(),
+            "events": [],
+            "event_ids": set(),
+            "callbacks": [callback],
+            "settled": False,
+        }
+        fetches[sub_id] = st
+        if not relays:
+            self._settle_longform_fetch(sub_id)
+            return
+        self._arm_longform_timeout(sub_id)
+        self.request_once(sub_id, gnostr_longform.author_articles_filter(pk, limit))
+
+    def fetch_articles_tracked(self, pubkeys, callback, limit=100):
+        """One-shot merged read for the curated tracked-author list
+        (authors = pubkeys); callback(ArticleCard list, meta) on the main
+        context at fan-in/timeout. An empty list settles immediately with
+        no REQ — an empty authors filter would widen to the whole network."""
+        pks = []
+        for p in pubkeys or []:
+            p = str(p).strip().lower()
+            if p and p not in pks:
+                pks.append(p)
+        if not pks:
+            GLib.idle_add(callback, [], {"settled_by": "no-authors"})
+            return
+        fetches = self._longform_fetches
+        sub_id = gnostr_longform.tracked_articles_sub_id()
+        existing = fetches.get(sub_id)
+        if existing is not None and not existing.get("settled"):
+            existing["callbacks"].append(callback)
+            return
+        relays = self._read_relays()
+        st = {
+            "kind": "tracked_articles",
+            "author_pk": "",
+            "authors": set(pks),
+            "active_sub": sub_id,
+            "phase": "primary",
+            "relay_count": len(relays),
+            "phase_seen": set(),
+            "events": [],
+            "event_ids": set(),
+            "callbacks": [callback],
+            "settled": False,
+        }
+        fetches[sub_id] = st
+        if not relays:
+            self._settle_longform_fetch(sub_id)
+            return
+        self._arm_longform_timeout(sub_id)
+        self.request_once(
+            sub_id, gnostr_longform.tracked_articles_filter(pks, limit)
+        )
+
     def _longform_note(self, ev, relay_url=None):
         """Hot path from _handle_event: capture 1111/31234 arrivals into
         any in-flight fetch. Matching is fully client-side so a relay that
@@ -7919,6 +7998,21 @@ class NostrClient(GObject.Object):
                 # a relay that accepts-but-ignores the #a REQ filter must
                 # not leak other goals into this article's view.
                 if gnostr_goals.event_goal_address(ev) == st["address"]:
+                    st["event_ids"].add(ev_id)
+                    st["events"].append(dict(ev))
+            elif (
+                kind == gnostr_longform.KIND_ARTICLE
+                and st["kind"] in ("author_articles", "tracked_articles")
+            ):
+                # Longform authorship fetches (My Posts / profile Articles /
+                # Tracked): never trust the relay-side authors filter — a
+                # row is kept only if its author is exactly this fetch's
+                # pinned pubkey (single-author) or one of the tracked set.
+                if st["kind"] == "author_articles":
+                    ok = ev.get("pubkey") == st["author_pk"]
+                else:
+                    ok = ev.get("pubkey") in st.get("authors", ())
+                if ok:
                     st["event_ids"].add(ev_id)
                     st["events"].append(dict(ev))
 
@@ -8007,6 +8101,16 @@ class NostrClient(GObject.Object):
                 if row is not None:
                     rows.append(row)
             events = rows
+        if st["kind"] in ("author_articles", "tracked_articles"):
+            # Longform authorship lists: ArticleCards, newest edit wins per
+            # (pubkey, d) and newest-first output — the data layer's ONE
+            # rule (dedupe_articles), same as the DraftsPage ordering.
+            cards = []
+            for ev in events:
+                card = gnostr_longform.parse_article_event(ev)
+                if card is not None:
+                    cards.append(card)
+            events = gnostr_longform.dedupe_articles(cards)
         if st["kind"] == "comments":
             # C3 attribution: relays that answered this article's comment
             # REQ (EOSE) or delivered a matching comment participate in its
