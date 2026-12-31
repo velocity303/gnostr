@@ -104,9 +104,11 @@ class FeedModel:
 
         A shield-muted page is invisible but NOT empty: when a whole page
         is hidden the fetch continues (bounded by _FIRST_PAGE_RETRY) so a
-        wall of muted posts at the top cannot render the feed blank. The
-        raw last-fetched key is kept as the cursor fallback so pagination
-        survives an all-hidden first scan.
+        wall of muted posts at the top cannot render the feed blank, and
+        the scan keeps filling until the window holds a full page of
+        visible rows so a partially-hidden page cannot open the feed with
+        one or two posts. The raw last-fetched key is kept as the cursor
+        fallback so pagination survives an all-hidden first scan.
         """
         self.reset()
         raw = None
@@ -121,7 +123,11 @@ class FeedModel:
             raw = (last["created_at"], last["id"])
             for row in rows:
                 self._append_window(row)
-            if self.event_ids:
+            # Stop only once the window holds a FULL page of VISIBLE
+            # rows: a page that leaks a single unmuted row must keep
+            # filling, or the feed opens with 1-2 posts behind a
+            # muted wall (personal-device bug, 2026-12-31).
+            if len(self.event_ids) >= self.page_size:
                 exhausted = len(rows) < self.page_size
                 break
             if len(rows) < self.page_size:

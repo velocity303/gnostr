@@ -499,3 +499,21 @@ class TestMutedPagePagination:
         assert m.load_first() == ["a", "b", "c"]
         assert len(calls) == 1
         assert m.exhausted is False
+
+    def test_partial_visible_page_keeps_filling(self):
+        # Personal-device bug 2026-12-31: a 35-post muted wall above real
+        # content; the page that leaks ONE visible row must not end the
+        # scan — the window has to fill to a full page of visible rows,
+        # or the feed opens showing 1-2 posts.
+        db, calls = _db([
+            [_mk("m%d" % i, 300 - i, muted=True) for i in range(3)],
+            [_mk("v1", 200), _mk("m4", 199, muted=True),
+             _mk("m5", 198, muted=True)],
+            [_mk("v2", 197), _mk("v3", 196), _mk("v4", 195)],
+        ])
+        m = FeedModel(owner_pubkey="me", database=db, page_size=3,
+                      mute_filter=self._muted)
+        ids = m.load_first()
+        assert ids == ["v1", "v2", "v3", "v4"]
+        assert len(calls) == 3
+        assert m.at_top is True
