@@ -6,7 +6,7 @@ import gi
 import urllib.request
 import threading
 import concurrent.futures
-from urllib.parse import urlparse
+from urllib.parse import urlparse, parse_qs
 import traceback
 import subprocess
 import time
@@ -296,7 +296,8 @@ class ContentRenderer:
             return False
 
     @staticmethod
-    def _add_video(box, url, window_ref, original_url=None, author_pk=None):
+    def _add_video(box, url, window_ref, original_url=None, author_pk=None,
+                   poster_url=None):
         video_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         video_area = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         video_area.set_halign(Gtk.Align.FILL)
@@ -327,8 +328,27 @@ class ContentRenderer:
             # graphic instead; the pipeline builds on first play.
             placeholder = Gtk.Overlay()
             # Base surface so the overlay has an allocation to center against.
-            base = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-            base.set_vexpand(True)
+            # YT-THUMB: when a poster URL is given (YouTube), the base is a
+            # Gtk.Picture filled asynchronously via the thumb-class load path
+            # (ImageLoader.load_thumb -> _thumb_get: shared SOCKS/proxy opener,
+            # 10 s timeout, 512 KB cap — never on the main thread, same rule as
+            # the yt-dlp deferral above). A failed load leaves the plain dark
+            # base + play icon, i.e. today's placeholder — silent degradation.
+            if poster_url:
+                base = Gtk.Picture()
+                base.set_content_fit(Gtk.ContentFit.COVER)
+                base.set_can_shrink(True)
+                base.set_hexpand(True)
+                base.set_vexpand(True)
+
+                def _on_poster(texture, _pic=base):
+                    if texture is not None:
+                        _pic.set_paintable(texture)
+
+                ImageLoader.load_thumb(poster_url, _on_poster)
+            else:
+                base = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+                base.set_vexpand(True)
             placeholder.set_child(base)
             ph_icon = Gtk.Image.new_from_icon_name("media-playback-start-symbolic")
             ph_icon.set_pixel_size(56)
@@ -714,8 +734,13 @@ class ContentRenderer:
                         # Defer everything to play time: rendering a feed must
                         # never block on yt-dlp (the old get_youtube_stream call
                         # resolved on the main thread for every YT post).
+                        # YT-THUMB: the poster fetch is likewise deferred —
+                        # load_thumb runs it on the worker pool, off this
+                        # thread. None (no extractable id) keeps the plain
+                        # play-icon placeholder.
                         ContentRenderer._add_video(
-                            box, clean_part, window_ref, clean_part
+                            box, clean_part, window_ref, clean_part,
+                            poster_url=_youtube_thumb_url(clean_part),
                         )
                     else:
                         # link-enrichment-v1 §7 slice E: a standalone link to
@@ -1328,6 +1353,37 @@ def _is_youtube(url):
             r"(?:youtube\.com/(?:watch\?|shorts/|live/|embed/)|youtu\.be/)", url
         )
     )
+
+
+# YT-THUMB: poster URL for the YouTube video card placeholder. hqdefault
+# ALWAYS exists for a valid video id; maxresdefault frequently 404s on
+# older/unlisted videos, so it is never requested. Returns None when no
+# video id can be extracted (playlist/channel/unknown shapes) — the card
+# then keeps its plain play-icon placeholder.
+_YT_VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
+
+
+def _youtube_thumb_url(url):
+    """Extract the video id from a YouTube URL and return the hqdefault
+    poster URL, or None. Covers watch?v=, youtu.be/, shorts/, live/ and
+    embed/ — the same shapes _is_youtube() matches."""
+    try:
+        parsed = urlparse(url)
+        host = (parsed.netloc or "").lower().split(":")[0]
+        vid = None
+        if host.endswith("youtu.be"):
+            vid = parsed.path.strip("/").split("/")[0]
+        elif host.endswith("youtube.com"):
+            parts = [p for p in parsed.path.split("/") if p]
+            if len(parts) > 1 and parts[0] in ("shorts", "live", "embed"):
+                vid = parts[1]
+            elif parts and parts[0] == "watch":
+                vid = parse_qs(parsed.query).get("v", [None])[0]
+        if not vid or not _YT_VIDEO_ID_RE.match(vid):
+            return None
+        return "https://i.ytimg.com/vi/%s/hqdefault.jpg" % vid
+    except Exception:
+        return None
 
 
 # Muxed YouTube files live in the app cache dir; keep a small LRU set so

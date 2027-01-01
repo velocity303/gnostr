@@ -74,6 +74,11 @@ mock_gtk.ProgressBar = Mock()
 mock_gtk.ListBoxRow = Mock()
 mock_gtk.Picture.return_value = Mock()
 mock_gtk.Spinner.return_value = Mock()
+# YT-THUMB: test_media_resolver monkeypatches Gtk.Image with raising=False;
+# its teardown delattr poisons the auto-created name for every later reader
+# (renderer._add_video's placeholder icon). Pre-assign so teardown restores
+# via setattr instead (same remedy as Box/Label/Button above).
+mock_gtk.Image = Mock()
 
 mock_gst.parse_launch.return_value = Mock()
 mock_gst.State = Mock(PLAYING=1)
