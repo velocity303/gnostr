@@ -19,6 +19,7 @@ install_data(
     'media_resolver.py',
     'video_probe.py',
     'video_policy.py',
+    'yt_cookies.py',
     'debug_resize.py',
     'proxy_env.py',
     'key_manager.py',
