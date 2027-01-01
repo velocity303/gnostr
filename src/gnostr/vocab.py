@@ -187,6 +187,16 @@ GLOSSARY = {
         "tip": "Relays — wss:// servers that store and fan out your posts",
         "surface": "label",
     },
+    # ---- Settings -> Relays & sync page (settings-ux-v1 §3 page 3) --------
+    # Page title only (plain-text render: AdwViewSwitcher button +
+    # AdwWindowTitle); the Relays GROUP inside keeps relays_page_title.
+    "relays_sync_page_title": {
+        "technical": "Relays & sync",
+        "desktop": "Relays & sync",
+        "mobile": "Relays & sync",
+        "tip": "Relays and sync — servers, profile relay import, relay activity",
+        "surface": "label",
+    },
     "add_relay_row": {
         "technical": "Add New Relay",
         "desktop": "Add new sync server",

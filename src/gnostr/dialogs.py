@@ -152,14 +152,16 @@ def app_version(app=None, version_file="/app/share/gnostr/VERSION"):
 
 
 class RelayPreferencesWindow(Adw.PreferencesWindow):
-    """Settings (spec relays-and-settings-v1 §B): four pages
-    Account / Relays / Media / Network (tux Q4 pick). The Relays page shows
-    one AdwExpanderRow per relay entry in preference order — role switches
-    and per-relay details live inside the expander, the row subtitle carries
-    the role summary, and the suffixes are up/down/remove at >=44px
-    (tux Q1). Relay Activity is a collapsed group at the bottom of the page
-    with its own horizontal scroll region (tux Q2). The last-used page is
-    persisted via client.set_settings_page (AC6 / tux change 6)."""
+    """Settings (spec relays-and-settings-v1 §B + settings-ux-v1 §3):
+    eight pages — Account / Content filters / Relays & sync / Media /
+    Display / Wallet / Network / About (PAGE_IDS below). The Relays page
+    shows one AdwExpanderRow per relay entry in preference order — role
+    switches and per-relay details live inside the expander, the row
+    subtitle carries the role summary, and the suffixes are up/down/remove
+    at >=44px (tux Q1). Relay Activity is a collapsed group at the bottom
+    of the page with its own horizontal scroll region (tux Q2). The
+    last-used page is persisted via client.set_settings_page (AC6 / tux
+    change 6)."""
 
     # settings-ux-v1 §3 page order. SETUX-C1: Content filters is page 2 —
     # the #260 filters hub plus the five filter groups migrated off Network.
@@ -2420,18 +2422,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         if hasattr(parent, "show_muted"):
             parent.show_muted()
 
-    def _build_advanced_group(self, page):
-        """NIPW-UA: the single vocabulary switch (settings-freeze posture:
-        GSettings write is instant, the strings flip at next launch)."""
-        g = Adw.PreferencesGroup(title=vocab.text("advanced_group_title"))
-        page.add(g)
-        self.vocab_switch_row = Adw.SwitchRow(
-            title=vocab.text("show_technical_names_row"),
-        )
-        vocab.attach(self.vocab_switch_row, "show_technical_names_row")
-        self.vocab_switch_row.set_active(vocab.show_technical_names())
-        self.vocab_switch_row.connect("notify::active", self._on_vocab_toggled)
-        g.add(self.vocab_switch_row)
+    # settings-ux-v1 §4/F7: the Advanced group is dissolved — its single row
+    # ("Show technical names") moved to the Display page's Feed display group
+    # (_build_display_vocab_row). _on_vocab_toggled stays: same GSettings key,
+    # same toast (spec §7.8 wiring unchanged).
 
     def _on_vocab_toggled(self, row, _ps):
         vocab.vocab_set("show-technical-names", bool(row.get_active()))
