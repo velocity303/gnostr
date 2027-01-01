@@ -583,3 +583,70 @@ def test_rule1_mismatch_transient_refetch_parks_then_accepts(monkeypatch):
         s[0] == "zap-received" for s in c.emitted
     ), "rotated-key receipt not accepted after the refetch recovered"
     assert db.saved
+
+
+# ---------------------------------------------------------------------------
+# ZAP-PARK-POP: a resolved metadata waiter must POP its entries from the park
+# ---------------------------------------------------------------------------
+
+
+def test_metadata_waiter_pops_resolved_park_entries(monkeypatch):
+    """Regression: _zap_meta_metadata_waiter requeued resolved receipts but
+    never popped them from _zap_meta_park (unlike _zap_meta_fetch_waiter).
+    The lingering entry made a later transient failure hit the
+    ``eid in park`` early-return in _park_zap_for_metadata, stranding the
+    receipt until the 300 s TTL with no active waiter."""
+    import gnostr.zaps.lnurl as lnurl_mod
+
+    state = {"down": True}
+
+    def fake_fetch(url, force=False, **kw):
+        if state["down"]:
+            raise lnurl_mod.ZapHTTPError("Could not reach LNURL server: timeout")
+        return dict(VECTORS["v1_lnurlp_metadata"])
+
+    monkeypatch.setattr(lnurl_mod, "fetch_metadata", fake_fetch)
+    db = FakeDb()
+    db.profiles[RECIPIENT] = dict(PROFILE)
+    c = make_client(db=db, relays={})
+    c.ZAP_META_RETRY_BACKOFF_S = 0.05
+    c.ZAP_META_RETRY_BACKOFF_MAX_S = 0.1
+
+    c._process_zap_receipt(RECEIPT)  # transient failure -> parked + waiter
+    with c._zap_meta_park_lock:
+        parked = set(c._zap_meta_park)
+    assert parked, "receipt was not parked"
+
+    state["down"] = False
+    deadline = time.monotonic() + 5
+    while c._zap_queue.empty() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not c._zap_queue.empty(), "parked receipt was never re-queued"
+    # The waiter releases the park lock before re-queueing, so a non-empty
+    # queue means the resolved-path pops have already happened.
+    with c._zap_meta_park_lock:
+        assert not (
+            parked & set(c._zap_meta_park)
+        ), "resolved waiter left its entry parked (leak)"
+        assert RECIPIENT not in c._zap_meta_fetching
+
+    # Consequence (b): a second transient failure after resolution must park
+    # again AND start a fresh waiter — on the leaking code the stale entry
+    # short-circuits _park_zap_for_metadata and nobody ever retries.
+    state["down"] = True
+    ev = c._zap_queue.get_nowait()
+    assert c._park_zap_for_metadata(ev, RECIPIENT) is True
+    with c._zap_meta_park_lock:
+        assert (
+            RECIPIENT in c._zap_meta_fetching
+        ), "second park started no waiter (receipt stranded until TTL)"
+    state["down"] = False
+    while True:
+        with c._zap_meta_park_lock:
+            if RECIPIENT not in c._zap_meta_fetching:
+                break
+            if time.monotonic() > deadline:
+                raise AssertionError("second waiter never resolved")
+        time.sleep(0.05)
+    with c._zap_meta_park_lock:
+        assert not c._zap_meta_park, "second resolved waiter left entries"

@@ -4485,6 +4485,14 @@ class NostrClient(GObject.Object):
                         self._zap_meta_park.pop(eid, None)
                     if resolved:
                         self._zap_meta_transient.pop(recipient_pk, None)
+                        # ZAP-PARK-POP: a resolved waiter must POP its entries
+                        # (mirror _zap_meta_fetch_waiter). Re-queueing without
+                        # popping left the eid parked: a later transient
+                        # failure hit the `eid in park` early-return in
+                        # _park_zap_for_metadata and stranded the receipt
+                        # until TTL with no active waiter.
+                        for eid in mine:
+                            self._zap_meta_park.pop(eid, None)
                         requeue = [ent[0] for ent in mine.values()]
                         done = True
                     elif not (set(mine) - set(expired)):
