@@ -154,6 +154,10 @@ if pytest_prog.found()
   # Media egress env resolver (VID-PROXY-MEDIA): socks5 env contract,
   # socks5h curl dialect for yt-dlp, apply-before-parse_launch ordering.
   test('test_media_proxy_env', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_media_proxy_env.py'], env: test_env, timeout: 120)
+  # VID-COOKIES: yt-dlp cookies-file setting — --cookies gate (set+exists
+  # both ways), bot-check stderr reason, kv persistence across restart,
+  # Network-page row wiring.
+  test('test_yt_cookies', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_yt_cookies.py'], env: test_env, timeout: 120)
   # tor-v1-tests (spec §6): V1 onion v3 derivation fixture + validator,
   # V2 mock-SOCKS remote-DNS CONNECT capture, V3 python-socks-absent guard.
   test('test_tor_v1_vectors', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_tor_v1_vectors.py'], env: test_env, timeout: 120)

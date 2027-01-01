@@ -11,6 +11,7 @@ import gi
 import gnostr
 
 from . import failure_copy, media_resolver, proxy_env, video_policy, vocab
+from . import yt_cookies
 from .client import NostrClient
 from .database import Database
 from .dialogs import LoginDialog, RelayPreferencesWindow
@@ -88,6 +89,13 @@ class MainWindow(Adw.ApplicationWindow):
             video_policy.init(kv_get=self.db._kv_get, kv_set=self.db._kv_set)
         except Exception as e:
             print(f"video_policy init failed: {e}")
+        # VID-COOKIES: yt-dlp cookies-file setting rides the same kv store.
+        # Never blocks startup; without init the renderer simply never adds
+        # --cookies (cookies_args degrades to no args).
+        try:
+            yt_cookies.init(kv_get=self.db._kv_get, kv_set=self.db._kv_set)
+        except Exception as e:
+            print(f"yt_cookies init failed: {e}")
         # VID-CODEC: play-site toast for yt-dlp/mux failures (was silent).
         VideoPlayer.set_error_reporter(self._video_error_toast)
         # NIP-29 groups (spec nipw-communities-v1 §4): persistence behind the

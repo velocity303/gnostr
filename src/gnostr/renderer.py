@@ -29,6 +29,7 @@ from . import media_resolver
 from . import video_probe
 from . import proxy_env
 from . import proxy_settings
+from . import yt_cookies
 from . import longform as gnostr_longform
 from .markup import emphasis_to_pango
 from .util.linkmeta import classify
@@ -1439,6 +1440,11 @@ def _youtube_download(url):
             "-o",
             os.path.join(out_dir, "%(id)s.%(ext)s"),
         ]
+        # VID-COOKIES: user-configurable Netscape cookies file — only when
+        # the setting is set AND the file exists (cookies_args owns that
+        # gate). The PATH is all that ever reaches argv; contents are
+        # never read, logged, or surfaced.
+        cmd += yt_cookies.cookies_args()
         # VID-PROXY-MEDIA: yt-dlp speaks the curl dialect — socks5h when
         # remote DNS is on (default) so .onion hostnames go to tor verbatim.
         # Read at call time: a Settings toggle applies to the next download.
@@ -1460,10 +1466,16 @@ def _youtube_download(url):
         except subprocess.TimeoutExpired:
             reason = "yt-dlp timed out after 300s"
         except subprocess.CalledProcessError as exc:
-            reason = (
-                _last_stderr_line(getattr(exc, "stderr", ""))
-                or f"yt-dlp exited {exc.returncode}"
-            )
+            stderr = getattr(exc, "stderr", "") or ""
+            if yt_cookies.is_bot_check_error(stderr):
+                # VID-COOKIES: actionable reason — the bot-check wall is
+                # solvable via the Settings cookies file, not a dead end.
+                reason = yt_cookies.BOT_CHECK_REASON
+            else:
+                reason = (
+                    _last_stderr_line(stderr)
+                    or f"yt-dlp exited {exc.returncode}"
+                )
         except Exception as exc:
             reason = str(exc) or exc.__class__.__name__
         else:

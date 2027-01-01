@@ -263,6 +263,8 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self._build_wallet_group(self.wallet_page)
         self._build_proxy_group(self.network_page)
         self._build_tor_group(self.network_page)
+        # VID-COOKIES: yt-dlp cookies-file row for YouTube's bot-check wall.
+        self._build_youtube_group(self.network_page)
         # SETUX-C1 (settings-ux-v1 §4 R1): the five content-filter groups
         # move to the Content filters page — layout-only move, every builder
         # takes its page as a parameter so all callbacks/store wiring is
@@ -1577,6 +1579,93 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
                 self.add_toast(Adw.Toast(title="Could not open the Tor setup guide"))
 
         Gtk.UriLauncher(uri=self.TOR_GUIDE_URL).launch(self, None, done)
+
+    # -- VID-COOKIES: YouTube cookies file (bot-check wall) -------------------
+    # YouTube's "Sign in to confirm you're not a bot" wall is solvable with a
+    # Netscape-format cookies file exported from a browser, passed to yt-dlp
+    # as --cookies. The kv store holds only the PATH (yt_cookies.py) — cookie
+    # contents never leave the file. FileChooserNative (portal) so the flatpak
+    # sandbox gets read access to the chosen file; a typed path would be
+    # invisible to the sandbox.
+
+    def _build_youtube_group(self, page):
+        g = Adw.PreferencesGroup(
+            title="YouTube playback",
+            description=(
+                "Get past YouTube's \"Sign in to confirm you're not a bot\" "
+                "wall with a browser-exported cookies file. Only the file "
+                "path is stored — never the cookie contents."
+            ),
+        )
+        page.add(g)
+        row = Adw.ActionRow(title="YouTube cookies file")
+        self._yt_cookies_row = row
+        choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+        choose.set_tooltip_text("Choose a Netscape-format cookies.txt file")
+        choose.connect("clicked", self._on_yt_cookies_choose)
+        clear = Gtk.Button(label="Clear", valign=Gtk.Align.CENTER)
+        clear.set_tooltip_text("Forget the configured cookies file")
+        clear.connect("clicked", self._on_yt_cookies_clear)
+        row.add_suffix(choose)
+        row.add_suffix(clear)
+        g.add(row)
+        self._refresh_yt_cookies_row()
+
+    def _refresh_yt_cookies_row(self):
+        from . import yt_cookies
+
+        row = getattr(self, "_yt_cookies_row", None)
+        if row is None:
+            return
+        path = yt_cookies.get_path()
+        row.set_subtitle(
+            path
+            if path
+            else "Not set — export cookies.txt from your browser"
+        )
+
+    def _on_yt_cookies_choose(self, _btn):
+        parent = self.get_root()
+        chooser = Gtk.FileChooserNative.new(
+            "Choose YouTube cookies file",
+            parent if isinstance(parent, Gtk.Window) else None,
+            Gtk.FileChooserAction.OPEN,
+            "_Choose",
+            "_Cancel",
+        )
+        chooser.connect("response", self._on_yt_cookies_chooser)
+        self._yt_cookies_chooser = chooser  # keep alive until response
+        chooser.show()
+
+    def _on_yt_cookies_chooser(self, chooser, response):
+        path = None
+        if response == Gtk.ResponseType.ACCEPT:
+            f = chooser.get_file()
+            path = f.get_path() if f else None
+        chooser.destroy()
+        self._yt_cookies_chooser = None
+        if not path:
+            return
+        from . import yt_cookies
+
+        if yt_cookies.set_path(path):
+            self._refresh_yt_cookies_row()
+            self.add_toast(Adw.Toast(title="YouTube cookies file saved"))
+        else:
+            self.add_toast(
+                Adw.Toast(title="Could not save the cookies file setting")
+            )
+
+    def _on_yt_cookies_clear(self, _btn):
+        from . import yt_cookies
+
+        if yt_cookies.set_path(""):
+            self._refresh_yt_cookies_row()
+            self.add_toast(Adw.Toast(title="YouTube cookies file cleared"))
+        else:
+            self.add_toast(
+                Adw.Toast(title="Could not clear the cookies file setting")
+            )
 
     def _server_for_backend(self, backend):
         from . import nip96, uploader
