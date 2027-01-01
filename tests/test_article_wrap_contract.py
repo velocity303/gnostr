@@ -192,9 +192,10 @@ def test_reader_cover_passes_explicit_width_hint():
 
 def test_loader_accepts_width_hint():
     """renderer.load_image_into_widget gained an explicit width_hint kwarg.
-    Default None keeps every other caller's behavior; the MAX_WIDHT typo is
-    deliberately untouched app-wide (strategy §5 risk 5 — separate change
-    with feed tests)."""
+    Default None keeps every other caller's behavior. (The MAX_WIDHT typo
+    this test used to pin as "deliberately untouched" has since been fixed —
+    the attribute is MAX_WIDTH app-wide now, guarded by
+    tests/test_phone_window_maximize.py.)"""
     with open(_RENDERER_PATH, encoding="utf-8") as f:
         tree = ast.parse(f.read())
     cls = next(

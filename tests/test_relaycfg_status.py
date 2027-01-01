@@ -164,6 +164,10 @@ def test_status_line_synced_relative_time(monkeypatch):
     monkeypatch.setattr(_vocab_mod, "_settings", lambda: None)
     monkeypatch.delenv("GNOSTR_VOCAB", raising=False)
     monkeypatch.setattr(_vocab_mod, "_SESSION_SHOW", True)
+    # The friendly variants render per form factor (desktop "Sync server
+    # list" vs mobile "Server list"); pin it so no earlier phone-form test
+    # can flip this assertion by execution order.
+    monkeypatch.setattr(_vocab_mod, "_FORM_FACTOR", "desktop")
     now = int(_t.time())
     cli = SimpleNamespace(
         relay_sync_conflicts=[],
