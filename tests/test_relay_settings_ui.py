@@ -65,20 +65,29 @@ def _method(name, cls=None):
 def test_pages_in_order():
     src = ast.unparse(_method("__init__"))
     # ast.unparse normalizes string quotes to single
-    for title in ("Account", "Media", "Network"):
+    # SETUX-C2 (settings-ux-v1 §3): eight pages — Display + About added,
+    # Network retitled "Network & privacy".
+    for title in ("Account", "Media", "Display", "About", "Wallet"):
         assert f"title='{title}'" in src, f"missing page: {title}"
-    # NIPW-UA vocabulary pass: the Relays page title is now a vocab key;
-    # technical mode (the default) must still render 'Relays'.
+    # NIPW-UA vocabulary pass: the Relays page title is a vocab key;
+    # settings-ux-v1 §3 page 3 (OQ3 resolved): the PAGE title is its own key
+    # ("Relays & sync", plain-text render) — the card must not hardcode it —
+    # while the Relays GROUP inside keeps relays_page_title ("Relays").
     from gnostr import vocab as _vocab
 
-    assert "vocab.text('relays_page_title')" in src, "missing page: Relays"
+    assert "vocab.text('relays_sync_page_title')" in src, "missing page: Relays & sync"
+    assert _vocab.GLOSSARY["relays_sync_page_title"]["technical"] == "Relays & sync"
     assert _vocab.GLOSSARY["relays_page_title"]["technical"] == "Relays"
     order = [
         src.index(
-            "vocab.text('relays_page_title')" if t == "Relays" else f"title='{t}'"
+            "vocab.text('relays_sync_page_title')" if t == "Relays" else f"title='{t}'"
         )
-        for t in ("Account", "Relays", "Media", "Network")
+        for t in ("Account", "Relays", "Media", "Display", "Wallet")
     ]
+    # settings-ux-v1 §3 page 7: the Network page title is now
+    # "Network & privacy" (the Pango-escaped group title stays on the group).
+    order.append(src.index("title='Network & privacy'"))
+    order.append(src.index("title='About'"))
     # SETUX-C1 (settings-ux-v1 §3): the filters hub is page 2 — its builder
     # (which self.add()s the page) runs between the Account and Relays adds;
     # C2 adds Display + About on top of this.
@@ -103,7 +112,17 @@ def test_page_ids_match_contract():
     # Network (spec line: "Wallet UI surface: LOCKED").
     # SETUX-C1 (settings-ux-v1 §3): "filters" is page 2 — the #260 hub plus
     # the five groups migrated off Network; C2 appends Display + About.
-    assert got == ("account", "filters", "relays", "media", "wallet", "network")
+    # settings-ux-v1 §8 TV1: exact tuple assert (AC6).
+    assert got == (
+        "account",
+        "filters",
+        "relays",
+        "media",
+        "display",
+        "wallet",
+        "network",
+        "about",
+    )
 
 
 def test_groups_live_on_the_right_pages():
@@ -126,12 +145,75 @@ def test_groups_live_on_the_right_pages():
         assert call.replace("filters_page", "network_page") not in src, call
 
 
-def test_account_page_has_sync_and_key_backup():
+def test_account_page_has_key_backup_sync_moved_to_relays():
+    # SETUX-C2 (settings-ux-v1 §4 F4/R2 + §7 AC5): 'Import from Profile'
+    # moved Account -> Relays & sync (Sync group). Account keeps Key Backup.
     body = ast.dump(_method("_build_account_group"))
-    assert "Import from Profile" in body
+    assert "Import from Profile" not in body, "Sync group must not remain on Account"
     assert "Key Backup" in body
     assert "Back Up Key" in body
     assert "_refresh_key_health" in body
+    sync = ast.unparse(_method("_build_relay_sync_group"))
+    assert "Import from Profile" in sync
+    assert "self.relays_page.add" in sync
+    assert "on_import" in sync, "layout-only move: same on_import wiring (§7.8)"
+
+
+def test_about_group_on_own_page_read_only_rows():
+    # SETUX-C2 (settings-ux-v1 §3 page 8 / R3 + §7 AC3 + §8 TV4): the About
+    # group lives on the About page and carries only read-only launches —
+    # no SwitchRow/SpinRow/ComboRow/EntryRow, no state-mutating actions.
+    body = ast.unparse(_method("_build_about_group"))
+    assert "self.about_page.add" in body
+    for forbidden in ("SwitchRow", "SpinRow", "ComboRow", "EntryRow"):
+        assert forbidden not in body, f"About page must be read-only (AC3): {forbidden}"
+    assert "app_version()" in body, "version row (AC3: via app_version(), #257 chain)"
+    assert "License" in body
+    assert "Project links" in body
+    # the group must NOT be parented to the Account page any more
+    assert "account_page" not in body
+    # Project links is a read-only UriLauncher launch, never a store write
+    links = ast.unparse(_method("_on_project_links_clicked"))
+    assert "UriLauncher" in links
+    assert "shield_set" not in links and "vocab_set" not in links
+
+
+def test_ranking_row_moved_to_display_page():
+    # SETUX-C2 (settings-ux-v1 §4 F6 + §7 AC8): the Feed ranking ComboRow
+    # moved Content filters -> Display (layout-only). The filters group must
+    # no longer build it; the display builder keeps the same wiring.
+    filters = ast.unparse(_method("_build_feed_filter_group"))
+    assert "ComboRow" not in filters, "ranking is sort/display, not filtering (F6)"
+    assert "_RANKING_ROWS" not in filters
+    rank = ast.unparse(_method("_build_display_ranking_row"))
+    assert "ComboRow" in rank
+    assert "_RANKING_ROWS" in rank
+    assert "_feed_ranking_changed" in rank, "same persist+rebind handler (§7.8)"
+    assert "feed-ranking" in rank, "same shield key — no migration (§7 AC8)"
+    # the handler itself is untouched by the move
+    handler = ast.unparse(_method("_feed_ranking_changed"))
+    assert "shield_set" in handler and "feed-ranking" in handler
+
+
+def test_vocab_switch_moved_to_display_advanced_dissolved():
+    # SETUX-C2 (settings-ux-v1 §4 F7): the Advanced group is dissolved; its
+    # single row moved to the Display page's Feed display group. Same
+    # GSettings key, same toast (§7.8 wiring unchanged).
+    src = open(_DIALOGS).read()
+    assert "def _build_advanced_group" not in src, "Advanced group dissolved (F7)"
+    vocab = ast.unparse(_method("_build_display_vocab_row"))
+    assert "SwitchRow" in vocab
+    assert "show_technical_names_row" in vocab
+    assert "vocab.attach" in vocab
+    assert "_on_vocab_toggled" in vocab
+    toggle = ast.unparse(_method("_on_vocab_toggled"))
+    assert "show-technical-names" in toggle, "same GSettings key"
+    assert "vocab_apply_toast" in toggle, "same toast"
+    # the display group builds both moved rows, in spec order
+    group = ast.unparse(_method("_build_feed_display_group"))
+    assert group.index("_build_display_ranking_row") < group.index(
+        "_build_display_vocab_row"
+    )
 
 
 # -- relay rows (tux Q1: switches in expander, suffixes up/down/remove) ------
