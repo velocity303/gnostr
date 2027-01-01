@@ -152,16 +152,33 @@ def app_version(app=None, version_file="/app/share/gnostr/VERSION"):
 
 
 class RelayPreferencesWindow(Adw.PreferencesWindow):
-    """Settings (spec relays-and-settings-v1 §B): four pages
-    Account / Relays / Media / Network (tux Q4 pick). The Relays page shows
-    one AdwExpanderRow per relay entry in preference order — role switches
-    and per-relay details live inside the expander, the row subtitle carries
-    the role summary, and the suffixes are up/down/remove at >=44px
-    (tux Q1). Relay Activity is a collapsed group at the bottom of the page
-    with its own horizontal scroll region (tux Q2). The last-used page is
-    persisted via client.set_settings_page (AC6 / tux change 6)."""
+    """Settings (spec relays-and-settings-v1 §B + settings-ux-v1 §3):
+    eight pages — Account / Content filters / Relays & sync / Media /
+    Display / Wallet / Network / About (PAGE_IDS below). The Relays page
+    shows one AdwExpanderRow per relay entry in preference order — role
+    switches and per-relay details live inside the expander, the row
+    subtitle carries the role summary, and the suffixes are up/down/remove
+    at >=44px (tux Q1). Relay Activity is a collapsed group at the bottom
+    of the page with its own horizontal scroll region (tux Q2). The
+    last-used page is persisted via client.set_settings_page (AC6 / tux
+    change 6)."""
 
-    PAGE_IDS = ("account", "relays", "media", "wallet", "network")
+    # settings-ux-v1 §3 page order. SETUX-C1: Content filters is page 2 —
+    # the #260 filters hub plus the five filter groups migrated off Network.
+    # SETUX-C2: Display (page 5, between media and wallet) + About (page 8,
+    # last). The persisted settings_page is an id, not a title (spec M6): a
+    # stale value simply fails the `in PAGE_IDS` check and the window opens
+    # on Account.
+    PAGE_IDS = (
+        "account",
+        "filters",
+        "relays",
+        "media",
+        "display",
+        "wallet",
+        "network",
+        "about",
+    )
 
     def __init__(self, nostr_client, parent_window):
         super().__init__()
@@ -176,45 +193,87 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.relay_rows = {}
         self._log_lines = collections.deque(maxlen=200)
 
-        # Four pages, kept as attributes so the AC6 page persistence can
-        # map page <-> id without a lookup table.
+        # Eight pages (SETUX-C1/C2), kept as attributes so the AC6 page
+        # persistence can map page <-> id without a lookup table
+        # (page_id + "_page").
         self.account_page = Adw.PreferencesPage(
             title="Account", icon_name="avatar-default-symbolic"
         )
+        # settings-ux-v1 §3 page 3 + M6/M7 (OQ3 resolved): the page title is
+        # a vocab key of its own ("Relays & sync"); the Relays GROUP inside
+        # the page keeps relays_page_title ("Relays"). Split because group
+        # titles render through Pango markup (AdwPreferencesGroup's title
+        # label is use-markup) while page titles render as plain text (the
+        # AdwViewSwitcher button label + AdwWindowTitle) — a single shared
+        # string cannot be both "Relays & sync" (plain-safe) and markup-safe.
         self.relays_page = Adw.PreferencesPage(
-            title=vocab.text("relays_page_title"), icon_name="network-server-symbolic"
+            title=vocab.text("relays_sync_page_title"),
+            icon_name="network-server-symbolic",
         )
         self.media_page = Adw.PreferencesPage(
             title="Media", icon_name="image-x-generic-symbolic"
         )
+        # settings-ux-v1 §3 page 5 (Display): absorbs Media's Feed display
+        # group + the dissolved Advanced group's row from Network. Icon:
+        # display-keyboard-symbolic does not resolve under the shipped
+        # adwaita-icon-theme (verified absent from the Adwaita icon tree),
+        # so the spec's documented fallback is used.
+        self.display_page = Adw.PreferencesPage(
+            title="Display", icon_name="preferences-desktop-display-symbolic"
+        )
         self.wallet_page = Adw.PreferencesPage(
             title="Wallet", icon_name="preferences-other-symbolic"
         )
+        # settings-ux-v1 §3 page 7: title change only — Proxy + Tor & Privacy
+        # groups stay (Network slimmed to them in C1/C2).
         self.network_page = Adw.PreferencesPage(
-            title="Network", icon_name="network-vpn-symbolic"
+            title="Network & privacy", icon_name="network-vpn-symbolic"
+        )
+        # settings-ux-v1 §3 page 8 (About, R3): zero functional rows (AC3) —
+        # the About group moves here from Account + License/Project links.
+        self.about_page = Adw.PreferencesPage(
+            title="About", icon_name="help-about-symbolic"
         )
         self.add(self.account_page)
+        # SETUX-C1 (settings-ux-v1 §3): the content-filters hub (#260) is
+        # page 2 — the builder self.add()s it here, between Account and
+        # Relays, and "filters" is now a PAGE_IDS entry so last-used-page
+        # persistence resolves it.
+        self._build_content_filters_page()
         self.add(self.relays_page)
         self.add(self.media_page)
+        self.add(self.display_page)
         self.add(self.wallet_page)
         self.add(self.network_page)
+        self.add(self.about_page)
 
         self._build_account_group()
         self._build_welcome_group()
         self._build_about_group()
         self._build_relay_page()
+        # settings-ux-v1 §4 R2: 'Import from Profile' moved from Account to
+        # the Relays & sync page (Sync group, below the Relays group).
+        self._build_relay_sync_group()
         self._build_upload_group(self.media_page)
-        self._build_feed_display_group(self.media_page)
+        # settings-ux-v1 §3 page 5: the Feed display group moved Media ->
+        # Display; it also absorbs the Feed ranking row (off Content
+        # filters) and the Show technical names row (off the dissolved
+        # Advanced group) — see _build_display_ranking_row/_build_display_vocab_row.
+        self._build_feed_display_group(self.display_page)
         self._build_wallet_group(self.wallet_page)
         self._build_proxy_group(self.network_page)
         self._build_tor_group(self.network_page)
-        self._build_trust_group(self.network_page)
-        self._build_shield_group(self.network_page)
-        self._build_content_filters_page()
-        self._build_friend_bridge_group(self.network_page)
-        self._build_muting_group(self.network_page)
-        self._build_feed_filter_group(self.network_page)  # GNOSTR-CWFILTER
-        self._build_advanced_group(self.network_page)
+        # SETUX-C1 (settings-ux-v1 §4 R1): the five content-filter groups
+        # move to the Content filters page — layout-only move, every builder
+        # takes its page as a parameter so all callbacks/store wiring is
+        # preserved. Group order follows the spec: Muted users, Global feed
+        # filters, Trust Shield, Community Shield, Friend lists. Proxy +
+        # Tor & Privacy stay on Network (C2 slims it to just those two).
+        self._build_muting_group(self.filters_page)
+        self._build_feed_filter_group(self.filters_page)  # GNOSTR-CWFILTER
+        self._build_trust_group(self.filters_page)
+        self._build_shield_group(self.filters_page)
+        self._build_friend_bridge_group(self.filters_page)
         self.refresh()
         self.client.connect("relay-list-updated", self.refresh)
         self.client.connect("relay-log-updated", self.on_relay_log_line)
@@ -259,14 +318,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
     # -- Account page (Sync + key backup moved from the sidebar) ------------
 
     def _build_account_group(self):
-        g1 = Adw.PreferencesGroup(title="Sync")
-        self.account_page.add(g1)
-        r1 = Adw.ActionRow(title="Import from Profile")
-        b1 = Gtk.Button(label="Import", css_classes=["suggested-action"])
-        b1.connect("clicked", self.on_import)
-        r1.add_suffix(b1)
-        g1.add(r1)
-
+        # settings-ux-v1 §4 R2: the Sync group ('Import from Profile') moved
+        # to the Relays & sync page — see _build_relay_sync_group. Account
+        # keeps Key Backup + Welcome + About (About itself moved to the
+        # About page in C2).
         gk = Adw.PreferencesGroup(
             title="Key Backup",
             description="Encrypted backup of your signing key (NIP-49).",
@@ -306,16 +361,52 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             refresh()
 
     def _build_about_group(self):
-        """Release-pipeline-v1 §2.3: the About surface. The row shows the
-        version inline and opens the native Adw.AboutDialog (libadwaita
-        1.5+; Platform//51 ships 1.10)."""
+        """Release-pipeline-v1 §2.3 + settings-ux-v1 §3 page 8 (R3): the
+        About surface. The row shows the version inline and opens the native
+        Adw.AboutDialog (libadwaita 1.5+; Platform//51 ships 1.10). SETUX-C2:
+        the group moved from Account to the dedicated About page and grew
+        the License + Project links rows — zero functional rows (AC3):
+        read-only launches only, no toggles or stores."""
         g = Adw.PreferencesGroup(title="About")
-        self.account_page.add(g)
+        self.about_page.add(g)
         row = Adw.ActionRow(title="About gnostr", subtitle=app_version())
         row.set_activatable(True)
         row.connect("activated", self.on_about_clicked)
         row.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
         g.add(row)
+        # settings-ux-v1 §3 page 8: License row (read-only launch — the
+        # AboutDialog carries the license section; no second license file
+        # surface to maintain).
+        lic = Adw.ActionRow(
+            title="License",
+            subtitle="MIT — see the About dialog's license section",
+        )
+        lic.set_activatable(True)
+        lic.connect("activated", self.on_about_clicked)
+        lic.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        g.add(lic)
+        # settings-ux-v1 §3 page 8: Project links row (read-only launch via
+        # the existing Gtk.UriLauncher idiom — same pattern as the tor guide
+        # row; never mutates state, so AC3 stays satisfied).
+        links = Adw.ActionRow(
+            title="Project links",
+            subtitle="Source repository and issue tracker",
+        )
+        links.set_activatable(True)
+        links.connect("activated", self._on_project_links_clicked)
+        links.add_suffix(Gtk.Image.new_from_icon_name("go-next-symbolic"))
+        g.add(links)
+
+    def _on_project_links_clicked(self, *_a):
+        # Read-only launch (settings-ux-v1 R3): open the source repo. The
+        # portal-backed UriLauncher keeps working inside the flatpak sandbox;
+        # a failure here must never crash the settings window.
+        try:
+            Gtk.UriLauncher(uri="https://github.com/velocity303/gnostr").launch(
+                self, None, None
+            )
+        except Exception:
+            pass
 
     def on_about_clicked(self, *_a):
         # Adw.LicenseType is absent on older libadwaita runtimes (live crash
@@ -403,7 +494,20 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         self.close()  # modal settings grabs input — see _on_rerun_welcome
         reveal.present()
 
-    # -- Relays page (spec §B.2) ---------------------------------------------
+    # -- Relays & sync page (spec §B.2 + settings-ux-v1 §4 R2) --------------
+
+    def _build_relay_sync_group(self):
+        """settings-ux-v1 §4 R2: 'Import from Profile' moved from the Account
+        page into a Sync group on the Relays & sync page, below the Relays
+        group (sync and relays together, spec §7 AC5). Layout-only move —
+        same row, same on_import wiring (spec §7.8)."""
+        g1 = Adw.PreferencesGroup(title="Sync")
+        self.relays_page.add(g1)
+        r1 = Adw.ActionRow(title="Import from Profile")
+        b1 = Gtk.Button(label="Import", css_classes=["suggested-action"])
+        b1.connect("clicked", self.on_import)
+        r1.add_suffix(b1)
+        g1.add(r1)
 
     def _build_relay_page(self):
         # RELAY-GLOBAL-FIX: global relays render INLINE in the single relay
@@ -1025,11 +1129,14 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         save.add_suffix(btn)
         g.add(save)
 
-    # -- Feed display (FEED-TRUNC) ---------------------------------------------
-    # One row: how many characters a feed card shows before collapsing behind
-    # 'Show more'. 0 = never collapse; the shared helper clamps other values
-    # into the schema range (200-5000). Thread view keeps its own fixed hero
-    # cap and is unaffected.
+    # -- Feed display (FEED-TRUNC + settings-ux-v1 §3 page 5) ------------------
+    # Moved Media -> Display in SETUX-C2. One row: how many characters a feed
+    # card shows before collapsing behind 'Show more'. 0 = never collapse; the
+    # shared helper clamps other values into the schema range (200-5000).
+    # Thread view keeps its own fixed hero cap and is unaffected. The group
+    # also absorbs the Feed ranking row (off Content filters) and the Show
+    # technical names row (off the dissolved Advanced group) — layout-only
+    # moves, every callback/store wiring preserved (spec §7.8).
 
     def _build_feed_display_group(self, page):
         g = Adw.PreferencesGroup(
@@ -1037,6 +1144,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
             description="Long posts in the feed collapse behind 'Show more'.",
         )
         page.add(g)
+        self._feed_display_group = g
 
         row = Adw.SpinRow.new_with_range(0, 5000, 100)
         row.set_title("Collapse posts after (characters)")
@@ -1062,6 +1170,82 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         btn.connect("clicked", on_save)
         save.add_suffix(btn)
         g.add(save)
+
+        # settings-ux-v1 §3: Display-page rows joining this group, in spec
+        # order (Feed ranking, then Show technical names).
+        self._build_display_ranking_row(g)
+        self._build_display_vocab_row(g)
+
+    def _build_display_ranking_row(self, g):
+        """SETUX-C2 (settings-ux-v1 §4/F6): the Feed ranking row moved off
+        the Content filters page's Global feed filters group onto the Display
+        page's Feed display group — ranking is sort/display, not filtering.
+        Layout-only move: algofeed-v1 §10 picker, engfeed-v1 'engage' row,
+        shield kv 'feed-ranking', _feed_ranking_changed wiring all unchanged
+        (spec §7.8)."""
+        from . import shield_settings as cs
+
+        self._RANKING_ROWS = [
+            (
+                "engage",
+                "Trending",
+                "Rises with replies, boosts, likes and zaps; fades over " "half a day.",
+            ),
+            (
+                "pulse",
+                "Community Pulse",
+                "Rises with zaps from the community, doubled from people "
+                "you follow; fades over half a day.",
+            ),
+            (
+                "liked",
+                "Most Liked",
+                "Rises with reactions; fades over half a day.",
+            ),
+            (
+                "circle",
+                "Trusted Circle",
+                "Authors your follows follow; you follow none of them.",
+            ),
+            (
+                "filtered",
+                "Global, filtered",
+                "Chronological, minus bot-flagged and empty accounts.",
+            ),
+        ]
+        row_rank = Adw.ComboRow(
+            title="Feed ranking",
+            model=Gtk.StringList(strings=[label for _, label, _ in self._RANKING_ROWS]),
+        )
+        cur_rank = cs.shield_get("feed-ranking")
+        names = [name for name, _, _ in self._RANKING_ROWS]
+        idx = names.index(cur_rank) if cur_rank in names else 0
+        row_rank.set_selected(idx)
+        row_rank.set_subtitle(self._RANKING_ROWS[idx][2])
+        # notify:: emits (object, GParamSpec) — handler must take both args
+        # or the write never runs (FLX1 trust-switch lesson).
+        row_rank.connect(
+            "notify::selected-item",
+            lambda r, _ps: self._feed_ranking_changed(
+                min(r.get_selected(), len(self._RANKING_ROWS) - 1)
+            ),
+        )
+        self._ranking_row = row_rank
+        g.add(row_rank)
+
+    def _build_display_vocab_row(self, g):
+        """SETUX-C2 (settings-ux-v1 §4/F7): the 'Show technical names'
+        vocabulary switch moved off Network's Advanced group (dissolved —
+        this was its only row) onto the Display page's Feed display group.
+        Layout-only move: same shield kv, same _on_vocab_toggled wiring
+        (spec §7.8)."""
+        self.vocab_switch_row = Adw.SwitchRow(
+            title=vocab.text("show_technical_names_row"),
+        )
+        vocab.attach(self.vocab_switch_row, "show_technical_names_row")
+        self.vocab_switch_row.set_active(vocab.show_technical_names())
+        self.vocab_switch_row.connect("notify::active", self._on_vocab_toggled)
+        g.add(self.vocab_switch_row)
 
     # -- Wallet page (spec zaps-payments-v1 §3.2) -----------------------------
     # NWC connection URI lives in libsecret (NWCUriManager), never GSettings:
@@ -1690,7 +1874,7 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         page = Adw.PreferencesPage(
             title="Content filters", icon_name="edit-clear-all-symbolic"
         )
-        self.content_filters_page = page
+        self.filters_page = page
         self.add(page)
 
         # --- Presets (same store + semantics as the wizard) ---
@@ -1964,57 +2148,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         )
         g.add(row_machine)
 
-        # algofeed-v1 §10: ordering algorithm picker. engfeed-v1 added the
-        # 'engage' row (schema already accepts it; unknown values degrade to
-        # chronological). The subtitle shows the SELECTED algorithm's
-        # one-liner.
-        self._RANKING_ROWS = [
-            (
-                "engage",
-                "Trending",
-                "Rises with replies, boosts, likes and zaps; fades over " "half a day.",
-            ),
-            (
-                "pulse",
-                "Community Pulse",
-                "Rises with zaps from the community, doubled from people "
-                "you follow; fades over half a day.",
-            ),
-            (
-                "liked",
-                "Most Liked",
-                "Rises with reactions; fades over half a day.",
-            ),
-            (
-                "circle",
-                "Trusted Circle",
-                "Authors your follows follow; you follow none of them.",
-            ),
-            (
-                "filtered",
-                "Global, filtered",
-                "Chronological, minus bot-flagged and empty accounts.",
-            ),
-        ]
-        row_rank = Adw.ComboRow(
-            title="Feed ranking",
-            model=Gtk.StringList(strings=[label for _, label, _ in self._RANKING_ROWS]),
-        )
-        cur_rank = cs.shield_get("feed-ranking")
-        names = [name for name, _, _ in self._RANKING_ROWS]
-        idx = names.index(cur_rank) if cur_rank in names else 0
-        row_rank.set_selected(idx)
-        row_rank.set_subtitle(self._RANKING_ROWS[idx][2])
-        # notify:: emits (object, GParamSpec) — handler must take both args
-        # or the write never runs (FLX1 trust-switch lesson).
-        row_rank.connect(
-            "notify::selected-item",
-            lambda r, _ps: self._feed_ranking_changed(
-                min(r.get_selected(), len(self._RANKING_ROWS) - 1)
-            ),
-        )
-        self._ranking_row = row_rank
-        g.add(row_rank)
+        # SETUX-C2 (settings-ux-v1 §4/F6): the Feed ranking ComboRow moved
+        # to the Display page's Feed display group (ranking is sort/display,
+        # not filtering) — see _build_display_ranking_row. The Global feed
+        # filters group keeps its three feed-filter switches only.
 
     def _feed_ranking_changed(self, idx):
         """Combo select -> persist + rebind (spec §10: same
@@ -2285,18 +2422,10 @@ class RelayPreferencesWindow(Adw.PreferencesWindow):
         if hasattr(parent, "show_muted"):
             parent.show_muted()
 
-    def _build_advanced_group(self, page):
-        """NIPW-UA: the single vocabulary switch (settings-freeze posture:
-        GSettings write is instant, the strings flip at next launch)."""
-        g = Adw.PreferencesGroup(title=vocab.text("advanced_group_title"))
-        page.add(g)
-        self.vocab_switch_row = Adw.SwitchRow(
-            title=vocab.text("show_technical_names_row"),
-        )
-        vocab.attach(self.vocab_switch_row, "show_technical_names_row")
-        self.vocab_switch_row.set_active(vocab.show_technical_names())
-        self.vocab_switch_row.connect("notify::active", self._on_vocab_toggled)
-        g.add(self.vocab_switch_row)
+    # settings-ux-v1 §4/F7: the Advanced group is dissolved — its single row
+    # ("Show technical names") moved to the Display page's Feed display group
+    # (_build_display_vocab_row). _on_vocab_toggled stays: same GSettings key,
+    # same toast (spec §7.8 wiring unchanged).
 
     def _on_vocab_toggled(self, row, _ps):
         vocab.vocab_set("show-technical-names", bool(row.get_active()))

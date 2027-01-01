@@ -538,9 +538,11 @@ class TestSettingsWiring:
         assert shield_settings.shield_get("feed-hide-muted") is True
         assert shield_settings.shield_get("feed-hide-content-warnings") is True
 
-    def test_dialogs_build_toggle_group_on_network_page(self):
+    def test_dialogs_build_toggle_group_on_filters_page(self):
         src = open(ROOT / "src" / "gnostr" / "dialogs.py", encoding="utf-8").read()
-        assert "self._build_feed_filter_group(self.network_page)" in src
+        # SETUX-C1: the group moved Network -> Content filters (settings-ux-v1
+        # §4 R1); the builder call site pins which page hosts it.
+        assert "self._build_feed_filter_group(self.filters_page)" in src
         assert 'title="Hide muted posts"' in src
         assert 'title="Hide content warnings"' in src
         # notify:: handlers must accept the GParamSpec arg (FLX1 lesson;

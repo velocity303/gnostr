@@ -267,7 +267,10 @@ def test_collapse_toggle_expands_in_place():
 
 def test_preferences_exposes_one_collapse_row():
     src = DIALOGS.read_text()
-    assert "_build_feed_display_group(self.media_page)" in src
+    # SETUX-C2 (settings-ux-v1 §3): the Feed display group lives on the
+    # Display page now (was Media) — same group, same rows, layout-only.
+    assert "_build_feed_display_group(self.display_page)" in src
+    assert "_build_feed_display_group(self.media_page)" not in src
     assert "Adw.SpinRow.new_with_range(0, 5000, 100)" in src
     assert "collapse_util.collapse_chars()" in src
     assert "collapse_util.set_collapse_chars(" in src

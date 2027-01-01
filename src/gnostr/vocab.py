@@ -187,6 +187,19 @@ GLOSSARY = {
         "tip": "Relays — wss:// servers that store and fan out your posts",
         "surface": "label",
     },
+    # ---- Settings -> Relays & sync page (settings-ux-v1 §3 page 3) --------
+    # Page title only (plain-text render: AdwViewSwitcher button +
+    # AdwWindowTitle); the Relays GROUP inside keeps relays_page_title.
+    # Friendly forms follow the relays_page_title vocabulary ("sync server"
+    # desktop / "server" phone) — the vocab-layer contract bans protocol
+    # tokens in friendly copy outside a parenthetical.
+    "relays_sync_page_title": {
+        "technical": "Relays & sync",
+        "desktop": "Sync & servers",
+        "mobile": "Servers",
+        "tip": "Servers and sync — import from your profile, relay activity",
+        "surface": "label",
+    },
     "add_relay_row": {
         "technical": "Add New Relay",
         "desktop": "Add new sync server",
@@ -543,11 +556,9 @@ GLOSSARY = {
         "desktop": "Vocabulary setting saved — applies on next launch",
         "surface": "toast",
     },
-    "advanced_group_title": {
-        "technical": "Advanced",
-        "desktop": "Advanced",
-        "surface": "label",
-    },
+    # settings-ux-v1 §4/F7: advanced_group_title removed with the dissolved
+    # Advanced group — its single row moved to the Display page
+    # (show_technical_names_row keeps its key and wiring).
     "show_technical_names_row": {
         "technical": "Show technical names",
         "desktop": "Show technical names",

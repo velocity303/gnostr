@@ -123,6 +123,11 @@
    "file": "src/gnostr/dialogs.py",
    "literal": "Relays"
   },
+  "relays_sync_page_title": {
+   "file": null,
+   "technical": "Relays & sync",
+   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
+  },
   "add_relay_row": {
    "file": "src/gnostr/dialogs.py",
    "literal": "Add New Relay"
@@ -360,11 +365,6 @@
   "vocab_apply_toast": {
    "file": null,
    "technical": "Vocabulary setting saved \u2014 applies on next launch",
-   "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
-  },
-  "advanced_group_title": {
-   "file": null,
-   "technical": "Advanced",
    "note": "new affordance copy not present at the lineage anchor (added after the vocabulary pass)"
   },
   "show_technical_names_row": {
@@ -624,7 +624,7 @@
    "EOSE",
    "CLOSED"
   ],
-  "friendly_forms_scanned": 139,
+  "friendly_forms_scanned": 140,
   "parenthetical_mentions_allowed": [
    {
     "key": "net_status",
