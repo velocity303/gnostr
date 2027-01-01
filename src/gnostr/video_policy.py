@@ -152,14 +152,21 @@ def format_selector(tiers):
 
     Each tier: ``bv*[vcodec^=tok][height<=H]+ba/b[vcodec^=tok][height<=H]``.
     yt-dlp tries ``/``-separated branches best-first, so a video whose
-    top tier is unavailable falls through to the next codec, and the
-    trailing bare ``b`` catches progressive-only streams.
+    top tier is unavailable falls through to the next codec. The bare
+    ``b`` catches progressive-only streams; the final ``bv*+ba/b`` is an
+    absolute last resort (any best-video+best-audio pair, else any
+    progressive) so a video whose served formats match no tier still
+    plays instead of hard-failing with "Requested format is not
+    available" (IlzBYQDDuNU, 2027-01-01). Last-resort picks may be a
+    codec the runtime cannot decode — the playback-error toast from
+    VID-CODEC surfaces those cases.
     """
     parts = [
         f"bv*[vcodec^={tok}][height<={h}]+ba/b[vcodec^={tok}][height<={h}]"
         for tok, h in tiers
     ]
     parts.append("b")
+    parts.append("bv*+ba/b")
     return "/".join(parts)
 
 
