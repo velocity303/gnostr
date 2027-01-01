@@ -105,13 +105,19 @@ def test_selector_chain_shape():
     sel = vp.format_selector([("avc1", 480), ("vp9", 360)])
     assert sel == (
         "bv*[vcodec^=avc1][height<=480]+ba/b[vcodec^=avc1][height<=480]"
-        "/bv*[vcodec^=vp9][height<=360]+ba/b[vcodec^=vp9][height<=360]/b"
+        "/bv*[vcodec^=vp9][height<=360]+ba/b[vcodec^=vp9][height<=360]"
+        "/b/bv*+ba/b"
     )
     # First branch = the verified interim selector's first branch; on the
     # phone it resolves dQw4w9WgXcQ -> 135+251 (H.264 480p + Opus).
     assert sel.split("/")[0] == "bv*[vcodec^=avc1][height<=480]+ba"
-    # Bare progressive fallback stays last.
-    assert sel.endswith("/b")
+    # Progressive before the unrestricted last resort; the catch-all
+    # guarantees the chain matches whenever ANY format exists, so
+    # "Requested format is not available" cannot be user-visible.
+    # (Note: the "/" inside "bv*+ba/b" is itself a yt-dlp branch
+    # separator: ... / b / bv*+ba / b — progressive, then best-video
+    # +best-audio, then progressive-only as the absolute last resort.)
+    assert sel.endswith("/b/bv*+ba/b")
 
 
 # --- init / caching ------------------------------------------------------
