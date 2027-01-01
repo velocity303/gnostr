@@ -17,6 +17,7 @@ all-hex variant ("<hex(ct)>?iv=<hex(iv)>") seen in legacy fixtures.
 
 import base64
 import hashlib
+import hmac
 
 import ecdsa
 
@@ -734,7 +735,10 @@ def pkcs7_unpad(data):
     if not data or len(data) % 16:
         raise ValueError("bad ciphertext length")
     n = data[-1]
-    if not 1 <= n <= 16 or data[-n:] != bytes([n]) * n:
+    # Constant-time compare: this runs on relay-supplied ciphertext (DMs via
+    # service/dm_service.py), and the short-circuiting != leaks how many
+    # padding bytes match. (NIP-04 is inherently malleable — hardening only.)
+    if not 1 <= n <= 16 or not hmac.compare_digest(data[-n:], bytes([n]) * n):
         raise ValueError("invalid PKCS#7 padding")
     return data[:-n]
 

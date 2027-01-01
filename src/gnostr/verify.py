@@ -116,14 +116,25 @@ def parse_event_fields(event):
         return False, "not-a-dict"
     for f, want in (("id", 64), ("pubkey", 64), ("sig", 128)):
         v = event.get(f)
+        # Lowercase-only hex: NIP-01 mandates lowercase, and batch_verify
+        # lowercases ev["id"] while verify_event_sig compares the digest
+        # against the exact string — accepting uppercase here would give the
+        # two paths different verdicts for the same event.
         if (
             not isinstance(v, str)
             or len(v) != want
-            or any(c not in "0123456789abcdefABCDEF" for c in v)
+            or any(c not in "0123456789abcdef" for c in v)
         ):
             return False, f"bad-{f}"
-    if not isinstance(event.get("kind"), int) or not isinstance(
-        event.get("created_at"), int
+    kind = event.get("kind")
+    created_at = event.get("created_at")
+    # bool is an int subclass: `kind: true` / `created_at: false` must not
+    # pass the shape check (JSON true/false are not valid kind/timestamps).
+    if not (
+        isinstance(kind, int)
+        and not isinstance(kind, bool)
+        and isinstance(created_at, int)
+        and not isinstance(created_at, bool)
     ):
         return False, "bad-kind-or-created_at"
     if not isinstance(event.get("content"), str) or not isinstance(
