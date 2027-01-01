@@ -20,10 +20,15 @@ def _reset_video_player_state():
     import sys
 
     import gnostr.renderer as r
+    import gnostr.video_policy as vp
 
     r.VideoPlayer._cache.clear()
+    r.VideoPlayer._error_reporter = None  # VID-CODEC toast path
+    vp.reset()
     yield
     r.VideoPlayer._cache.clear()
+    r.VideoPlayer._error_reporter = None
+    vp.reset()
 
 
 def test_is_youtube():
@@ -58,8 +63,9 @@ def test_youtube_download_returns_newest_file_uri(tmp_path):
         patch.object(r, "_youtube_cache_dir", return_value=str(tmp_path)),
         patch.object(r.subprocess, "run") as run,
     ):
-        uri = r._youtube_download("https://youtu.be/x")
+        uri, reason = r._youtube_download("https://youtu.be/x")
     assert uri is not None
+    assert reason is None
     assert uri.startswith("file://")
     assert uri.endswith("new.webm")
     assert run.call_args.args[0][:2] == ["yt-dlp", "--no-warnings"]
@@ -67,6 +73,7 @@ def test_youtube_download_returns_newest_file_uri(tmp_path):
 
 
 def test_youtube_download_swallows_failures(tmp_path):
+    """VID-CODEC: failures still return no URI, but now carry a reason."""
     import gnostr.renderer as r
 
     with (
@@ -75,7 +82,58 @@ def test_youtube_download_swallows_failures(tmp_path):
             r.subprocess, "run", side_effect=OSError("yt-dlp not found")
         ),
     ):
-        assert r._youtube_download("https://youtu.be/x") is None
+        uri, reason = r._youtube_download("https://youtu.be/x")
+    assert uri is None
+    assert reason == "yt-dlp not found"
+
+
+def test_youtube_download_reason_from_stderr_last_line(tmp_path):
+    """VID-CODEC: CalledProcessError reason = last non-empty stderr line."""
+    import subprocess
+
+    import gnostr.renderer as r
+
+    err = subprocess.CalledProcessError(
+        1, ["yt-dlp"], stderr="WARNING: first\nERROR: unable to download video\n"
+    )
+    with (
+        patch.object(r, "_youtube_cache_dir", return_value=str(tmp_path)),
+        patch.object(r.subprocess, "run", side_effect=err),
+    ):
+        uri, reason = r._youtube_download("https://youtu.be/x")
+    assert uri is None
+    assert reason == "ERROR: unable to download video"
+
+
+def test_youtube_download_reason_timeout(tmp_path):
+    """VID-CODEC: the 300 s subprocess timeout gets an explicit reason."""
+    import subprocess
+
+    import gnostr.renderer as r
+
+    with (
+        patch.object(r, "_youtube_cache_dir", return_value=str(tmp_path)),
+        patch.object(
+            r.subprocess, "run", side_effect=subprocess.TimeoutExpired("yt-dlp", 300)
+        ),
+    ):
+        uri, reason = r._youtube_download("https://youtu.be/x")
+    assert uri is None
+    assert "timed out" in reason
+
+
+def test_youtube_download_uses_policy_selector(tmp_path):
+    """VID-CODEC: the -f chain comes from video_policy, not a hardcoded cap."""
+    import gnostr.renderer as r
+
+    with (
+        patch.object(r, "_youtube_cache_dir", return_value=str(tmp_path)),
+        patch.object(r.subprocess, "run") as run,
+        patch.object(r.video_policy, "selector", return_value="SENTINEL-FMT"),
+    ):
+        r._youtube_download("https://youtu.be/x")
+    cmd = run.call_args.args[0]
+    assert cmd[cmd.index("-f") + 1] == "SENTINEL-FMT"
 
 
 def test_fetch_player_youtube_dispatches_off_main_thread():
@@ -108,7 +166,7 @@ def test_prepare_youtube_builds_from_local_file():
 
     idle_calls = []
     with (
-        patch.object(r, "_youtube_download", return_value="file:///tmp/x.webm"),
+        patch.object(r, "_youtube_download", return_value=("file:///tmp/x.webm", None)),
         patch.object(
             r.VideoPlayer,
             "_build_async",
@@ -126,11 +184,51 @@ def test_prepare_youtube_builds_from_local_file():
 
 
 def test_prepare_youtube_failure_reports_none():
+    """VID-CODEC: failure -> callback(None), and the reason reaches the
+    installed error reporter (the toast path) before the callback."""
+    import gnostr.renderer as r
+
+    cb = Mock()
+    reporter = Mock()
+    r.VideoPlayer.set_error_reporter(reporter)
+    with (
+        patch.object(r, "_youtube_download", return_value=(None, "yt-dlp exited 1")),
+        patch.object(
+            r.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a), create=True
+        ),
+    ):
+        r.VideoPlayer._prepare_youtube("https://youtu.be/abc", cb, None, True)
+    cb.assert_called_once_with(None)
+    reporter.assert_called_once_with("yt-dlp exited 1")
+
+
+def test_prepare_youtube_toast_path_on_subprocess_failure(tmp_path):
+    """Card requirement: a monkeypatched yt-dlp subprocess failure surfaces
+    the toast path end-to-end (OSError in subprocess.run -> reporter)."""
+    import gnostr.renderer as r
+
+    cb = Mock()
+    reporter = Mock()
+    r.VideoPlayer.set_error_reporter(reporter)
+    with (
+        patch.object(r, "_youtube_cache_dir", return_value=str(tmp_path)),
+        patch.object(r.subprocess, "run", side_effect=OSError("download exploded")),
+        patch.object(
+            r.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a), create=True
+        ),
+    ):
+        r.VideoPlayer._prepare_youtube("https://youtu.be/abc", cb, None, True)
+    cb.assert_called_once_with(None)
+    reporter.assert_called_once_with("download exploded")
+
+
+def test_prepare_youtube_failure_without_reporter_is_safe():
+    """No reporter installed (headless/tests): failure must not raise."""
     import gnostr.renderer as r
 
     cb = Mock()
     with (
-        patch.object(r, "_youtube_download", return_value=None),
+        patch.object(r, "_youtube_download", return_value=(None, "boom")),
         patch.object(
             r.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a), create=True
         ),
