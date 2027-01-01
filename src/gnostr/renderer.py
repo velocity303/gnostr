@@ -1427,7 +1427,12 @@ def _youtube_download(url):
         # backticks (see _is_youtube); hand yt-dlp only the bare URL.
         m = re.search(r"https?://\S+", url)
         url = m.group(0).rstrip("`'\"") if m else url
-        cmd = [
+        # VID-COOKIES: user-configurable Netscape cookies file — only when
+        # the setting is set AND the file exists (cookies_args owns that
+        # gate). The PATH is all that ever reaches argv; contents are
+        # never read, logged, or surfaced.
+        cookies = yt_cookies.cookies_args()
+        base = [
             "yt-dlp",
             "--no-warnings",
             "--no-progress",
@@ -1440,47 +1445,78 @@ def _youtube_download(url):
             "-o",
             os.path.join(out_dir, "%(id)s.%(ext)s"),
         ]
-        # VID-COOKIES: user-configurable Netscape cookies file — only when
-        # the setting is set AND the file exists (cookies_args owns that
-        # gate). The PATH is all that ever reaches argv; contents are
-        # never read, logged, or surfaced.
-        cmd += yt_cookies.cookies_args()
         # VID-PROXY-MEDIA: yt-dlp speaks the curl dialect — socks5h when
         # remote DNS is on (default) so .onion hostnames go to tor verbatim.
         # Read at call time: a Settings toggle applies to the next download.
         # Onion hosts only: clearnet media (YouTube) is blocked or throttled
         # from tor exits, so proxying it breaks playback for zero gain.
+        proxy_args = []
         if proxy_settings.host_is_onion(url):
             dl_proxy = proxy_env.socks_dl_url()
             if dl_proxy:
-                cmd += ["--proxy", dl_proxy]
+                proxy_args = ["--proxy", dl_proxy]
+        cmd = base + cookies + proxy_args
         cmd.append(url)
-        try:
-            subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=300,
-                check=True,
+        # VID-SABR: cookieless variant for the one-shot auto-retry below.
+        cmd_nocookies = base + proxy_args + [url]
+
+        def _attempt(argv):
+            """One yt-dlp run -> (ok, reason, stderr, returncode).
+
+            reason is pre-set only for non-CalledProcessError failures
+            (timeout, unexpected exception); marker-based classification
+            happens at the call site so the retry rule can see raw stderr.
+            """
+            try:
+                subprocess.run(
+                    argv,
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                    check=True,
+                )
+            except subprocess.TimeoutExpired:
+                return False, "yt-dlp timed out after 300s", "", None
+            except subprocess.CalledProcessError as exc:
+                return False, None, getattr(exc, "stderr", "") or "", exc.returncode
+            except Exception as exc:
+                return False, str(exc) or exc.__class__.__name__, "", None
+            return True, None, "", 0
+
+        ok, reason, stderr, returncode = _attempt(cmd)
+        # VID-SABR: YouTube serves logged-in Premium sessions a SABR-only
+        # player response yt-dlp cannot extract, so cookies that trip the
+        # SABR/bot wall are worse than none (anonymous works on the same
+        # IP). Retry ONCE cookieless, exactly on marker failures — never
+        # on timeouts or non-marker failures, never more than once.
+        if (
+            not ok
+            and reason is None
+            and cookies
+            and (
+                yt_cookies.is_sabr_error(stderr)
+                or yt_cookies.is_bot_check_error(stderr)
             )
-        except subprocess.TimeoutExpired:
-            reason = "yt-dlp timed out after 300s"
-        except subprocess.CalledProcessError as exc:
-            stderr = getattr(exc, "stderr", "") or ""
-            if yt_cookies.is_bot_check_error(stderr):
+        ):
+            ok, reason, stderr, returncode = _attempt(cmd_nocookies)
+        if not ok:
+            if reason is None:
                 # VID-COOKIES: actionable reason — the bot-check wall is
                 # solvable via the Settings cookies file, not a dead end.
-                reason = yt_cookies.BOT_CHECK_REASON
-            else:
-                reason = (
-                    _last_stderr_line(stderr)
-                    or f"yt-dlp exited {exc.returncode}"
-                )
-        except Exception as exc:
-            reason = str(exc) or exc.__class__.__name__
-        else:
-            reason = None
-        if reason is not None:
+                if yt_cookies.is_bot_check_error(stderr):
+                    reason = yt_cookies.BOT_CHECK_REASON
+                elif yt_cookies.is_sabr_error(stderr):
+                    # VID-SABR: cookies were in play on the first attempt
+                    # (even if the cookieless retry produced this stderr)
+                    # — point at the setting; otherwise it is a session
+                    # restriction with nothing to clear.
+                    reason = (
+                        yt_cookies.SABR_COOKIES_REASON
+                        if cookies
+                        else yt_cookies.SABR_SESSION_REASON
+                    )
+                else:
+                    reason = _last_stderr_line(stderr) or f"yt-dlp exited {returncode}"
             # VID-CODEC: keep the console line, but now the reason also
             # travels back to the play site as a toast (was silent).
             print(f"Failed to download YouTube video: {reason}")

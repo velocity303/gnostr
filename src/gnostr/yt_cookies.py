@@ -29,6 +29,30 @@ BOT_CHECK_REASON = (
 # matching. yt-dlp wording: "Sign in to confirm you're not a bot".
 _BOT_CHECK_MARKERS = ("sign in to confirm",)
 
+# VID-SABR: YouTube serves logged-in Premium sessions a SABR-only player
+# response that yt-dlp (2026.12.12) cannot extract — every format is
+# skipped and the download dies. Anonymous requests on the same IP
+# succeed, so cookies that fail with these markers are WORSE than no
+# cookies: the renderer auto-retries once cookieless. Lowercased for
+# case-insensitive matching (mirrors _BOT_CHECK_MARKERS).
+SABR_MARKERS = (
+    "forcing sabr streaming",
+    "n challenge solving failed",
+    "no player url available",
+)
+
+# Toast copy for the SABR failure modes (feeds the (uri, reason) toast
+# plumbing in renderer._youtube_download). SABR_COOKIES_REASON points at
+# the setting that caused it; SABR_SESSION_REASON is the no-cookies
+# variant where there is nothing to clear.
+SABR_COOKIES_REASON = (
+    "YouTube is blocking this account's session — try clearing the "
+    "YouTube cookies file in Settings."
+)
+SABR_SESSION_REASON = (
+    "YouTube is restricting this video for this session — try again later."
+)
+
 _kv_get = None
 _kv_set = None
 
@@ -81,3 +105,17 @@ def is_bot_check_error(text):
         return False
     lowered = text.lower()
     return any(m in lowered for m in _BOT_CHECK_MARKERS)
+
+
+def is_sabr_error(text):
+    """True when yt-dlp stderr carries a SABR-only player-response marker.
+
+    VID-SABR: these mean YouTube forced SABR streaming for the session the
+    cookies belong to — the download cannot succeed with those cookies on
+    this yt-dlp, and anonymous access works, so callers should drop the
+    cookies and retry once.
+    """
+    if not text:
+        return False
+    lowered = text.lower()
+    return any(m in lowered for m in SABR_MARKERS)
