@@ -160,6 +160,12 @@ def _drop_id(event):
         (lambda e: _mutate(e, id="ab12"), "bad-id"),
         (lambda e: _mutate(e, pubkey=None), "bad-pubkey"),
         (lambda e: _mutate(e, sig="f" * 127), "bad-sig"),
+        (lambda e: _mutate(e, sig=e["sig"] + "00"), "bad-sig"),
+        (lambda e: _mutate(e, kind=True), "bad-kind-or-created_at"),
+        (lambda e: _mutate(e, created_at=False), "bad-kind-or-created_at"),
+        (lambda e: _mutate(e, id="A" * 64), "bad-id"),
+        (lambda e: _mutate(e, pubkey="A" * 64), "bad-pubkey"),
+        (lambda e: _mutate(e, sig="A" * 128), "bad-sig"),
         (lambda e: _mutate(e, kind="1"), "bad-kind-or-created_at"),
         (lambda e: _mutate(e, created_at="now"), "bad-kind-or-created_at"),
         (lambda e: _mutate(e, content=None), "bad-content-or-tags"),
@@ -177,13 +183,20 @@ def test_malformed_shapes(keys, mutate, reason):
     assert verify_event(bad) is False
 
 
-def test_parse_accepts_uppercase_hex(keys):
-    """Relays may echo uppercase hex; parse must accept, verdict still works."""
+def test_parse_rejects_uppercase_hex(keys):
+    """NIP-01 mandates lowercase hex. Pre-fix the two verify paths
+    disagreed on an uppercase-id event: batch_verify lowercased
+    ev["id"] (accepted) while verify_event_sig compared the digest
+    against the exact string (rejected). Both must now reject."""
     sk, pk = keys
     ev = _signed_event(sk, pk)
-    ev["id"] = ev["id"].upper()
-    ok, _ = parse_event_fields(ev)
-    assert ok is True
+    assert any(c.isalpha() for c in ev["id"])  # fixture sanity: upper() bites
+    upper = dict(ev)
+    upper["id"] = ev["id"].upper()
+    ok, reason = parse_event_fields(upper)
+    assert ok is False and reason == "bad-id"
+    assert verify_event(upper) is False
+    assert batch_verify([upper]) is False
 
 
 # ---------------------------------------------------------------------------
