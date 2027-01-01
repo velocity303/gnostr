@@ -158,6 +158,10 @@ if pytest_prog.found()
   # both ways), bot-check stderr reason, kv persistence across restart,
   # Network-page row wiring.
   test('test_yt_cookies', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_yt_cookies.py'], env: test_env, timeout: 120)
+  # VID-SABR: SABR stderr marker detection, one-shot cookieless auto-retry
+  # (argv assertion), SABR_COOKIES/SABR_SESSION reason priority, no-retry
+  # guarantees (timeout / non-marker / cookieless bot-check).
+  test('test_yt_sabr', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_yt_sabr.py'], env: test_env, timeout: 120)
   # tor-v1-tests (spec §6): V1 onion v3 derivation fixture + validator,
   # V2 mock-SOCKS remote-DNS CONNECT capture, V3 python-socks-absent guard.
   test('test_tor_v1_vectors', pytest_prog, args: ['--verbose', meson.project_source_root() / 'tests/test_tor_v1_vectors.py'], env: test_env, timeout: 120)
