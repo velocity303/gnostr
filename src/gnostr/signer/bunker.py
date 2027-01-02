@@ -24,6 +24,7 @@ from collections import deque
 from urllib.parse import parse_qs, urlparse
 
 from gnostr import nip44, nostr_utils
+from gnostr.verify import verify_event
 
 from .backend import SignerBackend
 
@@ -153,6 +154,11 @@ class BunkerBackend(SignerBackend):
         if signed.get("pubkey") != self._user_pubkey:
             return None
         if signed.get("id") != nostr_utils.compute_event_id(signed):
+            return None
+        # AUDIT-SEC: pubkey + id checks alone do not authenticate the
+        # signature — a malicious/compromised bunker could return a forged
+        # sig for the user's event. Full NIP-01 verification before return.
+        if not verify_event(signed):
             return None
         return signed
 

@@ -2,6 +2,7 @@
 
 import pytest
 
+from gnostr import nostr_utils
 from gnostr.nip49 import nip49_decrypt, nip49_encrypt
 
 # Official NIP-49 decryption vector (log_n=16 embedded in blob).
@@ -44,3 +45,32 @@ def test_not_ncryptsec_raises():
 def test_log_n_override_roundtrips():
     blob = nip49_encrypt("ef" * 32, "pw", log_n=16)
     assert nip49_decrypt(blob, "pw") == "ef" * 32
+
+
+# --- AUDIT-SEC: scrypt DoS ceiling ---------------------------------------------
+
+
+def _craft_ncryptsec(log_n):
+    """An ncryptsec blob carrying a hostile log_n byte (DoS probe)."""
+    raw = bytes([0x02, log_n]) + b"\x00" * (16 + 24 + 1 + 48)
+    return nostr_utils.bech32_encode("ncryptsec", nostr_utils.convertbits(raw, 8, 5))
+
+
+def test_nip49_decrypt_rejects_high_log_n():
+    # log_n comes from untrusted input; scrypt's working set is
+    # 128 * 2**log_n * r bytes, so log_n=22 would demand ~4 GiB and
+    # OOM-kill the phone. Rejected before scrypt runs.
+    with pytest.raises(ValueError, match="log_n"):
+        nip49_decrypt(_craft_ncryptsec(22), "pw")
+
+
+def test_nip49_decrypt_rejects_low_log_n():
+    with pytest.raises(ValueError, match="log_n"):
+        nip49_decrypt(_craft_ncryptsec(7), "pw")
+
+
+def test_nip49_log_n_8_roundtrip_still_works():
+    # The [8, 16] floor keeps every valid NIP-49 key decryptable
+    # (8 is the NIP-49 spec default).
+    blob = nip49_encrypt("ab" * 32, "pw", log_n=8)
+    assert nip49_decrypt(blob, "pw") == "ab" * 32

@@ -202,6 +202,12 @@ def nip49_decrypt(blob, password):
     version, log_n = raw[0], raw[1]
     if version != 0x02:
         raise ValueError(f"unsupported ncryptsec version {version}")
+    # AUDIT-SEC: log_n is attacker-controlled and scrypt's working set is
+    # 128 * 2**log_n * r bytes — log_n=22 would demand ~4 GiB and OOM-kill
+    # the phone. Bound to [8, 16]: floor 8 keeps every valid NIP-49 key
+    # decryptable (spec floor), 16 caps the ceiling at ~64 MiB.
+    if not 8 <= log_n <= 16:
+        raise ValueError(f"ncryptsec log_n {log_n} outside supported [8, 16]")
     salt, nonce, aad = raw[2:18], raw[18:42], raw[42:43]
     ct = raw[43:91]  # ciphertext + 16-byte tag
     pw = unicodedata.normalize("NFKC", password).encode("utf-8")
