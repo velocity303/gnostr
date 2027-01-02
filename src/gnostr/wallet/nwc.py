@@ -6,7 +6,9 @@ signed by the connection secret (never the main nsec, §3.1), responses are
 kind 23195 matched by `e` tag, 30 s timeout -> WALLET_TIMEOUT.
 
 Encryption: NIP-44 v2 preferred; NIP-04 legacy only when the wallet's
-kind-13194 info event lacks nip44_v2 (or no info event at all).
+kind-13194 info event lacks nip44_v2 (or no info event at all). Once a
+nip44 negotiation is persisted for a wallet pubkey, a withheld info event
+cannot force a silent downgrade unless allow_nip04_fallback is set.
 
 The websocket transport is injectable (`transport_factory`) so tests run a
 fake wallet service without touching the network; the default transport
@@ -157,6 +159,7 @@ class NWCBackend(WalletBackend):
         timeout_s=NWC_TIMEOUT_S,
         transport_factory=None,
         budget_sats=None,
+        allow_nip04_fallback=False,
     ):
         self.cfg = parse_nwc_uri(uri)
         self.secret = self.cfg["secret"]
@@ -184,6 +187,9 @@ class NWCBackend(WalletBackend):
         self._info = None  # cached get_info DTO
         self._capabilities = None  # advertised method list (None = unknown)
         self._encryption = None  # "nip44" | "nip04"
+        # MONEY-NWC-PROTO: explicit opt-in for the legacy NIP-04 fallback
+        # when a previously negotiated nip44 wallet withholds its info event.
+        self._allow_nip04_fallback = allow_nip04_fallback
         self._nip04_raw_key = False  # pynostr-era wallets key nip04 with raw x
         self._info_waiter = None
 
@@ -328,6 +334,7 @@ class NWCBackend(WalletBackend):
         # advertising; the pynostr-era legacy wallets (LNbits nwcprovider)
         # also key NIP-04 with the raw ECDH x (no sha256).
         self._nip04_raw_key = not enc_tag
+        self._persist_encryption()
         # NIP-47 info content varies by wallet: JSON object (alias/color) or a
         # bare space-separated method list (fixture form). Accept both.
         try:
@@ -348,6 +355,30 @@ class NWCBackend(WalletBackend):
                 "methods": methods,
                 "network": "bitcoin",
             }
+
+    # MONEY-NWC-PROTO: negotiated-encryption record. A malicious NWC relay can
+    # force the malleable, unauthenticated NIP-04 path (AES-CBC, padding-oracle
+    # surface) simply by withholding the kind-13194 info event, so the
+    # negotiation is persisted per wallet pubkey (client_state kv) and a
+    # previously observed nip44 is never silently downgraded.
+    def _negotiation_kv_key(self):
+        return f"nwc-encryption:{self.wallet_pubkey}"
+
+    def _remembered_encryption(self):
+        if self.db is None:
+            return None
+        try:
+            return self.db._kv_get(self._negotiation_kv_key())
+        except Exception:
+            return None
+
+    def _persist_encryption(self):
+        if self.db is None or not self._encryption:
+            return
+        try:
+            self.db._kv_set(self._negotiation_kv_key(), self._encryption)
+        except Exception:
+            pass
 
     def fetch_info_event(self, timeout_s=None):
         """REQ the kind-13194 info event (snapshot). Returns the DTO or None
@@ -378,7 +409,25 @@ class NWCBackend(WalletBackend):
         self._info_waiter = None
         event = slot["event"] if got else None
         if event is None:
-            # No info event: legacy wallet — assume nip04, no method list.
+            remembered = self._remembered_encryption()
+            if remembered == "nip44" and not self._allow_nip04_fallback:
+                # MONEY-NWC-PROTO: this wallet was previously observed speaking
+                # nip44. A relay that withholds the info event must not be able
+                # to force the malleable unauthenticated NIP-04 path (AES-CBC
+                # padding-oracle surface): keep the negotiated cipher with
+                # unknown capabilities. Explicit opt-in for the legacy
+                # fallback: allow_nip04_fallback=True.
+                self._encryption = "nip44"
+                self._nip04_raw_key = False
+                self._capabilities = None
+                logger.warning(
+                    "NWC info event withheld for %s…; refusing silent "
+                    "NIP-04 downgrade (previously negotiated nip44)",
+                    self.wallet_pubkey[:16],
+                )
+                return None
+            # No info event and no nip44 history: legacy wallet — assume nip04,
+            # no method list.
             self._encryption = "nip04"
             self._nip04_raw_key = True
             self._capabilities = None
@@ -430,11 +479,19 @@ class NWCBackend(WalletBackend):
         payload = json.dumps(
             {"method": method, "params": params or {}}, separators=(",", ":")
         )
+        # NIP-47 "Encryption": the encryption tag tells a spec-strict v2
+        # wallet which cipher the content uses; an untagged request defaults
+        # to NIP-04 and would fail to decrypt NIP-44 ciphertext.
+        tags = [["p", self.wallet_pubkey]]
+        if self._encryption == "nip44":
+            tags.append(["encryption", "nip44_v2"])
+        elif self._encryption == "nip04":
+            tags.append(["encryption", "nip04"])
         request = nostr_utils.build_event(
             self.client_pubkey,
             NWC_REQUEST_KIND,
             self._encrypt(payload),
-            [["p", self.wallet_pubkey]],
+            tags,
         )
         request = nostr_utils.sign_event(request, self.secret)
         req_id = request["id"]
@@ -480,6 +537,15 @@ class NWCBackend(WalletBackend):
                 "response failed signature verification", code="PAYMENT_FAILED"
             )
         body = json.loads(self._decrypt(event["content"]))
+        # MONEY-NWC-PROTO: a buggy or malicious wallet/relay must not be able
+        # to cross-match another method's payload into this call site.
+        result_type = body.get("result_type")
+        if result_type is not None and result_type != method:
+            raise WalletError(
+                f"NWC response result_type {result_type!r} does not match "
+                f"request method {method!r}",
+                code="PROTOCOL_MISMATCH",
+            )
         if body.get("error"):
             raise error_from_response(body["error"])
         return body.get("result") or {}

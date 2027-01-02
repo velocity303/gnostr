@@ -39,7 +39,10 @@ def db():
         " amount_msat INTEGER)"
     )
     cur.execute("CREATE TABLE zap_ledger (month TEXT, bolt11 TEXT, sats INTEGER)")
+    # MONEY-NWC-PROTO: client_state backs the Database._kv_* negotiation store.
+    cur.execute("CREATE TABLE client_state (key TEXT PRIMARY KEY, value TEXT)")
     d.conn.commit()
+    d._acct = None
     return d
 
 
@@ -131,11 +134,13 @@ class FakeWallet:
         publish_info=True,
         settled=False,
         silent=False,
+        result_type_override=None,
     ):
         self.wallet_sec = vectors["keys"]["nwc_wallet_sec"]
         self.wallet_pub = vectors["keys"]["nwc_wallet_pub"]
         self.encryption = encryption
         self.fail = fail  # error code to return instead of success
+        self.result_type_override = result_type_override
         self.settled = settled
         self.silent = silent  # never respond (timeout tests)
         self.paid = []
@@ -247,6 +252,8 @@ class FakeWallet:
                 "error": {"code": "NOT_IMPLEMENTED", "message": "nope"},
                 "result": None,
             }
+        if self.result_type_override:
+            body["result_type"] = self.result_type_override
         content = json.dumps(body, separators=(",", ":"))
         if self.encryption == "nip04":
             content = nip04.nip04_encrypt(content, self.wallet_sec, client_pub)
@@ -427,3 +434,92 @@ def test_lookup_settled_skips_pay(vectors):
     result = be.pay_invoice(bolt11)
     assert result.get("already_paid") is True
     assert wallet.paid == []  # pay_invoice never sent
+
+
+# -- MONEY-NWC-PROTO: NIP-47 protocol conformance ------------------------------
+
+
+def _request_events(wallet):
+    """Kind-23194 request events the fake wallet received."""
+    return [
+        p[1]
+        for p in wallet.events
+        if isinstance(p, list) and p and p[0] == "EVENT"
+        and p[1].get("kind") == 23194
+    ]
+
+
+def test_request_tags_carry_negotiated_encryption(vectors):
+    """NIP-47: a nip44-encrypted request must carry ["encryption","nip44_v2"]
+    — untagged requests default to NIP-04 and break spec-strict v2 wallets."""
+    wallet = FakeWallet(vectors)
+    be = _backend(vectors, wallet)
+    be.get_balance()
+    reqs = _request_events(wallet)
+    assert reqs, "backend never published a 23194 request"
+    tags = reqs[0]["tags"]
+    assert ["p", wallet.wallet_pub] in tags
+    assert ["encryption", "nip44_v2"] in tags
+
+
+def test_request_tags_carry_nip04_when_legacy(vectors):
+    wallet = FakeWallet(vectors, encryption="nip04")
+    be = _backend(vectors, wallet)
+    be._encryption = "nip04"
+    be._capabilities = ["get_balance"]
+    be.get_balance()
+    reqs = _request_events(wallet)
+    assert reqs
+    assert ["encryption", "nip04"] in reqs[0]["tags"]
+
+
+def test_persisted_nip44_blocks_silent_downgrade(vectors, db):
+    """A relay withholding the info event must not force NIP-04 once nip44
+    was negotiated; the negotiation is persisted per wallet pubkey."""
+    wallet1 = FakeWallet(vectors)
+    be1 = NWCBackend(
+        vectors["v4_nwc_uri"],
+        db=db,
+        transport_factory=wallet1.transport_factory,
+        timeout_s=2.0,
+    )
+    be1.get_balance()  # info event arrives -> nip44 negotiated + persisted
+    assert be1._encryption == "nip44"
+    assert db._kv_get(f"nwc-encryption:{be1.wallet_pubkey}") == "nip44"
+
+    # "Reconnect" against a hostile relay that never delivers the info event.
+    wallet2 = FakeWallet(vectors, publish_info=False)
+    be2 = NWCBackend(
+        vectors["v4_nwc_uri"],
+        db=db,
+        transport_factory=wallet2.transport_factory,
+        timeout_s=2.0,
+    )
+    assert be2.fetch_info_event() is None
+    assert be2._encryption == "nip44"  # NOT silently downgraded to nip04
+    assert be2._nip04_raw_key is False
+    assert be2.get_balance()  # calls still succeed over the kept nip44 cipher
+
+    # Explicit opt-in re-enables the legacy fallback.
+    wallet3 = FakeWallet(vectors, publish_info=False)
+    be3 = NWCBackend(
+        vectors["v4_nwc_uri"],
+        db=db,
+        transport_factory=wallet3.transport_factory,
+        timeout_s=2.0,
+        allow_nip04_fallback=True,
+    )
+    be3.fetch_info_event()
+    assert be3._encryption == "nip04"
+
+
+def test_response_result_type_mismatch_raises(vectors):
+    """A response whose result_type doesn't match the request method must be
+    rejected, not cross-matched into the wrong call site."""
+    wallet = FakeWallet(vectors, result_type_override="pay_invoice")
+    be = _backend(vectors, wallet)
+    be._encryption = "nip44"
+    be._capabilities = ["get_balance"]
+    with pytest.raises(WalletError) as ei:
+        be.get_balance()
+    assert ei.value.code == "PROTOCOL_MISMATCH"
