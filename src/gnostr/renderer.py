@@ -1397,6 +1397,46 @@ def _youtube_cache_dir():
     return os.path.join(GLib.get_user_cache_dir(), "gnostr", "yt")
 
 
+def _media_url_allowed(url):
+    """MEDIA-PIPELINE-INJECTION: scheme/content gate for untrusted media URLs.
+
+    kind-0 ``picture`` (and any post/video URL field) is attacker-controlled
+    content. Only these may reach the playbin3 builder:
+
+    * ``http://`` / ``https://`` carrying no whitespace and no ``!`` — those
+      characters are Gst.parse_launch pipeline-link syntax, so a URL with
+      them is an injection attempt, not a media URI.
+    * ``file://`` whose realpath sits inside the YouTube cache dir — the only
+      legitimate local files are the muxed downloads ``_youtube_download``
+      writes there. Anything else (e.g. ``file:///etc/...``) is rejected, so
+      a kind-0 picture can never turn the player into a local file reader.
+
+    Defence-in-depth: the builder itself creates playbin3 via
+    ``ElementFactory.make`` + ``set_property("uri", ...)`` (data, never
+    parsed pipeline syntax), so even a URL that slipped past this gate could
+    not inject pipeline elements.
+    """
+    if not url or not isinstance(url, str):
+        return False
+    if any(ch.isspace() for ch in url) or "!" in url:
+        return False
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    if scheme in ("http", "https"):
+        return True
+    if scheme != "file" or not parsed.path:
+        return False
+    try:
+        real = os.path.realpath(parsed.path)
+        cache = os.path.realpath(_youtube_cache_dir())
+        return os.path.commonpath([cache, real]) == cache
+    except Exception:
+        return False
+
+
 def _last_stderr_line(stderr):
     """VID-CODEC: short human reason from yt-dlp stderr (last non-empty line)."""
     if not stderr:
@@ -2468,12 +2508,29 @@ class VideoPlayer:
                         "bypass the proxy. Restart gnostr after enabling Tor."
                     )
 
-            # Create playbin3 with just the URI — it handles all formats internally
-            pipeline = Gst.parse_launch(f"playbin3 uri={url}")
+            # MEDIA-PIPELINE-INJECTION: gate the (untrusted) URL BEFORE any
+            # pipeline work — only http(s) and file:// inside the YouTube
+            # cache dir pass. A rejected URL raises into the existing
+            # video-error path (build fails -> callback(None) -> error UI).
+            if not _media_url_allowed(url):
+                _vlog(
+                    f"🎬 [Video] FAIL: media URL rejected by scheme gate: "
+                    f"{url[:80]}"
+                )
+                raise ValueError("Media URL rejected: scheme not allowed")
+
+            # MEDIA-PIPELINE-INJECTION: never Gst.parse_launch a URL string —
+            # parse_launch treats '!' as element-link syntax, so an
+            # attacker-controlled kind-0 picture URI could inject arbitrary
+            # pipeline elements (filesink writes, local file reads, ...).
+            # Build playbin3 from the factory and set the URI as a property:
+            # the value is data, never parsed as pipeline syntax.
+            pipeline = Gst.ElementFactory.make("playbin3", None)
 
             if not pipeline:
-                _vlog("🎬 [Video] FAIL: Gst.parse_launch returned None")
-                raise RuntimeError("Pipeline creation returned None")
+                _vlog("🎬 [Video] FAIL: could not create playbin3 element")
+                raise RuntimeError("playbin3 creation returned None")
+            pipeline.set_property("uri", url)
 
             _vlog("🎬 [Video] Pipeline created OK")
 

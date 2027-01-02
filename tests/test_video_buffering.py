@@ -33,6 +33,8 @@ def _reset_video_player_state():
     mock_gst = sys.modules["gi.repository.Gst"]
     mock_gst.parse_launch.reset_mock()
     mock_gst.parse_launch.side_effect = None
+    mock_gst.ElementFactory.make.reset_mock()
+    mock_gst.ElementFactory.make.side_effect = None
     with VideoPlayer._lock:
         VideoPlayer._cache.clear()
 
@@ -74,7 +76,9 @@ def built_video(mock_container):
     mock_pipeline.get_bus.return_value = mock_bus
     mock_pipeline.get_by_name.return_value = Mock(get_property=lambda x: Mock())
     mock_pipeline.get_property.return_value = 0x717  # default playbin3 flags
-    mock_gst.parse_launch.return_value = mock_pipeline
+    # MEDIA-PIPELINE-INJECTION: playbin3 is built via ElementFactory.make +
+    # set_property("uri", ...) — never Gst.parse_launch on the URL string.
+    mock_gst.ElementFactory.make.return_value = mock_pipeline
 
     mock_video = Mock()
     mock_video.get_parent.return_value = mock_container

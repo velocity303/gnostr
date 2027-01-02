@@ -147,7 +147,7 @@ def test_fetch_player_youtube_dispatches_off_main_thread():
             "_submit",  # VID-FLX1-FREEZE: tracked executor dispatch
             side_effect=lambda fn, *a: submitted.append((fn, a)),
         ),
-        patch.object(r.Gst, "parse_launch") as parse,
+        patch.object(r.Gst, "ElementFactory") as factory,
     ):
         r.VideoPlayer._fetch_player(
             "https://youtu.be/abc", Mock(), original_url=None, autoplay=True
@@ -156,7 +156,9 @@ def test_fetch_player_youtube_dispatches_off_main_thread():
     fn, args = submitted[0]
     assert fn is r.VideoPlayer._prepare_youtube
     assert args[0] == "https://youtu.be/abc"
-    parse.assert_not_called()
+    # MEDIA-PIPELINE-INJECTION: no pipeline (parse_launch OR factory build)
+    # may be created inline on the dispatch path.
+    factory.make.assert_not_called()
 
 
 def test_prepare_youtube_builds_from_local_file():
@@ -237,20 +239,23 @@ def test_prepare_youtube_failure_without_reporter_is_safe():
     cb.assert_called_once_with(None)
 
 
-def test_build_and_deliver_caches_under_cache_key():
+def test_build_and_deliver_caches_under_cache_key(tmp_path):
     """A muxed file built with cache_key must be reachable via the watch URL."""
     import gnostr.renderer as r
 
-    # Gst is a Mock in conftest; parse_launch returns a Mock pipeline so the
-    # builder runs to completion and writes the cache entry.
+    # Gst is a Mock in conftest; ElementFactory.make returns a Mock pipeline
+    # so the builder runs to completion and writes the cache entry. The
+    # MEDIA-PIPELINE-INJECTION gate only allows file:// inside the YouTube
+    # cache dir, so point the cache dir at tmp_path for this build.
     cb = Mock()
-    r.VideoPlayer._build_and_deliver(
-        "file:///tmp/x.webm",
-        cb,
-        original_url="https://youtu.be/abc",
-        autoplay=True,
-        cache_key="https://youtu.be/abc",
-    )
+    with patch.object(r, "_youtube_cache_dir", return_value=str(tmp_path)):
+        r.VideoPlayer._build_and_deliver(
+            f"file://{tmp_path}/x.webm",
+            cb,
+            original_url="https://youtu.be/abc",
+            autoplay=True,
+            cache_key="https://youtu.be/abc",
+        )
     assert "https://youtu.be/abc" in r.VideoPlayer._cache
 
 

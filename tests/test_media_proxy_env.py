@@ -164,7 +164,13 @@ def test_youtube_download_passes_socks5h_proxy_when_enabled():
 def test_build_and_deliver_applies_proxy_env_before_parse_launch():
     """The env must be (re-)applied BEFORE playbin3 builds its pipeline —
     libsoup reads the resolver per SoupSession; ordering is the whole contract
-    and a relaunch is NOT required (env is re-read at each launch)."""
+    and a relaunch is NOT required (env is re-read at each launch).
+
+    MEDIA-PIPELINE-INJECTION: the builder never calls Gst.parse_launch on the
+    (untrusted) URL — playbin3 comes from ElementFactory.make and the URI is
+    set as a property. The ordering guard follows the set_property("uri", ...)
+    call; a separate assertion pins that parse_launch never reappears here.
+    """
     fn = _renderer_fn("_build_pipeline")  # VID-FLX1-FREEZE: build half
     apply_lines = [
         node.lineno
@@ -175,6 +181,16 @@ def test_build_and_deliver_applies_proxy_env_before_parse_launch():
         and node.func.value.id == "proxy_env"
         and node.func.attr == "apply_proxy_env"
     ]
+    uri_lines = [
+        node.lineno
+        for node in ast.walk(fn)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "set_property"
+        and len(node.args) >= 1
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "uri"
+    ]
     parse_lines = [
         node.lineno
         for node in ast.walk(fn)
@@ -183,9 +199,12 @@ def test_build_and_deliver_applies_proxy_env_before_parse_launch():
         and node.func.attr == "parse_launch"
     ]
     assert apply_lines, "apply_proxy_env must be called in _build_and_deliver"
-    assert parse_lines, "playbin3 parse_launch missing?"
-    assert min(apply_lines) < min(parse_lines), (
-        "apply_proxy_env must run BEFORE Gst.parse_launch so the new "
+    assert uri_lines, 'set_property("uri", ...) missing in _build_pipeline'
+    assert not parse_lines, (
+        "untrusted URLs must never reach Gst.parse_launch (pipeline injection)"
+    )
+    assert min(apply_lines) < min(uri_lines), (
+        "apply_proxy_env must run BEFORE the playbin3 URI is set so the new "
         "pipeline's libsoup session picks up the env resolver"
     )
 
