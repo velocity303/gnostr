@@ -20,12 +20,14 @@ def mock_container():
 def _reset_video_player_state(mock_renderer_modules_reset):
     """The conftest gi mocks are module-level and shared across tests, so call
     counts accumulate; VideoPlayer._cache is a class-level LRU that persists too
-    (same-URL calls skip parse_launch entirely). Reset both before each test so
-    assertions like parse_launch.assert_called_once() are honest."""
+    (same-URL calls skip the build entirely). Reset both before each test so
+    assertions like ElementFactory.make.assert_any_call(...) are honest."""
     from gnostr.renderer import VideoPlayer
 
     mock_gst, _ = mock_renderer_modules_reset
     mock_gst.parse_launch.reset_mock()
+    mock_gst.ElementFactory.make.reset_mock()
+    mock_gst.ElementFactory.make.side_effect = None
     with VideoPlayer._lock:
         VideoPlayer._cache.clear()
 
@@ -116,7 +118,7 @@ class TestVideoPlayer:
         mock_bus = Mock()
         mock_pipeline.get_bus.return_value = mock_bus
         mock_pipeline.get_by_name.return_value = Mock(get_property=lambda x: Mock())
-        mock_gst.parse_launch.return_value = mock_pipeline
+        mock_gst.ElementFactory.make.return_value = mock_pipeline
 
         # Mock video widget
         mock_video = Mock()
@@ -131,9 +133,11 @@ class TestVideoPlayer:
         VideoPlayer.load_and_play(url, mock_container, None)
         VideoPlayer.drain_for_test()  # VID-FLX1-FREEZE: build is async now
 
-        # Pipeline built with playbin3
-        mock_gst.parse_launch.assert_called_once()
-        assert "playbin3" in mock_gst.parse_launch.call_args[0][0]
+        # MEDIA-PIPELINE-INJECTION: playbin3 comes from the factory and the
+        # URI is set as a property — never Gst.parse_launch on the URL string.
+        mock_gst.ElementFactory.make.assert_any_call("playbin3", None)
+        mock_pipeline.set_property.assert_any_call("uri", url)
+        mock_gst.parse_launch.assert_not_called()
 
         # Set to PAUSED (preroll), never PLAYING — lazy start
         paused_calls = [
@@ -161,7 +165,7 @@ class TestVideoPlayer:
         mock_bus = Mock()
         mock_pipeline.get_bus.return_value = mock_bus
         mock_pipeline.get_by_name.return_value = Mock(get_property=lambda x: Mock())
-        mock_gst.parse_launch.return_value = mock_pipeline
+        mock_gst.ElementFactory.make.return_value = mock_pipeline
 
         mock_video = Mock()
         mock_gtk.Picture.return_value = mock_video
@@ -173,7 +177,7 @@ class TestVideoPlayer:
         VideoPlayer.load_and_play(url, mock_container, None, autoplay=True)
         VideoPlayer.drain_for_test()  # VID-FLX1-FREEZE: build is async now
 
-        mock_gst.parse_launch.assert_called_once()
+        mock_gst.ElementFactory.make.assert_any_call("playbin3", None)
         playing_calls = [
             c
             for c in mock_pipeline.set_state.call_args_list
@@ -187,15 +191,15 @@ class TestVideoPlayer:
 
         mock_gst, mock_gtk = mock_renderer_modules
 
-        # Force parse_launch to raise
-        mock_gst.parse_launch.side_effect = Exception("Test error")
+        # Force the playbin3 factory call to raise
+        mock_gst.ElementFactory.make.side_effect = Exception("Test error")
 
         # Call should not crash
         VideoPlayer.load_and_play("http://test.com/fail.mp4", mock_container, None)
         VideoPlayer.drain_for_test()  # VID-FLX1-FREEZE: build is async now
 
-        # Verify pipeline was attempted
-        mock_gst.parse_launch.assert_called_once()
+        # Verify pipeline creation was attempted (first make call raises)
+        mock_gst.ElementFactory.make.assert_called_once()
 
 
 class TestContentRenderer:
