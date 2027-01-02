@@ -9,7 +9,7 @@ import threading
 
 import pytest
 
-from gnostr import nip44
+from gnostr import nip44, nostr_utils
 from gnostr.wallet import nip04
 from gnostr.wallet.backend import (InsufficientBalanceError,
                                    PaymentFailedError, QuotaExceededError,
@@ -256,8 +256,12 @@ class FakeWallet:
             "kind": 23195,
             "pubkey": self.wallet_pub,
             "content": content,
+            "created_at": 1763136000,
             "tags": [["p", client_pub], ["e", request["id"]]],
         }
+        # AUDIT-SEC: the backend now verifies 23195 sigs — sign like a real
+        # wallet service so the round trip exercises the verified path.
+        response = nostr_utils.sign_event(response, self.wallet_sec)
         self._on_event(response)
 
 
@@ -345,6 +349,53 @@ def test_backend_no_info_event_falls_back_nip04(vectors):
     be = _backend(vectors, wallet)
     assert be.fetch_info_event() is None
     assert be._encryption == "nip04"
+
+
+# -- AUDIT-SEC: forged relay events must be rejected ----------------------------
+
+
+def test_forged_response_sig_never_settles(vectors):
+    """A 23195 whose sig fails verification is ignored even though its
+    pubkey matches — the call times out rather than trusting a forged
+    "settled": true from a compromised NWC relay."""
+    wallet = FakeWallet(vectors)
+    wallet.respond = lambda request: wallet._on_event(
+        {
+            "kind": 23195,
+            "pubkey": wallet.wallet_pub,
+            "content": "forged",
+            "created_at": 1763136000,
+            "tags": [["p", request["pubkey"]], ["e", request["id"]]],
+            "id": "11" * 32,
+            "sig": "22" * 64,
+        }
+    )
+    be = _backend(vectors, wallet)
+    be.timeout_s = 0.3
+    be._encryption = "nip44"
+    be._capabilities = ["get_balance"]
+    with pytest.raises(WalletTimeoutError):
+        be.get_balance()
+
+
+def test_forged_info_event_cannot_downgrade_encryption(vectors):
+    """A forged 13194 (bad sig) must not be applied — otherwise a
+    compromised relay could downgrade nip44_v2 -> nip04."""
+    wallet = FakeWallet(vectors, publish_info=False)
+    be = _backend(vectors, wallet)
+    be._on_event(
+        {
+            "kind": 13194,
+            "pubkey": wallet.wallet_pub,
+            "content": "pay_invoice get_balance",
+            "created_at": 1763136000,
+            "tags": [["encryption", "nip04"]],
+            "id": "33" * 32,
+            "sig": "44" * 64,
+        }
+    )
+    assert be._encryption is None
+    assert be._capabilities is None
 
 
 # -- double-pay guard (spec §3.3) -------------------------------------------------

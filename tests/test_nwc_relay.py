@@ -20,7 +20,7 @@ import threading
 
 import pytest
 
-from gnostr import nip44
+from gnostr import nip44, nostr_utils
 from gnostr.wallet import nip04
 from gnostr.wallet.nwc import NWCBackend
 
@@ -200,6 +200,9 @@ class LocalWalletRelay:
             "created_at": 1763136000,
             "tags": [["p", client_pub], ["e", request["id"]]],
         }
+        # AUDIT-SEC: the backend now verifies 23195 sigs — sign like a real
+        # wallet service so the round trip exercises the verified path.
+        response = nostr_utils.sign_event(response, self.wallet_sec)
         self.response_etags.append(request["id"])
         # NIP-01 wire form: ["EVENT", <subscription_id>, <event>]
         self._send(conn, ["EVENT", "nwc-res-" + request["id"][:8], response])

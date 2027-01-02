@@ -49,7 +49,9 @@ class MockSigner:
     addressed to — so the ECDH conversation always matches the requester.
     """
 
-    def __init__(self, backend, user_priv, signer_priv=None, deny=False):
+    def __init__(
+        self, backend, user_priv, signer_priv=None, deny=False, tamper_sig=False
+    ):
         self.signer_priv, self.signer_pub = (
             nostr_utils.generate_keypair()
             if signer_priv is None
@@ -60,6 +62,7 @@ class MockSigner:
         self.backends = {}
         self.follow(backend)
         self.deny = deny
+        self.tamper_sig = tamper_sig
         self.methods = []
         self._seen = {}
         self._handled = set()
@@ -124,7 +127,13 @@ class MockSigner:
                 unsigned = json.loads(req["params"][0])
                 unsigned["pubkey"] = self.user_pub
                 unsigned["id"] = nostr_utils.compute_event_id(unsigned)
-                result = json.dumps(nostr_utils.sign_event(unsigned, self.user_priv))
+                signed = nostr_utils.sign_event(unsigned, self.user_priv)
+                if self.tamper_sig:
+                    # AUDIT-SEC probe: pubkey + id recompute cleanly, the
+                    # signature does not verify.
+                    sig = signed["sig"]
+                    signed["sig"] = ("ff" if sig[-2:] != "ff" else "ee") + sig[:-2]
+                result = json.dumps(signed)
         elif method == "logout":
             result = "ok"
         resp = nostr_utils.build_event(
@@ -276,6 +285,19 @@ def test_sign_event_rejects_wrong_pubkey_answer():
     backend.connect()
     # Point the backend at a different user pubkey than the signer answers as.
     backend._user_pubkey = "d" * 64
+    signed = backend.sign_event({"kind": 1, "content": "x", "tags": []})
+    signer.stop()
+    assert signed is None
+
+
+def test_sign_event_rejects_forged_signature():
+    """AUDIT-SEC: a compromised bunker answering with a sig that fails
+    BIP-340 verification must be discarded even though pubkey + id check
+    out — otherwise it can forge signed events as the user."""
+    client, backend, signer = _pair()
+    signer.tamper_sig = True
+    signer.serve()
+    backend.connect()
     signed = backend.sign_event({"kind": 1, "content": "x", "tags": []})
     signer.stop()
     assert signed is None

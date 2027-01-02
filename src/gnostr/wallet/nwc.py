@@ -24,6 +24,7 @@ import threading
 import time
 
 from gnostr import nip44, nostr_utils
+from gnostr.verify import verify_event
 from gnostr.wallet import nip04
 from gnostr.wallet.backend import (WalletBackend,  # noqa: E402
                                    WalletCapabilityError, WalletError,
@@ -295,6 +296,12 @@ class NWCBackend(WalletBackend):
     def _on_event(self, event):
         if not isinstance(event, dict):
             return
+        # AUDIT-SEC: NWC relay events bypass NostrClient._ingest_event —
+        # verify id + BIP-340 sig before any kind-specific handling. A
+        # compromised NWC relay could otherwise spoof a 23195 "settled":
+        # true or forge a 13194 to downgrade nip44_v2 -> nip04.
+        if not verify_event(event):
+            return
         kind = event.get("kind")
         if kind == NWC_RESPONSE_KIND:
             req_id = _tag_value(event, "e")
@@ -466,6 +473,12 @@ class NWCBackend(WalletBackend):
         event = slot["event"]
         if event.get("pubkey") != self.wallet_pubkey:
             raise WalletError("response from wrong pubkey", code="PAYMENT_FAILED")
+        # AUDIT-SEC: the pubkey match is not signature verification —
+        # verify id + BIP-340 before decrypting the payload.
+        if not verify_event(event):
+            raise WalletError(
+                "response failed signature verification", code="PAYMENT_FAILED"
+            )
         body = json.loads(self._decrypt(event["content"]))
         if body.get("error"):
             raise error_from_response(body["error"])
