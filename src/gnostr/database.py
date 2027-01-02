@@ -281,6 +281,24 @@ class Database:
                 "CREATE INDEX IF NOT EXISTS idx_zap_ledger_month "
                 "ON zap_ledger(month)"
             )
+            # GNOSTR-MONEY-BUDGET: pending reservations — a row inserted
+            # BEFORE pay_invoice goes out, inside the SAME BEGIN IMMEDIATE
+            # transaction that re-checks the month sum (settled ledger +
+            # outstanding pending). Closes the check_budget -> pay_invoice
+            # TOCTOU window (two concurrent zaps to different invoices both
+            # seeing the same `spent`) and the crash/power-off desync (a pay
+            # that settled but died before _record_paid stays visible to the
+            # budget as pending until the stale-pending sweep reconciles it).
+            # A parallel table (not a zap_ledger status column) keeps the
+            # ledger append-only and needs no ALTER migration.
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS zap_pending (
+                    bolt11 TEXT PRIMARY KEY,
+                    month TEXT,
+                    sats INTEGER,
+                    created_at INTEGER
+                )
+            """)
 
             # Zaps-B (spec zaps-payments-v1 §1.4): verified 9735 receipts.
             # event_id PK dedupes relay echoes (same event id); split
@@ -677,14 +695,24 @@ class Database:
         row for the monthly budget (spec §2.5/§3.3). Ledger is append-only:
         a re-record of the same bolt11 updates paid_invoices but never
         double-counts the ledger (guarded by is_invoice_paid upstream; a
-        duplicate here is a no-op)."""
+        duplicate here is a no-op).
+
+        GNOSTR-MONEY-BUDGET: settling clears the pending reservation in the
+        SAME transaction — a settled zap can never be double-counted
+        (ledger + stale pending) and a crash after this commit leaves
+        nothing behind for the sweep to mis-settle.
+        """
         if not self.conn:
             return
         with self.lock:
             try:
                 cur = self.conn.cursor()
+                cur.execute(
+                    "DELETE FROM zap_pending WHERE bolt11 = ?", (bolt11,)
+                )
                 cur.execute("SELECT 1 FROM paid_invoices WHERE bolt11 = ?", (bolt11,))
                 if cur.fetchone() is not None:
+                    self.conn.commit()
                     return
                 now = int(time.time())
                 cur.execute(
@@ -701,20 +729,138 @@ class Database:
                 print(f"⚠️ DB record_zap_payment Error: {e}")
 
     def zap_month_spent(self, month):
-        """Σ sats recorded for a calendar month ('YYYY-MM')."""
+        """Sats paid this month (GNOSTR-MONEY-BUDGET: settled ledger PLUS
+        outstanding pending reservations — a crash/timeout between pay and
+        settle must keep the spend budget-visible)."""
         if not self.conn:
             return 0
         with self.lock:
             try:
                 cur = self.conn.cursor()
                 cur.execute(
-                    "SELECT COALESCE(SUM(sats), 0) FROM zap_ledger WHERE month = ?",
-                    (month,),
+                    "SELECT COALESCE(SUM(sats), 0) FROM ("
+                    "SELECT sats FROM zap_ledger WHERE month = ? "
+                    "UNION ALL "
+                    "SELECT sats FROM zap_pending WHERE month = ?)",
+                    (month, month),
                 )
                 return int(cur.fetchone()[0])
             except Exception as e:
                 print(f"⚠️ DB zap_month_spent Error: {e}")
                 return 0
+
+    def _begin_immediate(self, cur):
+        """Explicit BEGIN IMMEDIATE with one retry. A leftover open
+        transaction from an earlier failed write (legacy isolation_level)
+        would otherwise make BEGIN fail; the rollback clears it — safe
+        because callers hold self.lock, so nobody else is mid-write."""
+        try:
+            cur.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError:
+            self.conn.rollback()
+            cur.execute("BEGIN IMMEDIATE")
+
+    def reserve_zap_payment(self, bolt11, month, sats, budget):
+        """Atomic budget check + pending reservation (GNOSTR-MONEY-BUDGET).
+
+        ONE BEGIN IMMEDIATE transaction re-checks the month sum (settled
+        ledger + outstanding pending) and inserts the pending row, so two
+        concurrent zaps to DIFFERENT invoices can no longer both see the
+        same `spent` and double-spend the monthly cap (the old
+        check_budget -> pay_invoice window was a TOCTOU).
+
+        Raises QuotaExceededError when the cap would be exceeded (no row
+        written); returns False when the invoice is already recorded paid
+        (no reservation made); True when the reservation is live. The pay
+        path settles via record_zap_payment (same-tx clear) or clears the
+        row on definitive terminal errors; timeouts/crash leave it pending
+        for the stale-pending sweep.
+        """
+        if not self.conn:
+            return True
+        from gnostr.wallet.backend import QuotaExceededError
+        with self.lock:
+            cur = self.conn.cursor()
+            self._begin_immediate(cur)
+            try:
+                cur.execute(
+                    "SELECT 1 FROM paid_invoices WHERE bolt11 = ?", (bolt11,)
+                )
+                if cur.fetchone() is not None:
+                    self.conn.commit()
+                    return False
+                spent = 0
+                cur.execute(
+                    "SELECT COALESCE(SUM(sats), 0) FROM zap_ledger WHERE month = ?",
+                    (month,),
+                )
+                spent += int(cur.fetchone()[0])
+                cur.execute(
+                    "SELECT COALESCE(SUM(sats), 0) FROM zap_pending WHERE month = ?",
+                    (month,),
+                )
+                spent += int(cur.fetchone()[0])
+                if budget is not None and spent + sats > budget:
+                    self.conn.rollback()
+                    raise QuotaExceededError(
+                        f"monthly zap budget exhausted ({spent} + {sats} > {budget} sats)",
+                        code="QUOTA_EXCEEDED",
+                    )
+                cur.execute(
+                    "INSERT OR REPLACE INTO zap_pending "
+                    "(bolt11, month, sats, created_at) VALUES (?, ?, ?, ?)",
+                    (bolt11, month, sats, int(time.time())),
+                )
+                self.conn.commit()
+                return True
+            except QuotaExceededError:
+                raise
+            except Exception:
+                self.conn.rollback()
+                raise
+
+    def has_pending_reservation(self, bolt11):
+        """True when a pending reservation row exists — the reconcile-first
+        gate for a failed pre-pay lookup (GNOSTR-MONEY-BUDGET Guard 3)."""
+        if not self.conn:
+            return False
+        with self.lock:
+            try:
+                cur = self.conn.cursor()
+                cur.execute("SELECT 1 FROM zap_pending WHERE bolt11 = ?", (bolt11,))
+                return cur.fetchone() is not None
+            except Exception as e:
+                print(f"⚠️ DB has_pending_reservation Error: {e}")
+                return False
+
+    def get_pending_reservations(self):
+        """Outstanding pending reservations as (bolt11, month, sats) —
+        input for the stale-pending sweep on next connect."""
+        if not self.conn:
+            return []
+        with self.lock:
+            try:
+                cur = self.conn.cursor()
+                cur.execute(
+                    "SELECT bolt11, month, sats FROM zap_pending ORDER BY created_at"
+                )
+                return [(r[0], r[1], int(r[2] or 0)) for r in cur.fetchall()]
+            except Exception as e:
+                print(f"⚠️ DB get_pending_reservations Error: {e}")
+                return []
+
+    def clear_zap_reservation(self, bolt11):
+        """Drop a pending reservation (definitive terminal pay error, or a
+        confirmed-unknown row on the stale-pending sweep)."""
+        if not self.conn:
+            return
+        with self.lock:
+            try:
+                cur = self.conn.cursor()
+                cur.execute("DELETE FROM zap_pending WHERE bolt11 = ?", (bolt11,))
+                self.conn.commit()
+            except Exception as e:
+                print(f"⚠️ DB clear_zap_reservation Error: {e}")
 
     # --- received zaps (Zaps-B, spec zaps-payments-v1 §1.4) --------------
 

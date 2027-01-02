@@ -47,6 +47,12 @@ def db():
         " amount_msat INTEGER)"
     )
     cur.execute("CREATE TABLE zap_ledger (month TEXT, bolt11 TEXT, sats INTEGER)")
+    # GNOSTR-MONEY-BUDGET: pending-reservation table (init_db creates it;
+    # hand-built test schemas must mirror it)
+    cur.execute(
+        "CREATE TABLE zap_pending (bolt11 TEXT PRIMARY KEY, month TEXT,"
+        " sats INTEGER, created_at INTEGER)"
+    )
     d.conn.commit()
     return d
 

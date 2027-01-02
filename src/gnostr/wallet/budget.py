@@ -115,11 +115,20 @@ def record_payment(db, bolt11, sats, amount_msat=None):
 
 
 def month_spent_sats(db, month=None):
+    """Sats spent this month — settled ledger PLUS outstanding pending
+    reservations (GNOSTR-MONEY-BUDGET: a crash/timeout between pay and
+    settle keeps the spend budget-visible)."""
     return db.zap_month_spent(month or month_key())
 
 
 def check_budget(db, next_sats, budget_sats, month=None):
-    """Raise QuotaExceededError when Σ(month) + next_sats > budget_sats."""
+    """Raise QuotaExceededError when Σ(month, settled + pending) + next_sats
+    > budget_sats.
+
+    GNOSTR-MONEY-BUDGET: this is the advisory pre-check (confirmation
+    dialogs fail fast before firing a doomed request). The authoritative
+    check is db.reserve_zap_payment — atomic with the reservation insert,
+    so it closes the check->pay TOCTOU window."""
     from gnostr.wallet.backend import QuotaExceededError
 
     spent = month_spent_sats(db, month)
