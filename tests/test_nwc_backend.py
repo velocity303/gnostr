@@ -41,6 +41,12 @@ def db():
     cur.execute("CREATE TABLE zap_ledger (month TEXT, bolt11 TEXT, sats INTEGER)")
     # MONEY-NWC-PROTO: client_state backs the Database._kv_* negotiation store.
     cur.execute("CREATE TABLE client_state (key TEXT PRIMARY KEY, value TEXT)")
+    # GNOSTR-MONEY-BUDGET: pending-reservation table (init_db creates it;
+    # hand-built test schemas must mirror it)
+    cur.execute(
+        "CREATE TABLE zap_pending (bolt11 TEXT PRIMARY KEY, month TEXT,"
+        " sats INTEGER, created_at INTEGER)"
+    )
     d.conn.commit()
     d._acct = None
     return d

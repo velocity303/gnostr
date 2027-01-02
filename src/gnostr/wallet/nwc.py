@@ -28,10 +28,12 @@ import time
 from gnostr import nip44, nostr_utils
 from gnostr.verify import verify_event
 from gnostr.wallet import nip04
-from gnostr.wallet.backend import (WalletBackend,  # noqa: E402
-                                   WalletCapabilityError, WalletError,
-                                   WalletTimeoutError, error_from_response)
-from gnostr.wallet.budget import (bolt11_amount_sats, check_budget,
+from gnostr.wallet.backend import (InsufficientBalanceError,  # noqa: E402
+                                   PaymentFailedError, QuotaExceededError,
+                                   WalletBackend, WalletCapabilityError,
+                                   WalletError, WalletTimeoutError,
+                                   error_from_response)
+from gnostr.wallet.budget import (bolt11_amount_sats, month_key,
                                   record_payment)
 from gnostr.wallet.nwc_uri import parse_nwc_uri
 
@@ -182,6 +184,8 @@ class NWCBackend(WalletBackend):
         # bolt11 -> threading.Lock (in-flight pay guard, §3.3)
         self._inflight = {}
         self._inflight_guard = threading.Lock()
+        # GNOSTR-MONEY-BUDGET: stale-pending sweep re-entrance guard
+        self._sweeping = False
         # request event id -> threading.Event + result slot
         self._pending = {}
         self._info = None  # cached get_info DTO
@@ -246,6 +250,9 @@ class NWCBackend(WalletBackend):
         self._transport.start()
         if not self._connected.wait(timeout_s):
             raise WalletError("NWC relay connect timed out", code="WALLET_TIMEOUT")
+        # GNOSTR-MONEY-BUDGET: stale-pending sweep — reconcile reservations
+        # a crash/power-off left between pay_invoice and _record_paid.
+        self._reconcile_pending()
 
     def close(self):
         if self._transport:
@@ -577,7 +584,18 @@ class NWCBackend(WalletBackend):
         return self.call("make_invoice", params)
 
     def pay_invoice(self, bolt11, amount_msat=None):
-        """§3.3 double-pay guards + §2.5 soft budget, then the NIP-47 call."""
+        """§3.3 double-pay guards + §2.5 soft budget, then the NIP-47 call.
+
+        GNOSTR-MONEY-BUDGET: the budget check and the spend reservation are
+        ONE atomic step (db.reserve_zap_payment — BEGIN IMMEDIATE, re-check
+        the month sum INCLUDING outstanding pending, insert the pending
+        row), so two concurrent zaps to DIFFERENT invoices can no longer
+        both pass the same `spent` and double-spend the monthly cap. The
+        reservation is settled on success (record_zap_payment clears it in
+        the same transaction), dropped on definitive terminal errors, and
+        LEFT BEHIND on timeout/transport failure/crash for the
+        stale-pending sweep to reconcile — a pay that settled but died
+        before _record_paid can never make the spend budget-invisible."""
         # Guard 1: already paid (persisted set) -> no-op success.
         if self.db is not None and self.db.is_invoice_paid(bolt11):
             return {"preimage": "", "fees_paid_msat": 0, "already_paid": True}
@@ -591,10 +609,24 @@ class NWCBackend(WalletBackend):
                 return {"preimage": "", "fees_paid_msat": 0, "already_paid": True}
         try:
             # Guard 3: lookup before pay — settled invoice is success, skip.
+            had_pending = (
+                self.db is not None and self.db.has_pending_reservation(bolt11)
+            )
             try:
                 existing = self.call("lookup_invoice", {"bolt11": bolt11})
             except WalletError:
                 existing = {}
+                if had_pending:
+                    # GNOSTR-MONEY-BUDGET: lookup failed AND a prior pay left
+                    # a reservation — the invoice may already be settled
+                    # (crash/timeout desync). Reconcile first (the
+                    # stale-pending sweep clears it on a confirmed answer);
+                    # never silently re-pay.
+                    raise WalletError(
+                        "invoice state unknown — pending reservation from an "
+                        "unconfirmed payment; reconcile before paying again",
+                        code="PAYMENT_FAILED",
+                    )
             if existing.get("settled"):
                 self._record_paid(bolt11, amount_msat)
                 return {
@@ -602,27 +634,73 @@ class NWCBackend(WalletBackend):
                     "fees_paid_msat": 0,
                     "already_paid": True,
                 }
-            # Guard 4: client soft budget (spec §2.5 layer 2).
+            # Guard 4: atomic budget check + pending reservation (spec §2.5).
             sats = bolt11_amount_sats(bolt11)
             if sats is None and amount_msat:
                 sats = round(amount_msat / 1000)
+            reserved = False
             if self.db is not None and sats:
                 budget = self._budget_sats
                 if budget is None:
                     from gnostr.wallet.budget import monthly_budget_sats
 
                     budget = monthly_budget_sats()
-                check_budget(self.db, sats, budget)
+                self.db.reserve_zap_payment(bolt11, month_key(), sats, budget)
+                reserved = True
             params = {"invoice": bolt11}
             if amount_msat:
                 params["amount_msat"] = amount_msat
-            result = self.call("pay_invoice", params)
+            try:
+                result = self.call("pay_invoice", params)
+            except (
+                PaymentFailedError,
+                InsufficientBalanceError,
+                QuotaExceededError,
+            ):
+                # Definitive terminal errors — the wallet will not settle
+                # this invoice; drop the reservation so the cap is not
+                # permanently consumed by a pay that never happened.
+                if reserved and self.db is not None:
+                    self.db.clear_zap_reservation(bolt11)
+                raise
+            # WalletTimeoutError / transport failure / anything else: the
+            # wallet MAY have settled — keep the reservation pending for the
+            # stale-pending sweep (budget must stay conservative).
             self._record_paid(bolt11, amount_msat or None, result)
             return result
         finally:
             lock.release()
             with self._inflight_guard:
                 self._inflight.pop(bolt11, None)
+
+    def _reconcile_pending(self):
+        """GNOSTR-MONEY-BUDGET stale-pending sweep.
+
+        A crash/power-off (or a WalletTimeoutError after the wallet already
+        paid) between pay_invoice and _record_paid leaves a zap_pending row
+        behind. On the next connect, reconcile each one via lookup_invoice
+        and clear ONLY on a confirmed answer: settled -> record the spend
+        (ledger + paid set, same-tx reservation clear); not settled ->
+        confirmed-unknown, drop the reservation. A lookup that itself fails
+        keeps the row pending for the next connect. Best-effort — never
+        fails the connect that triggered it."""
+        if self.db is None or self._sweeping:
+            return
+        self._sweeping = True
+        try:
+            for bolt11, _month, sats in self.db.get_pending_reservations():
+                try:
+                    existing = self.call("lookup_invoice", {"bolt11": bolt11})
+                except WalletError:
+                    continue  # unconfirmed — keep pending, retry next connect
+                if existing.get("settled"):
+                    self._record_paid(bolt11, (sats or 0) * 1000)
+                else:
+                    self.db.clear_zap_reservation(bolt11)
+        except Exception:
+            logger.exception("stale-pending sweep failed")
+        finally:
+            self._sweeping = False
 
     def _record_paid(self, bolt11, amount_msat, result=None):
         if self.db is None:
