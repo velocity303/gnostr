@@ -101,3 +101,57 @@ def test_display_failure_falls_back_to_800():
     fn(win)
     win.maximize.assert_not_called()
     assert ns["ImageLoader"].MAX_WIDTH == 800
+
+
+# ---------------------------------------------------------------------------
+# RENDERER-MISC: the override must land on the attribute the renderer READS.
+# ImageLoader used to define/read MAX_WIDHT (typo) while this method set
+# MAX_WIDTH — a silently-created NEW attribute, so phone downscale never
+# happened (textures stayed 800 px). These tests bind the REAL ImageLoader
+# into the extracted method, closing the cross-module seam the MagicMock
+# loader above could never see.
+# ---------------------------------------------------------------------------
+
+
+def _big_pix(w=1600, h=1200):
+    return types.SimpleNamespace(get_width=lambda: w, get_height=lambda: h)
+
+
+def test_no_max_widht_typo_remains():
+    for name in ("renderer.py", "main.py"):
+        path = os.path.join(os.path.dirname(_MAIN_PATH), name)
+        with open(path, encoding="utf-8") as f:
+            assert "MAX_WIDHT" not in f.read(), f"{name} still has MAX_WIDHT"
+
+
+def test_phone_metrics_override_changes_inline_scale(monkeypatch):
+    """Phone monitor (540 px @ scale 2) -> ImageLoader.MAX_WIDTH = 1080 ->
+    the REAL _target_size must downscale a 1600x1200 image to 1080 wide."""
+    from gnostr.renderer import ImageLoader
+
+    # detect_display_metrics -> vocab.ensure_defaults sets the process-global
+    # _FORM_FACTOR; record-and-restore so this test never leaks "mobile" into
+    # later files (the friendly vocab variants render per form factor).
+    monkeypatch.setattr(vocab, "_FORM_FACTOR", vocab.form_factor())
+    monkeypatch.setattr(ImageLoader, "MAX_WIDTH", 800)
+    gdk = _fake_gdk(540, scale=2)
+    fn = _detect_metrics_fn()
+    fn.__globals__["Gdk"] = gdk
+    fn.__globals__["ImageLoader"] = ImageLoader
+    win = types.SimpleNamespace(maximize=Mock())
+    fn(win)
+    assert ImageLoader.MAX_WIDTH == 1080
+    assert ImageLoader._target_size(_big_pix(), None) == (1080, 810)
+
+
+def test_max_width_override_changes_computed_scale(monkeypatch):
+    """Direct seam: _target_size(None-size path) scales off MAX_WIDTH."""
+    from gnostr.renderer import ImageLoader
+
+    monkeypatch.setattr(ImageLoader, "MAX_WIDTH", 540)
+    assert ImageLoader._target_size(_big_pix(), None) == (540, 405)
+    monkeypatch.setattr(ImageLoader, "MAX_WIDTH", 800)
+    assert ImageLoader._target_size(_big_pix(), None) == (800, 600)
+    # smaller than the cap: never upscaled
+    monkeypatch.setattr(ImageLoader, "MAX_WIDTH", 2000)
+    assert ImageLoader._target_size(_big_pix(), None) == (1600, 1200)

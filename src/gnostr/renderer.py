@@ -1586,7 +1586,7 @@ class ImageLoader:
     _ongoing_lock = threading.Lock()
     _CACHE_MAX = 64  # keep texture memory bounded on mobile
     _thumb_disk_cache = None  # None=uninit, False=disabled, else ThumbCache
-    MAX_WIDHT = (
+    MAX_WIDTH = (
         800  # max inline image dimension (main.py detect_display_metrics may override)
     )
 
@@ -1791,7 +1791,7 @@ class ImageLoader:
                 pix = loader.get_pixbuf()
                 if pix:
                     # Downscale before texture creation — never hold full-res
-                    # textures on mobile. size=(w,h) fits within box; None caps to MAX_WIDHT.
+                    # textures on mobile. size=(w,h) fits within box; None caps to MAX_WIDTH.
                     # IMGZOOM: full=True (fullscreen viewer) uses the view cap
                     # instead of the inline cap — same philosophy as
                     # _MAX_VIDEO_WIDTH/HEIGHT for video frames.
@@ -1820,7 +1820,7 @@ class ImageLoader:
         if size and size[0] and size[1]:
             scale = min(size[0] / w, size[1] / h, 1.0)
         else:
-            scale = min(ImageLoader.MAX_WIDHT / w, 1.0)
+            scale = min(ImageLoader.MAX_WIDTH / w, 1.0)
         return max(1, int(w * scale)), max(1, int(h * scale))
 
     @staticmethod
@@ -3564,7 +3564,14 @@ class VideoPlayer:
         def update():
             pipe = video._pipeline
             if not pipe:
-                return True
+                # Pipeline was torn down by LRU eviction
+                # (_evict_overflow_locked sets _pipeline=None). Returning
+                # True here kept the 500 ms source firing forever against a
+                # dead widget (phone battery drain). A revisit drops the
+                # dead cache entry in _fetch_player and builds a FRESH
+                # widget whose on_ready starts its own timer, so this one
+                # must stop: False removes the GLib source.
+                return False
             # Find position scale and label (VID-S3: follow the saved row
             # so a staged, parked row keeps ticking).
             pos_row = getattr(video, "_position_row", None)
