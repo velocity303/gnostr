@@ -323,3 +323,57 @@ def test_drain_quiet_window_wired():
     )
     assert "last_note_ms" in ast.dump(note)
     assert "last_note_ms" in ast.dump(drain)
+
+
+def test_author_articles_page_stays_chrome_less():
+    """ART-DOUBLE-CHROME source guard (CI tier).
+
+    AuthorArticlesPage used to embed a bare Gtk.HeaderBar as its first child.
+    nav.page_has_chrome only recognizes an AdwToolbarView, so the view was
+    reported chrome-less and make_nav_page wrapped it in a SECOND
+    AdwToolbarView + AdwHeaderBar: two stacked headers, duplicate window
+    controls, and the inner bar fell back to the app name as its title.
+
+    The page must stay chrome-less (NAV-BACKBUTTON / DM-2): _push_page owns
+    exactly one header + the automatic back. This guard keeps CI green-meaningful
+    because the real-GTK harness (test_longform_gtk_real.py) is meson-only and
+    never runs in the pytest job.
+    """
+    import ast
+
+    tree = ast.parse(open(_ARTICLES).read())
+    cls = next(
+        n for n in ast.walk(tree)
+        if isinstance(n, ast.ClassDef) and n.name == "AuthorArticlesPage"
+    )
+    # No header chrome may be constructed anywhere in the class.
+    for node in ast.walk(cls):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            assert node.func.attr not in ("HeaderBar", "ToolbarView"), (
+                "AuthorArticlesPage constructs a "
+                f"{node.func.attr} — the page must stay chrome-less so "
+                "_push_page provides exactly one header (ART-DOUBLE-CHROME)"
+            )
+    # The refresh toolbar must survive: a plain Gtk.Box whose button drives
+    # _fetch on "clicked" (tooltip + connection preserved by the fix).
+    init = next(
+        n for n in cls.body
+        if isinstance(n, ast.FunctionDef) and n.name == "__init__"
+    )
+    dumped = ast.dump(init)
+    assert "Box" in dumped, "refresh toolbar (Gtk.Box) missing"
+    assert "view-refresh-symbolic" in dumped, "refresh button missing"
+    clicked_handlers = [
+        node
+        for node in ast.walk(init)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "connect"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and node.args[0].value == "clicked"
+    ]
+    assert clicked_handlers, "no clicked handler on the refresh button"
+    assert any("_fetch" in ast.dump(h) for h in clicked_handlers), (
+        "refresh clicked handler no longer drives _fetch"
+    )
