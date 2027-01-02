@@ -58,7 +58,11 @@ cannot catch widget-level failures — the FLX1 bug class):
      body paints FULL from the first frame — no collapse cap, no 'Show
      more' (ART-WIDTH 2026-12-31: a reader opened from the list is a
      document request). A draft reader has no zap line.
-  9. No GTK error/critical log records during the run.
+  9. (ART-DOUBLE-CHROME) AuthorArticlesPage stays chrome-less: page_has_chrome
+     reports False, no Gtk.HeaderBar anywhere in the view tree, the refresh
+     button survives and drives _fetch on a real 'clicked' emission, and
+     make_nav_page wraps the pushed page with exactly one Adw.HeaderBar.
+ 10. No GTK error/critical log records during the run.
 
 Standalone run (NOT under the pytest suite — conftest mocks gi):
     xvfb-run -a python3 tests/test_longform_gtk_real.py
@@ -345,6 +349,39 @@ def _click(widget):
     is the house way to drive a click here."""
     widget.emit("clicked")
     return True
+
+
+def _load_nav():
+    """Real ui/nav.py (gi-only module — no client/db imports), same
+    importlib trick as _load_articles_page."""
+    spec = importlib.util.spec_from_file_location(
+        "gnostr.ui.nav", os.path.join(SRC, "ui", "nav.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["gnostr.ui.nav"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+class StubAuthorWindow:
+    """Minimal main_window for AuthorArticlesPage: client records the fetch
+    and never calls back (the page's own deadline covers a dead relay), db is
+    absent (no rows render)."""
+
+    def __init__(self):
+        self.db = None
+        self.client = self._Client()
+
+    class _Client:
+        def __init__(self):
+            self.by_author = []
+            self.tracked = []
+
+        def fetch_articles_by_author(self, pubkey, cb):
+            self.by_author.append(pubkey)
+
+        def fetch_articles_tracked(self, pubkeys, cb):
+            self.tracked.append(list(pubkeys))
 
 
 def main():
@@ -1254,7 +1291,51 @@ def main():
           not _action_rows(drafts_page.list_box)
           and "Draft deleted" in _toast_titles(), repr(_toast_titles()))
 
-    # 8. No GTK criticals during the whole run.
+    # 8. (ART-DOUBLE-CHROME) AuthorArticlesPage stays chrome-less. The page
+    #    used to embed a bare Gtk.HeaderBar as its first child; nav.page_has_chrome
+    #    only recognizes an AdwToolbarView, so the view was reported chrome-less
+    #    and make_nav_page wrapped it in a SECOND AdwToolbarView + AdwHeaderBar:
+    #    two stacked headers, duplicate window controls, and the inner bar fell
+    #    back to the app name as its title. Real-widget assertions: the view
+    #    reports chrome-less, contains no Gtk.HeaderBar anywhere, keeps its
+    #    refresh button wired to _fetch, and the PUSHED page carries exactly
+    #    one Adw.HeaderBar (the wrapper's).
+    nav_mod = _load_nav()
+    aap_win = StubAuthorWindow()
+    aap = articles_page.AuthorArticlesPage(aap_win, pubkey=PUB)
+    check("AuthorArticlesPage reports chrome-less to page_has_chrome",
+          nav_mod.page_has_chrome(aap) is False,
+          repr(nav_mod.page_has_chrome(aap)))
+    aap_first = aap.get_first_child()
+    check("first child is a plain toolbar Box, not a Gtk.HeaderBar",
+          isinstance(aap_first, Gtk.Box)
+          and not isinstance(aap_first, Gtk.HeaderBar),
+          type(aap_first).__name__ if aap_first else "None")
+    aap_hdrs = _collect(aap, lambda n: isinstance(n, Gtk.HeaderBar))
+    check("no Gtk.HeaderBar anywhere in the AuthorArticlesPage tree",
+          not aap_hdrs, repr(aap_hdrs))
+    # The refresh button survives the chrome-less toolbar and still drives
+    # _fetch (emit, not activate — unrealized buttons no-op on activate).
+    fetch_calls = []
+    aap._fetch = lambda: fetch_calls.append(1)
+    aap_refresh = next(
+        (n for n in _collect(aap, lambda n: isinstance(n, Gtk.Button))
+         if n.get_tooltip_text() == "Reload articles"),
+        None)
+    check("refresh button present in the chrome-less toolbar",
+          aap_refresh is not None, "")
+    if aap_refresh is not None:
+        _click(aap_refresh)
+    check("refresh click drives _fetch", fetch_calls == [1],
+          repr(fetch_calls))
+    # End-to-end: the pushed page carries exactly ONE header (the wrapper's).
+    aap_pushed = nav_mod.make_nav_page("My Posts", aap)
+    aap_nav_hdrs = _collect(aap_pushed, lambda n: isinstance(n, Adw.HeaderBar))
+    check("make_nav_page wraps the page with exactly one Adw.HeaderBar",
+          len(aap_nav_hdrs) == 1, f"{len(aap_nav_hdrs)} headerbars")
+    aap._disarm_deadline()
+
+    # 9. No GTK criticals during the whole run.
     check("no GTK error/critical records", not criticals, repr(criticals))
 
     print("SUMMARY: %s (%d failures)" % ("ALL CHECKS PASS" if not failed

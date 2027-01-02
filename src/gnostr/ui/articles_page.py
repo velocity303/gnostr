@@ -1703,12 +1703,19 @@ class AuthorArticlesPage(Gtk.Box):
         self._settled = False
         self._deadline_id = None
 
-        bar = Gtk.HeaderBar()
+        bar = Gtk.Box(spacing=12, halign=Gtk.Align.START, margin_top=6,
+                      margin_bottom=6, margin_start=6)
+        # NAV-BACKBUTTON: this page must stay chrome-less. MainWindow._push_page
+        # wraps toolbar-less views in an AdwToolbarView + AdwHeaderBar so the
+        # NavigationView injects exactly one back + title; an embedded
+        # Gtk.HeaderBar here produced a second stacked header with duplicate
+        # window controls (ART-DOUBLE-CHROME). No manual back button may be
+        # added either (DM-2 two-backs discipline) — ArticlesPage precedent.
         btn_refresh = Gtk.Button(icon_name="view-refresh-symbolic",
                                  css_classes=["flat"])
         btn_refresh.set_tooltip_text("Reload articles")
         btn_refresh.connect("clicked", lambda b: self._fetch())
-        bar.pack_start(btn_refresh)
+        bar.append(btn_refresh)
         self.append(bar)
 
         clamp = AdwClamp(maximum_size=_READING_CLAMP_MAX)
