@@ -356,7 +356,11 @@ class PostWidget(Adw.Bin):
         # thread gets its like button wired + state applied too — the thread
         # view's hero is a PostWidget(is_hero=True) and previously never
         # reflected liked state nor had a working like button. Repost/reply
-        # stay off the hero (the thread view owns those controls).
+        # are wired for the hero as well (THREAD-HERO-ACTIONS): the hero
+        # renders the footer buttons unconditionally and the thread view has
+        # no repost/reply controls of its own, so the old `if not is_hero`
+        # guard left those two buttons dead on the only post the thread view
+        # shows by default.
         my_pk = getattr(self.main_window, "pub_key", None)
         if my_pk:
             self._liked = bool(self.main_window.db.user_reaction(event_id, my_pk))
@@ -388,9 +392,8 @@ class PostWidget(Adw.Bin):
                 lp = Gtk.GestureLongPress()
                 lp.connect("pressed", lambda *a: self._on_zap_total(None))
                 self.btn_zap.add_controller(lp)
-            if not is_hero:
-                self.btn_repost.connect("clicked", self._on_repost)
-                self.btn_reply.connect("clicked", self._on_reply)
+            self.btn_repost.connect("clicked", self._on_repost)
+            self.btn_reply.connect("clicked", self._on_reply)
         else:
             # not logged in: disable actions
             for b in (self.btn_like, self.btn_repost, self.btn_reply):
