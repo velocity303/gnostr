@@ -5248,7 +5248,7 @@ class NostrClient(GObject.Object):
         from a short periodic timer so a parked mandatory sub's bounded wait and
         a queued search's TTL are honoured even with no other relay activity.
         Cheap: relays with nothing pending return immediately."""
-        for relay in list(getattr(self, "relays", {}).values()):
+        for relay in list(getattr(self, "active_relays", {}).values()):
             try:
                 budget_sweep(relay)
             except Exception:

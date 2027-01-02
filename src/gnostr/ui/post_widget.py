@@ -613,7 +613,7 @@ class PostWidget(Adw.Bin):
         self._liked = not self._liked
         self._update_like_icon()
         cur = int(self.lbl_likes.get_label() or 0)
-        self.lbl_likes.set_label(str(cur + (1 if self._liked else -1)))
+        self.lbl_likes.set_label(str(max(0, cur + (1 if self._liked else -1))))
 
     # ------------------------------------------------------------------ #
     # NIP-30 emoji palette (engagement audit t_f330cafe item 6)          #

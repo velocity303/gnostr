@@ -494,7 +494,7 @@ class MainWindow(Adw.ApplicationWindow):
         win = RelayPreferencesWindow(self.client, self)
         # Key-health banner (tux Q5): a backup made from Settings → Account
         # must clear the banner when the window closes.
-        win.connect("close-request", lambda *_: (self._refresh_key_banner(), False)[0])
+        win.connect("close-request", lambda *_: (self._refresh_key_banner(), False)[1])
         win.present()
 
     def confirm_logout(self):
@@ -545,7 +545,7 @@ class MainWindow(Adw.ApplicationWindow):
 
     def _on_key_banner_backup(self, _banner):
         win = RelayPreferencesWindow(self.client, self)
-        win.connect("close-request", lambda *_: (self._refresh_key_banner(), False)[0])
+        win.connect("close-request", lambda *_: (self._refresh_key_banner(), False)[1])
         try:
             win.set_visible_page(win.account_page)
         except Exception:
